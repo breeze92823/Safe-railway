@@ -23,7 +23,7 @@ import { SCENERY, TERRAIN } from './config.js'
 import { origin, onRebase } from './origin.js'
 import { RAPIER, addFixed } from './physics.js'
 import * as physics from './physics.js'
-import { forSamplesIn } from './track.js'
+import { forSamplesIn, heightAt as trackHeightAt } from './track.js'
 import { mulberry32, paintDesertSand, paintMesas, toTexture } from './textures.js'
 
 // Streamed desert. The ground is square chunks (TERRAIN.chunkSize) keyed by
@@ -74,27 +74,31 @@ function duneHeight(x, z) {
   return h
 }
 
-// Track samples near the chunk being built (reused buffer).
-const cand = new Float64Array(4096)
+// Track samples near the chunk being built (reused buffer): x, z, bed height.
+const cand = new Float64Array(6144)
 let candCount = 0
 function gatherTrack(minX, minZ, maxX, maxZ) {
   candCount = 0
-  forSamplesIn(minX - BLEND_END, minZ - BLEND_END, maxX + BLEND_END, maxZ + BLEND_END, 2, (x, z) => {
-    if (candCount * 2 >= cand.length) return
-    cand[candCount * 2] = x
-    cand[candCount * 2 + 1] = z
+  forSamplesIn(minX - BLEND_END, minZ - BLEND_END, maxX + BLEND_END, maxZ + BLEND_END, 2, (x, z, s) => {
+    if (candCount * 3 >= cand.length) return
+    cand[candCount * 3] = x
+    cand[candCount * 3 + 1] = z
+    cand[candCount * 3 + 2] = trackHeightAt(s)
     candCount++
   })
 }
-// 0 on the bed, 1 out in the dunes.
+// 0 on the bed, 1 out in the dunes. Also leaves the nearest bed height in bedY.
+let bedY = 0
 function dunesFactor(x, z) {
   let best = BLEND_END * BLEND_END
+  bedY = 0
   for (let i = 0; i < candCount; i++) {
-    const dx = cand[i * 2] - x
-    const dz = cand[i * 2 + 1] - z
+    const dx = cand[i * 3] - x
+    const dz = cand[i * 3 + 1] - z
     const d = dx * dx + dz * dz
     if (d < best) {
       best = d
+      bedY = cand[i * 3 + 2]
       if (d < TERRAIN.bedFlat * TERRAIN.bedFlat) return 0
     }
   }
@@ -142,7 +146,7 @@ function buildChunkMesh(chunk) {
       const wz = az + (z - 1) * STEP
       const f = dunesFactor(wx, wz)
       extF[z * EG + x] = f
-      extH[z * EG + x] = duneHeight(wx, wz) * f - 0.02 * (1 - f)
+      extH[z * EG + x] = duneHeight(wx, wz) * f + (bedY - 0.02) * (1 - f)
     }
   }
   const pos = chunk.geometry.attributes.position.array
@@ -235,8 +239,8 @@ function scatter(chunk) {
       // Keep the line clear.
       let near = false
       for (let k = 0; k < candCount && !near; k++) {
-        const dx = cand[k * 2] - (ax + lx)
-        const dz = cand[k * 2 + 1] - (az + lz)
+        const dx = cand[k * 3] - (ax + lx)
+        const dz = cand[k * 3 + 1] - (az + lz)
         if (dx * dx + dz * dz < clear) near = true
       }
       if (near) continue

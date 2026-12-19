@@ -199,3 +199,247 @@ export function pluck(sr, midi, { bass = false, seed = 0 } = {}) {
   if (bass) biquad(d, sr, 'lowpass', 900, 0.7)
   return normalize(guitarBody(d, sr), bass ? 0.9 : 0.6)
 }
+
+// --- Cab effects (Phase 2) -------------------------------------------------------------------
+
+function noise(len, rand) {
+  const d = new Float32Array(len)
+  for (let i = 0; i < len; i++) d[i] = rand() * 2 - 1
+  return d
+}
+// Adds a decaying sine partial into d.
+function partial(d, sr, start, f, decay, amp, attack = 0.001) {
+  const s0 = Math.floor(start * sr)
+  for (let i = s0; i < d.length; i++) {
+    const t = (i - s0) / sr
+    d[i] += Math.sin(2 * Math.PI * f * t) * Math.exp(-t / decay) * amp * Math.min(1, t / attack)
+  }
+}
+
+// Shovel: a scrape into the coal, then lumps rattling off the blade. Variant = seed.
+export function shovel(sr, variant) {
+  const rand = mulberry32(700 + variant)
+  const len = Math.floor(sr * 0.55)
+  const scrape = noise(len, rand)
+  biquad(scrape, sr, 'bandpass', 2600 + variant * 300, 0.9)
+  const d = new Float32Array(len)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] = scrape[i] * (t < 0.22 ? Math.sin((Math.PI * t) / 0.22) * 0.55 : 0)
+  }
+  // Coal lumps: short knocks at random times.
+  for (let k = 0; k < 7 + variant; k++) {
+    const at = 0.2 + rand() * 0.3
+    partial(d, sr, at, 700 + rand() * 1600, 0.012, 0.25 + rand() * 0.2)
+  }
+  return normalize(d, 0.8)
+}
+
+// Coal hitting the fire bed: a soft whump with crackle.
+export function coalHit(sr, variant) {
+  const rand = mulberry32(760 + variant)
+  const len = Math.floor(sr * 0.5)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 900, 0.7)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] *= Math.exp(-t / 0.12) * 0.8
+    if (rand() < 0.002) d[i] += (rand() * 2 - 1) * 0.9 // crackle
+  }
+  partial(d, sr, 0, 70 + variant * 8, 0.06, 0.5)
+  return normalize(d, 0.75)
+}
+
+// Heavy iron door or coal clanging off it: inharmonic partials with a thud.
+export function clank(sr, variant) {
+  const rand = mulberry32(800 + variant)
+  const len = Math.floor(sr * 0.7)
+  const d = noise(len, rand)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.006) * 0.6
+  const base = 210 + variant * 25
+  for (const [m, decay, amp] of [[1, 0.25, 0.5], [2.37, 0.16, 0.35], [3.9, 0.09, 0.25], [5.6, 0.05, 0.18]]) partial(d, sr, 0, base * m * (0.98 + rand() * 0.04), decay, amp)
+  partial(d, sr, 0, 85, 0.05, 0.5)
+  return normalize(d, 0.8)
+}
+
+// Lever ratchet: two or three quick pawl clicks.
+export function ratchet(sr, variant) {
+  const rand = mulberry32(850 + variant)
+  const len = Math.floor(sr * 0.16)
+  const d = new Float32Array(len)
+  const clicks = 2 + (variant % 2)
+  for (let k = 0; k < clicks; k++) {
+    const at = k * 0.045 + rand() * 0.006
+    const s0 = Math.floor(at * sr)
+    for (let i = s0; i < Math.min(len, s0 + sr * 0.01); i++) d[i] += (rand() * 2 - 1) * Math.exp(-(i - s0) / sr / 0.0015)
+    partial(d, sr, at, 2900 + rand() * 600, 0.008, 0.4)
+  }
+  biquad(d, sr, 'highpass', 900, 0.7)
+  return normalize(d, 0.7)
+}
+
+// Valve wheel: a squeak (rising sine) and the hiss of water in the pipe.
+export function valve(sr, variant) {
+  const rand = mulberry32(900 + variant)
+  const len = Math.floor(sr * 0.75)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 3600, 0.8)
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const hissEnv = Math.min(1, t / 0.2) * Math.exp(-Math.max(0, t - 0.4) / 0.15) * 0.35
+    const f = 900 + 500 * (t / 0.3) + 40 * Math.sin(2 * Math.PI * 23 * t)
+    ph += (2 * Math.PI * f) / sr
+    const squeak = t < 0.3 ? Math.sin(ph) * Math.sin((Math.PI * t) / 0.3) * 0.45 : 0
+    d[i] = d[i] * hissEnv + squeak
+  }
+  return normalize(d, 0.7)
+}
+
+// Hammer on boiler plate: bright ring plus a hard click.
+export function hammer(sr, variant) {
+  const rand = mulberry32(950 + variant)
+  const len = Math.floor(sr * 0.6)
+  const d = noise(len, rand)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.003)
+  const base = 620 + variant * 45
+  for (const [m, decay, amp] of [[1, 0.18, 0.5], [2.7, 0.1, 0.35], [5.2, 0.05, 0.25], [8.9, 0.03, 0.15]]) partial(d, sr, 0, base * m, decay, amp)
+  return normalize(d, 0.85)
+}
+
+// Boiler burst: a deep boom, then a roar of escaping steam.
+export function burst(sr) {
+  const rand = mulberry32(990)
+  const len = Math.floor(sr * 2.6)
+  const hiss = noise(len, rand)
+  biquad(hiss, sr, 'highpass', 1200, 0.7)
+  const rumble = noise(len, rand)
+  biquad(rumble, sr, 'lowpass', 160, 0.9)
+  const d = new Float32Array(len)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] = rumble[i] * Math.exp(-t / 0.35) * 3 + hiss[i] * Math.min(1, t / 0.05) * Math.exp(-t / 1.4) * 0.5
+  }
+  partial(d, sr, 0, 48, 0.4, 0.9)
+  return normalize(d, 0.95)
+}
+
+// Boiler warning bell: two strikes of a small brass bell.
+export function alarm(sr) {
+  const len = Math.floor(sr * 0.9)
+  const d = new Float32Array(len)
+  for (const at of [0, 0.22]) for (const [f, decay, amp] of [[1480, 0.35, 0.5], [2960 * 1.01, 0.18, 0.25], [4180, 0.1, 0.15]]) partial(d, sr, at, f, decay, amp)
+  return normalize(d, 0.8)
+}
+
+// Smooth Stop chime: three rising bell notes.
+export function chime(sr) {
+  const len = Math.floor(sr * 1.4)
+  const d = new Float32Array(len)
+  ;[[0, 1046.5], [0.12, 1318.5], [0.24, 1568]].forEach(([at, f]) => {
+    partial(d, sr, at, f, 0.5, 0.45)
+    partial(d, sr, at, f * 2.01, 0.2, 0.15)
+  })
+  return normalize(d, 0.7)
+}
+
+// Soft UI click.
+export function click(sr) {
+  const len = Math.floor(sr * 0.05)
+  const d = new Float32Array(len)
+  partial(d, sr, 0, 1800, 0.008, 0.6)
+  return normalize(d, 0.5)
+}
+
+// --- Cab loops (seamless) ----------------------------------------------------------------
+
+// Steam whistle: three detuned pipes (a minor-ish chord) over breathy noise.
+export function whistleLoop(sr) {
+  const rand = mulberry32(1100)
+  const len = Math.floor(sr * 1.25)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 1500, 0.6)
+  for (let i = 0; i < len; i++) d[i] *= 0.18
+  for (const [f, amp] of [[440, 0.32], [523.3, 0.26], [659.3, 0.22], [880, 0.08]]) {
+    const ff = Math.round(f * 1.25) / 1.25 // whole cycles in the loop
+    for (let i = 0; i < len; i++) d[i] += Math.sin((2 * Math.PI * ff * i) / sr) * amp
+  }
+  return normalize(seamless(d, sr, 0.2), 0.8)
+}
+
+// Safety valve: a shrill, unsteady scream of steam.
+export function safetyLoop(sr) {
+  const rand = mulberry32(1200)
+  const len = Math.floor(sr * 2.25)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 3800, 1.4)
+  const e = noise(len, rand)
+  biquad(e, sr, 'highpass', 2000, 0.7)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] = d[i] * 1.2 + e[i] * 0.3 + Math.sin(2 * Math.PI * 2840 * t + 0.6 * Math.sin(2 * Math.PI * 4 * t)) * 0.25
+  }
+  return normalize(seamless(d, sr, 0.25), 0.75)
+}
+
+// Brake squeal: wavering steel-on-steel tone with grit.
+export function squealLoop(sr) {
+  const rand = mulberry32(1300)
+  const len = Math.floor(sr * 2.25)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 2400, 2)
+  let ph = 0
+  let ph2 = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const f = 2350 + 120 * Math.sin(2 * Math.PI * 3 * t) + 60 * Math.sin(2 * Math.PI * 7.3 * t)
+    ph += (2 * Math.PI * f) / sr
+    ph2 += (2 * Math.PI * f * 1.51) / sr
+    const wob = 0.6 + 0.4 * Math.sin(2 * Math.PI * 1.7 * t)
+    d[i] = d[i] * 0.5 + (Math.sin(ph) * 0.4 + Math.sin(ph2) * 0.15) * wob
+  }
+  return normalize(seamless(d, sr, 0.25), 0.7)
+}
+
+// Steam hiss (injector, leaks, scalding cab).
+export function hissLoop(sr) {
+  const rand = mulberry32(1400)
+  const len = Math.floor(sr * 2.25)
+  const d = noise(len, rand)
+  biquad(d, sr, 'highpass', 1500, 0.7)
+  biquad(d, sr, 'peaking', 5000, 1, 4)
+  return normalize(seamless(d, sr, 0.25), 0.6)
+}
+
+// Fire roar from the open firebox: low rumble with flicker.
+export function roarLoop(sr) {
+  const rand = mulberry32(1500)
+  const len = Math.floor(sr * 2.25)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 380, 0.8)
+  biquad(d, sr, 'peaking', 120, 1, 5)
+  for (let i = 0; i < len; i++) d[i] *= 0.75 + 0.25 * Math.sin((2 * Math.PI * 5.3 * i) / sr) * Math.sin((2 * Math.PI * 1.3 * i) / sr)
+  return normalize(seamless(d, sr, 0.25), 0.75)
+}
+
+// --- Tension strings (music) ------------------------------------------------------------
+
+// A bowed low string: band-limited saw with vibrato and a slow swell. dur in s.
+export function bowed(sr, midi, dur) {
+  const f = 440 * Math.pow(2, (midi - 69) / 12)
+  const len = Math.floor(sr * (dur + 0.6))
+  const d = new Float32Array(len)
+  const harmonics = Math.min(14, Math.floor(6000 / f))
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    ph += (2 * Math.PI * f * (1 + 0.004 * Math.sin(2 * Math.PI * 5.2 * t) * Math.min(1, t / 0.6))) / sr
+    let v = 0
+    for (let h = 1; h <= harmonics; h++) v += Math.sin(ph * h) / h
+    const env = Math.min(1, t / 0.45) * (t > dur ? Math.exp(-(t - dur) / 0.18) : 1)
+    d[i] = v * env
+  }
+  biquad(d, sr, 'lowpass', 1400, 0.7)
+  biquad(d, sr, 'peaking', 220, 1, 3)
+  return normalize(d, 0.7)
+}

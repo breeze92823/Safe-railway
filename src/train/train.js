@@ -1,11 +1,12 @@
-import { BoxGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
-import { TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
+import { BoxGeometry, Color, Euler, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
+import { PARTICLES, TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
 import { origin, onRebase } from '../origin.js'
 import { RAPIER, onTick } from '../physics.js'
 import * as physics from '../physics.js'
-import { curvatureAt, ensureAhead, sampleAt } from '../track.js'
+import { curvatureAt, ensureAhead, gradeAt, heightAt, sampleAt } from '../track.js'
 import { player, shovePlayer } from '../player.js'
 import { buildCoach, buildEngine, buildTender, createMaterials, wheelGeometry } from './models.js'
+import { createEngineSim } from './engine.js'
 
 // The train: engine, tender and two coaches running along the track by arc
 // length. Each car follows the rails through two pivot points (its trucks), so
@@ -13,8 +14,11 @@ import { buildCoach, buildEngine, buildTender, createMaterials, wheelGeometry } 
 // acceleration. Simulated at the physics rate (positions, colliders, events),
 // drawn interpolated. Visual life: wheels spin at the right rate, the side and
 // main rods pump, coach bodies lean out on curves, wobble and kick at rail joints.
-// Events for sound and smoke: onChuff (4 per driver turn) and onClack (an axle
-// crossing a rail joint), both stamped with exact simulation time.
+// Cars follow the grade too: height and pitch from their two pivots.
+// Speed comes from the steam engine (engine.js): throttle, pressure, brake, grade.
+// Events for sound and smoke: onChuff (4 per driver turn while steam is used)
+// and onClack (an axle crossing a rail joint), stamped with exact simulation time.
+// Stack smoke is tinted by the boiler zone (PARTICLES.smokeByZone).
 
 const TAU = Math.PI * 2
 const G2 = TRACK.gauge / 2
@@ -33,6 +37,7 @@ export function createTrain(scene, particles) {
 
   const cars = defs.map((def, i) => {
     const carRoot = new Group()
+    carRoot.rotation.order = 'YXZ' // yaw, then pitch along the grade
     const body = def.group
     carRoot.add(body)
     root.add(carRoot)
@@ -52,8 +57,10 @@ export function createTrain(scene, particles) {
       bump: 0,
       joints: def.axles.map(() => 0),
       x: 0,
+      y: 0,
       z: 0,
       yaw: 0,
+      pitch: 0,
       phase: i * 1.7,
     }
   })
@@ -74,15 +81,13 @@ export function createTrain(scene, particles) {
   }
 
   // --- State ---
+  const engineSim = createEngineSim()
+  const sim = engineSim.sim
   const state = {
     s: TRAIN.startS,
     speed: 0,
-    target: 0,
     accel: 0,
     simTime: 0,
-    cruiseIndex: 0,
-    cruiseTimer: 0,
-    devTarget: null,
     chuffIndex: 0,
     night: 0,
   }
@@ -90,7 +95,7 @@ export function createTrain(scene, particles) {
   const tmp = { x: 0, z: 0, heading: 0 }
   const tmp2 = { x: 0, z: 0, heading: 0 }
 
-  // Car pose from its centre arc length: midpoint of the two pivots, yaw along them.
+  // Car pose from its centre arc length: midpoint of the two pivots, yaw and pitch along them.
   function pose(car, s) {
     const p = car.def.pivots
     sampleAt(s + p, tmp)
@@ -100,6 +105,10 @@ export function createTrain(scene, particles) {
     car.x = (tmp.x + tmp2.x) / 2 - origin.x
     car.z = (tmp.z + tmp2.z) / 2 - origin.z
     car.yaw = Math.atan2(-dx, -dz)
+    const hf = heightAt(s + p)
+    const hb = heightAt(s - p)
+    car.y = (hf + hb) / 2
+    car.pitch = Math.atan2(hf - hb, 2 * p)
   }
 
   function placeCar(car, s) {
@@ -115,26 +124,15 @@ export function createTrain(scene, particles) {
 
   // --- Simulation tick ---
   const q = new Quaternion()
+  const euler = new Euler(0, 0, 0, 'YXZ')
   const yAxis = new Vector3(0, 1, 0)
-  let lastSpeed = 0
+  const carQuat = (car) => q.setFromEuler(euler.set(car.pitch, car.yaw, 0, 'YXZ'))
   function tick(dt) {
     state.simTime += dt
-    // Cruise driver.
-    state.cruiseTimer += dt
-    const C = TRAIN.cruise
-    if (state.simTime < C.startDelay) state.target = 0
-    else {
-      if (state.cruiseTimer > C.hold) {
-        state.cruiseTimer = 0
-        state.cruiseIndex = (state.cruiseIndex + 1) % C.speeds.length
-      }
-      state.target = state.devTarget ?? C.speeds[state.cruiseIndex]
-    }
-    const diff = state.target - state.speed
-    const rate = diff > 0 ? C.accel : C.decel
-    state.speed += Math.max(-rate * dt, Math.min(rate * dt, diff))
-    const a = (state.speed - lastSpeed) / dt
-    lastSpeed = state.speed
+    // Steam engine: throttle, pressure, brake, grade -> acceleration.
+    const a = engineSim.tick(dt, state.speed, gradeAt(state.s))
+    state.speed = Math.max(-TRAIN.maxSpeed, Math.min(TRAIN.maxSpeed, state.speed + a * dt))
+    if (Math.abs(state.speed) < 1e-4) state.speed = 0
     state.accel += (a - state.accel) * Math.min(1, dt * 2)
 
     const sPrev = state.s
@@ -145,8 +143,10 @@ export function createTrain(scene, particles) {
     const perChuff = (TAU * TRAIN.driverRadius) / TRAIN.chuffsPerTurn
     const idx = Math.floor(state.s / perChuff)
     if (idx !== state.chuffIndex) {
-      if (idx > state.chuffIndex && state.speed > 0.05) {
-        const frac = (idx * perChuff - sPrev) / Math.max(1e-6, state.s - sPrev)
+      // Exhaust beats only while the cylinders take steam (coasting is quiet).
+      if (Math.abs(state.speed) > 0.05 && sim.steamUse > 0.04) {
+        const edge = idx > state.chuffIndex ? idx * perChuff : (idx + 1) * perChuff
+        const frac = (edge - sPrev) / (state.s - sPrev || 1e-6)
         const when = state.simTime - dt + Math.max(0, Math.min(1, frac)) * dt
         emitChuff(when)
       }
@@ -166,17 +166,18 @@ export function createTrain(scene, particles) {
         const sa = car.s - axles[k].z
         const j = Math.floor(sa / TRACK.jointSpacing)
         if (j !== car.joints[k]) {
-          if (j > car.joints[k]) {
+          {
             const sPrevAxle = car.sPrev - axles[k].z
-            const frac = (j * TRACK.jointSpacing - sPrevAxle) / Math.max(1e-6, sa - sPrevAxle)
+            const edge = (j > car.joints[k] ? j : j + 1) * TRACK.jointSpacing
+            const frac = (edge - sPrevAxle) / (sa - sPrevAxle || 1e-6)
             const when = state.simTime - dt + Math.max(0, Math.min(1, frac)) * dt
             onJoint(car, i, k, when)
           }
           car.joints[k] = j
         }
       }
-      q.setFromAxisAngle(yAxis, car.yaw)
-      car.rb.setNextKinematicTranslation({ x: car.x, y: 0, z: car.z })
+      carQuat(car)
+      car.rb.setNextKinematicTranslation({ x: car.x, y: car.y, z: car.z })
       car.rb.setNextKinematicRotation(q)
     }
     shoveCheck()
@@ -188,32 +189,43 @@ export function createTrain(scene, particles) {
   const carMatrix = new Matrix4()
   const engine = cars[0]
   function carMatrixOf(car, out) {
-    q.setFromAxisAngle(yAxis, car.yaw)
-    return out.compose(stackWorld.set(car.x, 0, car.z), q, ONE)
+    carQuat(car)
+    return out.compose(stackWorld.set(car.x, car.y, car.z), q, ONE)
   }
   const ONE = new Vector3(1, 1, 1)
   const dirX = () => -Math.sin(engine.yaw)
   const dirZ = () => -Math.cos(engine.yaw)
 
+  // Smoke look per boiler zone (colour, density, size), parsed once.
+  const smokeLook = {}
+  for (const [k, v] of Object.entries(PARTICLES.smokeByZone)) smokeLook[k] = { ...v, color: new Color(v.tint) }
+  function smokeTint() {
+    const L = smokeLook[sim.burst ? 'burst' : sim.zone]
+    particles.tint(L.color, L.mix, L.alpha)
+    return L.size
+  }
+
   function emitChuff(when) {
-    const strength = Math.min(1, 0.35 + state.speed / 18 + Math.max(0, state.accel) * 0.4)
+    const strength = Math.min(1, 0.3 + Math.abs(state.speed) / 18 + Math.max(0, state.accel) * 0.4) * Math.min(1, 0.4 + sim.steamUse)
     carMatrixOf(engine, carMatrix)
     const p = stackWorld.copy(engine.def.stack).applyMatrix4(carMatrix)
     for (const fn of listeners.chuff) fn(when, strength, p.x, p.y, p.z)
     // Smoke: starts at the train's speed and drags back into a trail.
     const v = state.speed
     const puffs = particles.scale > 0.8 ? 2 : 1
+    const size = smokeTint()
     for (let n = 0; n < puffs; n++) {
-      particles.emit('smoke', p.x, p.y, p.z, dirX() * v * 0.9 + (Math.random() - 0.5) * 1.2, 5 + Math.random() * 3 + strength * 3, dirZ() * v * 0.9 + (Math.random() - 0.5) * 1.2, 0.8 + strength * 0.5)
+      particles.emit('smoke', p.x, p.y, p.z, dirX() * v * 0.9 + (Math.random() - 0.5) * 1.2, 5 + Math.random() * 3 + strength * 3, dirZ() * v * 0.9 + (Math.random() - 0.5) * 1.2, (0.8 + strength * 0.5) * size)
     }
+    particles.clearTint()
     // Cylinder cocks blow steam while the engine works hard at low speed.
-    if (v < 7) {
+    if (Math.abs(v) < 7) {
       for (const c of engine.def.cylinders) {
         const cp = stackWorld.copy(c).applyMatrix4(carMatrix)
         const side = Math.sign(c.x)
         const ox = Math.cos(engine.yaw) * side
         const oz = -Math.sin(engine.yaw) * side
-        particles.emit('steam', cp.x, cp.y, cp.z, ox * 4 + dirX() * v, 0.8, oz * 4 + dirZ() * v, 1 - v / 10)
+        particles.emit('steam', cp.x, cp.y, cp.z, ox * 4 + dirX() * v, 0.8, oz * 4 + dirZ() * v, 1 - Math.abs(v) / 10)
       }
     }
   }
@@ -225,11 +237,12 @@ export function createTrain(scene, particles) {
     const z = car.def.axles[axleIndex].z
     const x = car.x + Math.sin(car.yaw) * z
     const zz = car.z + Math.cos(car.yaw) * z
-    for (const fn of listeners.clack) fn(when, x, 0.5, zz, carIndex)
+    for (const fn of listeners.clack) fn(when, x, car.y + 0.5, zz, carIndex)
   }
 
   // A car running into the player flings them clear; a parked car just pushes.
   function shoveCheck() {
+    if (player.riding) return
     const r = PLAYER_DIMS.radius
     const px = player.position.x
     const pz = player.position.z
@@ -243,15 +256,15 @@ export function createTrain(scene, particles) {
       const lx = dx * cy - dz * sy
       const lz = dx * sy + dz * cy - b.z
       if (Math.abs(lx) >= b.hw + r || Math.abs(lz) >= b.hl + r) continue
-      if (player.position.y > b.h + 0.2 - 0.3) continue // standing on the roof
+      if (player.position.y > car.y + b.h + 0.2 - 0.3) continue // standing on the roof
       const side = lx >= 0 ? 1 : -1
       const nx = side * (b.hw + r + 0.08)
       const wx = car.x + nx * cy + (lz + b.z) * sy
       const wz = car.z - nx * sy + (lz + b.z) * cy
-      const fast = state.speed > 2
       const ox = cy * side
       const oz = -sy * side
       const k = TRAIN.shove
+      const fast = Math.abs(state.speed) > 2
       shovePlayer(wx, wz, fast ? ox * k.speed + dirX() * state.speed * 0.5 : 0, fast ? k.lift : 0, fast ? oz * k.speed + dirZ() * state.speed * 0.5 : 0)
       return
     }
@@ -260,7 +273,7 @@ export function createTrain(scene, particles) {
   onRebase(() => {
     for (const car of cars) {
       pose(car, car.s)
-      car.rb.setTranslation({ x: car.x, y: 0, z: car.z }, true)
+      car.rb.setTranslation({ x: car.x, y: car.y, z: car.z }, true)
     }
   })
 
@@ -320,18 +333,19 @@ export function createTrain(scene, particles) {
       const car = cars[i]
       const s = car.sPrev + (car.s - car.sPrev) * alpha
       pose(car, s)
-      car.root.position.set(car.x, 0, car.z)
-      car.root.rotation.y = car.yaw
+      car.root.position.set(car.x, car.y, car.z)
+      car.root.rotation.set(car.pitch, car.yaw, 0)
       // Body: lean out on curves, wobble with speed, kick and dip at joints.
       const W = TRAIN.sway
       const stiff = i === 0 ? 0.35 : i === 1 ? 0.6 : 1
-      const lean = Math.max(-0.07, Math.min(0.07, curvatureAt(s) * v * v * W.curve))
+      const lean = Math.max(-0.07, Math.min(0.07, curvatureAt(s) * v * Math.abs(v) * W.curve))
       car.roll += (lean - car.roll) * Math.min(1, dt * W.ease)
       car.kick *= Math.exp(-dt * 6)
       car.bump *= Math.exp(-dt * 10)
-      const wobble = Math.sin(state.simTime * 2.6 + car.phase) * W.wobble * Math.min(1, v / 15)
+      const sv = Math.min(1, Math.abs(v) / 15)
+      const wobble = Math.sin(state.simTime * 2.6 + car.phase) * W.wobble * sv
       car.body.rotation.z = (car.roll + car.kick + wobble) * stiff
-      car.body.rotation.x = Math.sin(state.simTime * 1.9 + car.phase) * W.wobble * 0.3 * Math.min(1, v / 15) * stiff
+      car.body.rotation.x = Math.sin(state.simTime * 1.9 + car.phase) * W.wobble * 0.3 * sv * stiff
       car.body.position.y = -car.bump * stiff
 
       // Wheels.
@@ -352,15 +366,30 @@ export function createTrain(scene, particles) {
     drivers.instanceMatrix.needsUpdate = true
     smalls.instanceMatrix.needsUpdate = true
 
-    // Idle smoke while standing; dust kicked up at speed on High.
+    // Idle smoke (tinted by the boiler) while standing or coasting; dust kicked up at speed on High.
     idleTimer -= dt
-    if (v < 0.6 && idleTimer <= 0) {
+    if ((Math.abs(v) < 0.6 || sim.steamUse <= 0.04) && idleTimer <= 0) {
       idleTimer = 0.45
       carMatrixOf(engine, carMatrix)
       const p = stackWorld.copy(engine.def.stack).applyMatrix4(carMatrix)
-      particles.emit('smoke', p.x, p.y, p.z, 0, 2.2, 0, 0.6)
+      const size = smokeTint()
+      particles.emit('smoke', p.x, p.y, p.z, dirX() * v * 0.9, 2.2, dirZ() * v * 0.9, 0.6 * size)
+      particles.clearTint()
     }
-    if (v > 8 && particles.scale > 0.9) {
+    // Brake shoes spark under hard braking at speed (High: full shower, lower presets a few).
+    if (sim.brakeForce > 0.45 && Math.abs(v) > 5) {
+      sparkTimer -= dt * sim.brakeForce * Math.min(1, Math.abs(v) / 15) * (particles.scale > 0.8 ? 1 : 0.35)
+      if (sparkTimer <= 0) {
+        sparkTimer = 0.05
+        const car = cars[(Math.random() * cars.length) | 0]
+        const axle = car.def.axles[(Math.random() * car.def.axles.length) | 0]
+        const side = Math.random() < 0.5 ? -1 : 1
+        carMatrixOf(car, carMatrix)
+        const sp = stackWorld.set(side * G2, 0.15, axle.z + axle.r * 0.6).applyMatrix4(carMatrix)
+        particles.emit('spark', sp.x, sp.y, sp.z, dirX() * v * 0.85 + side * Math.cos(car.yaw) * 1.5, 1.5 + Math.random() * 2, dirZ() * v * 0.85 - side * Math.sin(car.yaw) * 1.5, 0.8 + Math.random() * 0.6)
+      }
+    }
+    if (Math.abs(v) > 8 && particles.scale > 0.9) {
       dustTimer -= dt
       if (dustTimer <= 0) {
         dustTimer = 0.12
@@ -369,18 +398,25 @@ export function createTrain(scene, particles) {
         const side = Math.random() < 0.5 ? -1 : 1
         const x = last.x + Math.sin(last.yaw) * off + Math.cos(last.yaw) * side * 1.6
         const z = last.z + Math.cos(last.yaw) * off - Math.sin(last.yaw) * side * 1.6
-        particles.emit('dust', x, 0.3, z, dirX() * v * 0.3, 0.6, dirZ() * v * 0.3, 1)
+        particles.emit('dust', x, last.y + 0.3, z, dirX() * v * 0.3, 0.6, dirZ() * v * 0.3, 1)
       }
     }
   }
   let idleTimer = 0
   let dustTimer = 0
+  let sparkTimer = 0
 
   return {
     root,
     state,
     cars,
+    engine,
+    engineSim,
+    sim,
     update,
+    carMatrixOf,
+    dirX,
+    dirZ,
     get position() {
       return engine.root.position
     },
@@ -404,11 +440,6 @@ export function createTrain(scene, particles) {
     },
     onChuff: (fn) => listeners.chuff.push(fn),
     onClack: (fn) => listeners.clack.push(fn),
-    // Dev keys: nudge the target speed (overrides the cruise driver).
-    nudgeTarget(sign) {
-      const base = state.devTarget ?? state.target
-      state.devTarget = Math.max(0, Math.min(TRAIN.maxSpeed, base + sign * TRAIN.devStep))
-    },
     setNight(t) {
       materials.glass.emissiveIntensity = t * 1.8
       materials.lamp.emissiveIntensity = 1.2 + t * 4

@@ -2,7 +2,7 @@ import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamer
 import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, TRAIN, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
-import { installTouch } from './touch.js'
+import { installTouch, onWorldTap } from './touch.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn, setSpawnProvider, shiftPlayer } from './player.js'
 import { setCameraSensitivity, shiftCamera, syncYawToPlayer, update as updateCamera } from './camera.js'
 import { onModeChanged, toggleMode } from './modes.js'
@@ -20,6 +20,10 @@ import { createTrain } from './train/train.js'
 import * as audio from './audio/audio.js'
 import * as music from './audio/music.js'
 import { createTrainAudio } from './audio/trainAudio.js'
+import { createEngineAudio } from './audio/engineAudio.js'
+import { createCab } from './train/cab.js'
+import { createPlatforms } from './platform.js'
+import { createHud } from './hud.js'
 import { createPerf } from './perf.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
@@ -108,6 +112,7 @@ terrain = createTerrain(scene)
 particles = createParticles(scene, renderer)
 createPlayerBody() // before the train: its tick runs first, then the train may shove the player
 const train = createTrain(scene, particles)
+const platforms = createPlatforms(scene)
 
 // Respawn (R, the touch button, the portal) = beside the line just ahead of the engine.
 setSpawnProvider(() => {
@@ -130,6 +135,24 @@ onRebase((dx, dz) => {
 audio.install()
 music.start()
 const trainAudio = createTrainAudio(train)
+const sfx = createEngineAudio()
+
+// --- Engine cab (Phase 2): controls, riding, HUD ---
+let cab = null
+const hud = createHud({
+  board: () => cab.board(),
+  leave: () => cab.leave(),
+  throttle: (v) => cab.setThrottle(v),
+  brake: (v) => cab.setBrake(v),
+  shovelDown: () => cab.shovelDown(),
+  shovelUp: () => cab.shovelUp(),
+  door: () => cab.toggleDoor(),
+  whistle: (on) => cab.setWhistle(on),
+  valve: () => cab.toggleValve(),
+  camera: () => toggleMode(),
+})
+cab = createCab({ train, camera, particles, terrain, hud, sfx, platforms })
+onWorldTap((x, y) => cab.tap(x, y))
 
 // --- Player avatar ----------------------------------------------------------
 // The Bloxity base rig (player.glb; procedural fallback if it fails), dressed
@@ -189,8 +212,10 @@ onKey('KeyN', () => lighting.toggleDayNight())
 onKey('KeyR', respawn)
 onKey('KeyT', respawn)
 if (import.meta.env.DEV || DEV_MODE) {
-  onKey('BracketLeft', () => train.nudgeTarget(-1))
-  onKey('BracketRight', () => train.nudgeTarget(1))
+  // Dev: K refill coal and water, O pressure to the green, L platform marker just ahead.
+  onKey('KeyK', () => train.engineSim.refill())
+  onKey('KeyO', () => train.engineSim.setPressure(0.6))
+  onKey('KeyL', () => platforms.placeAhead(train.s - TRAIN.cab.z))
 }
 installTouch({ mode: toggleMode, day: () => lighting.toggleDayNight(), respawn })
 
@@ -221,6 +246,9 @@ renderer.setAnimationLoop(() => {
   stepPhysics(dt) // player controller, train, then the world, at the fixed rate
   interpolatePlayer()
   train.update(dt, physics.alpha)
+  cab.update(dt)
+  platforms.update(dt, train.s, train.speed)
+  hud.update(dt)
 
   const p = player.renderPosition
   playerGroup.position.set(p.x, p.y, p.z)
@@ -250,13 +278,14 @@ renderer.setAnimationLoop(() => {
   lighting.update(dt, playerGroup.position)
   night += ((lighting.isNight() ? 1 : 0) - night) * Math.min(1, dt / 2)
   train.setNight(night)
+  cab.setNight(night)
   terrain.setNight(night)
   world.setNight(night)
   particles.setLight(1 - night * 0.75)
 
   audio.updateListener(camera)
   trainAudio.update()
-  music.setSpeed(train.speed)
+  music.setSpeed(Math.abs(train.speed))
 
   postfx.render()
   perf.end(dt)
@@ -281,5 +310,5 @@ if (import.meta.env.DEV) {
     resetPlayer({ x, y, z }, facing)
     syncYawToPlayer()
   }
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport, train, terrain, track, origin, rebase, applyPreset, audio, music }
+  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, platforms, sim: train.sim, engineSim: train.engineSim }
 }

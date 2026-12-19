@@ -101,8 +101,15 @@ function installJoystick(zone) {
   zone.addEventListener('pointercancel', (e) => e.pointerId === id && release())
 }
 
+// A short, still touch on the look zone is a tap on the world (cab controls).
+let tapHandler = null
+export function onWorldTap(fn) {
+  tapHandler = fn
+}
+
 function installLook(zone) {
   const fingers = new Map() // pointerId -> { x, y }
+  const tap = { id: -1, x: 0, y: 0, t: 0, moved: 0 }
   let pinch = 0 // finger spread last frame, 0 = not pinching
 
   const spread = () => {
@@ -120,12 +127,20 @@ function installLook(zone) {
     capture(zone, e.pointerId)
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (fingers.size >= 2) pinch = spread()
+    if (fingers.size === 1) {
+      tap.id = e.pointerId
+      tap.x = e.clientX
+      tap.y = e.clientY
+      tap.t = performance.now()
+      tap.moved = 0
+    } else tap.id = -1
   })
   zone.addEventListener('pointermove', (e) => {
     const f = fingers.get(e.pointerId)
     if (!f) return
     const dx = e.clientX - f.x
     const dy = e.clientY - f.y
+    if (e.pointerId === tap.id) tap.moved += Math.abs(dx) + Math.abs(dy)
     f.x = e.clientX
     f.y = e.clientY
     if (fingers.size === 1) {
@@ -138,8 +153,15 @@ function installLook(zone) {
       pinch = now
     }
   })
-  zone.addEventListener('pointerup', lift)
-  zone.addEventListener('pointercancel', lift)
+  zone.addEventListener('pointerup', (e) => {
+    if (e.pointerId === tap.id && tap.moved < 12 && performance.now() - tap.t < 300) tapHandler?.(tap.x, tap.y)
+    tap.id = -1
+    lift(e)
+  })
+  zone.addEventListener('pointercancel', (e) => {
+    tap.id = -1
+    lift(e)
+  })
 }
 
 // actions: { mode, day, respawn } callbacks (the menu is Boxity's toolbar).

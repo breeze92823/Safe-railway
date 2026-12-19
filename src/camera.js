@@ -40,6 +40,16 @@ export function shiftCamera(dx, dz) {
   lastPlayerPos.z -= dz
 }
 
+// Turns the view with the cab the player rides in (the engine's yaw change this frame).
+export function addYaw(d) {
+  state.yaw += d
+}
+// Riding: follow the player exactly (a smoothed follow would lag a fast train).
+let rigid = false
+export function setRigidFollow(on) {
+  rigid = on
+}
+
 // Snaps the orbit to sit directly behind the player.
 export function syncYawToPlayer() {
   state.yaw = player.facing + Math.PI
@@ -100,11 +110,11 @@ export function update(camera, dt) {
     followed.z = p.z
     clearance = 1
     initialised = true
-  } else if (fp) {
-    // First person: no horizontal lag (it reads as input delay); only steps are eased.
+  } else if (fp || rigid) {
+    // First person (or riding the train): no horizontal lag (it reads as input delay); only steps are eased.
     followed.x = p.x
     followed.z = p.z
-    followed.y += (p.y - followed.y) * (1 - Math.exp(-25 * dt))
+    followed.y = rigid ? p.y : followed.y + (p.y - followed.y) * (1 - Math.exp(-25 * dt))
   } else {
     const t = dt > 0 ? 1 - Math.exp(-CAMERA.followLerp * dt) : 1
     followed.x += (p.x - followed.x) * t
@@ -113,10 +123,14 @@ export function update(camera, dt) {
   }
 
   // Sprint framing: FOV widens a little at speed.
-  const speed = Math.hypot(player.velocity.x, player.velocity.z)
+  const speed = rigid ? 0 : Math.hypot(player.velocity.x, player.velocity.z)
   const targetRush = clamp((speed - PHYSICS.walkSpeed) / (PHYSICS.sprintSpeed - PHYSICS.walkSpeed), 0, 1)
   rush += (targetRush - rush) * (1 - Math.exp(-CAMERA.speedEase * dt))
-  const fov = CAMERA.fov + CAMERA.speedFov * rush
+  // Portrait screens: widen the vertical FOV so the horizontal view never drops
+  // below what a square screen sees (the cab controls stay in view on a phone).
+  const aspect = camera.aspect
+  const base = aspect >= 1 ? CAMERA.fov : Math.min(CAMERA.maxPortraitFov, (2 * Math.atan(Math.tan((CAMERA.fov * Math.PI) / 360) / aspect) * 180) / Math.PI)
+  const fov = base + CAMERA.speedFov * rush
   if (Math.abs(camera.fov - fov) > 0.01) {
     camera.fov = fov
     camera.updateProjectionMatrix()

@@ -10,6 +10,8 @@ export const inputState = {
   zoom: 0, // wheel notches since the camera last read them (+ = away)
   sprint: false,
   jump: false, // edge: cleared by player.js
+  lookHold: false, // true while the mouse drags a cab lever: mouse movement goes to the lever, not the camera
+  drag: { dx: 0, dy: 0 }, // pointer-lock movement while lookHold (consumed by the cab)
 }
 
 // One wheel notch per WheelEvent.deltaMode (pixels, lines, pages), so a trackpad
@@ -18,6 +20,7 @@ const NOTCH_PER_DELTA = [1 / 100, 1 / 3, 1]
 
 const held = new Set()
 const keyActions = new Map() // code -> fn, for one-shot keys (mode toggle, day/night...)
+const keyUpActions = new Map() // code -> fn on release (hold-and-release actions)
 let orbiting = false // right-drag fallback where pointer lock is refused
 let canvas = null
 const touch = { x: 0, z: 0, sprint: false }
@@ -34,6 +37,12 @@ export function requestLock() {
 export function onKey(code, fn) {
   keyActions.set(code, fn)
 }
+// Registers a key release handler.
+export function onKeyUp(code, fn) {
+  keyUpActions.set(code, fn)
+}
+// Is a key held right now (for held controls such as the cab levers)?
+export const isHeld = (code) => held.has(code)
 
 function recomputeMove() {
   let x = 0
@@ -78,7 +87,8 @@ export function install(showMenu, canvasEl) {
     recomputeMove()
   })
   window.addEventListener('keyup', (e) => {
-    held.delete(e.code)
+    const was = held.delete(e.code)
+    if (was) keyUpActions.get(e.code)?.()
     recomputeMove()
   })
   window.addEventListener('pointerdown', (e) => {
@@ -96,6 +106,11 @@ export function install(showMenu, canvasEl) {
     if (e.button === 0 || e.button === 2) orbiting = false
   })
   window.addEventListener('pointermove', (e) => {
+    if (inputState.lookHold) {
+      inputState.drag.dx += e.movementX || 0
+      inputState.drag.dy += e.movementY || 0
+      return
+    }
     if (!orbiting && !isLocked()) return
     inputState.look.dx += e.movementX || 0
     inputState.look.dy += e.movementY || 0
@@ -112,6 +127,7 @@ export function install(showMenu, canvasEl) {
   )
   window.addEventListener('contextmenu', (e) => e.preventDefault())
   window.addEventListener('blur', () => {
+    for (const code of held) keyUpActions.get(code)?.()
     held.clear()
     orbiting = false
     inputState.jump = false

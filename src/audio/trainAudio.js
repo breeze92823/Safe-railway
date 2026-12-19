@@ -35,7 +35,7 @@ export function createTrainAudio(train) {
   train.onChuff((simTime, strength, x, y, z) => {
     if (!ready) return
     // Each chuff softens as they run together at speed.
-    const v = train.speed
+    const v = Math.abs(train.speed)
     const gain = strength * (1 - Math.min(0.55, v / 40))
     audio.play('chuff', { when: audio.at(simTime), x, y, z, gain, rate: 0.92 + Math.min(0.2, v / 100) })
   })
@@ -47,14 +47,14 @@ export function createTrainAudio(train) {
     const dx = x - L.x
     const dz = z - L.z
     if (dx * dx + dz * dz > range2) return
-    const v = train.speed
+    const v = Math.abs(train.speed)
     audio.play('clack', { when: audio.at(simTime), x, y, z, gain: 0.45 + Math.min(0.55, v / 25), rate: 0.95 + Math.min(0.15, v / 120) })
   })
 
   return {
     update() {
       if (!ready) return
-      const v = train.speed
+      const v = Math.abs(train.speed)
       const mid = train.cars[1].root.position
       roll.setPosition(mid.x, 1, mid.z)
       let g = AUDIO.roll.gain * Math.min(1, v / AUDIO.roll.refSpeed)

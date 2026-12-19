@@ -110,7 +110,7 @@ export function buildEngine(materials) {
     b.box('iron', 0.04, 0.12, 7.0, s * 1.54, 1.66, -1.2) // board edge
   }
   // Boiler, smokebox and bands.
-  b.cyl('iron', boilerR, 7.0, 0, boilerY, -0.9, 'z', 24)
+  b.cyl('iron', boilerR, 6.7, 0, boilerY, -1.05, 'z', 24) // ends just behind the backhead
   b.cyl('black', 0.88, 1.15, 0, boilerY, -4.95, 'z', 24)
   b.cyl('iron', 0.72, 0.08, 0, boilerY, -5.55, 'z', 24) // smokebox door
   b.cyl('brass', 0.1, 0.12, 0, boilerY, -5.62, 'z', 10) // door handle hub
@@ -152,17 +152,37 @@ export function buildEngine(materials) {
     // Sand pipe and handrail.
     b.cyl('brass', 0.03, 6.0, s * 0.92, boilerY + 0.45, -1.3, 'z', 6)
   }
-  // Firebox and cab.
-  b.box('black', 1.5, 1.1, 1.6, 0, 1.4, 2.9)
-  const cabZ = 3.3
-  const cabD = 2.2
-  const floor = 1.65
+  // Firebox (between the drivers) and cab. The boiler's back end (backhead)
+  // closes the cab front; the controls on it are separate moving parts (buildCab).
+  const K = TRAIN.cab
+  const cabZ = K.z
+  const cabD = K.depth
+  const floor = K.floor
+  b.box('black', 1.5, 1.1, 1.2, 0, 1.4, 1.8)
   b.box('wood', 2.8, 0.12, cabD, 0, floor, cabZ) // floor
-  // Front wall with two round-topped windows (approximated: lower panel, posts, header).
-  b.box('red', 2.8, 0.9, 0.12, 0, floor + 0.45, cabZ - cabD / 2)
-  b.box('red', 2.8, 0.4, 0.12, 0, floor + 1.85, cabZ - cabD / 2)
-  for (const x of [-1.3, 0, 1.3]) b.box('red', 0.3, 0.6, 0.12, x, floor + 1.25, cabZ - cabD / 2)
-  for (const x of [-0.65, 0.65]) b.box('glass', 0.95, 0.55, 0.04, x, floor + 1.25, cabZ - cabD / 2)
+  // Backhead: boiler end plate filling the front of the cab, door frame and fire-hole ring.
+  const bh = K.backhead
+  b.box('iron', 1.9, 1.95, 0.12, 0, floor + 0.98, bh - 0.06)
+  b.cyl('black', boilerR + 0.05, 0.14, 0, boilerY, bh - 0.08, 'z', 24)
+  b.box('iron', 0.72, 0.08, 0.06, 0, floor + 0.84, bh + 0.02) // door frame, top
+  b.box('iron', 0.72, 0.08, 0.06, 0, floor + 0.3, bh + 0.02) // bottom
+  b.box('iron', 0.06, 0.6, 0.06, -0.33, floor + 0.57, bh + 0.02)
+  b.box('iron', 0.06, 0.6, 0.06, 0.33, floor + 0.57, bh + 0.02)
+  // Gauge mount, water glass, valve stems and pipes (brass).
+  b.cyl('brass', 0.2, 0.06, K.gauge.x, floor + K.gauge.y, bh + 0.03, 'z', 24)
+  b.cyl('black', 0.175, 0.02, K.gauge.x, floor + K.gauge.y, bh + 0.065, 'z', 24) // dial face backing
+  b.box('brass', 0.08, 0.5, 0.05, -0.5, floor + 1.32, bh + 0.03) // water glass frame
+  b.cyl('brass', 0.025, 0.9, -0.85, floor + 0.9, bh + 0.05, 'y', 6) // injector pipe
+  b.cyl('brass', 0.025, 0.7, 0.85, floor + 1.45, bh + 0.05, 'x', 6) // throttle rod
+  b.box('iron', 0.1, 0.16, 0.12, K.throttle.x, floor + K.throttle.y, bh + 0.06) // throttle pivot
+  b.box('iron', 0.18, 0.14, 0.3, K.brake.x, floor + 0.08, K.brake.z) // brake stand
+  b.box('iron', 0.1, 0.1, 0.1, K.whistle.x, floor + 2.02, K.whistle.z) // whistle cord pulley
+  // Front wall around the boiler with two windows (lower panel, posts, header).
+  const fw = cabZ - cabD / 2
+  for (const s of [-1, 1]) b.box('red', 0.45, 0.9, 0.12, s * 1.17, floor + 0.45, fw)
+  b.box('red', 2.8, 0.4, 0.12, 0, floor + 1.85, fw)
+  for (const x of [-1.3, 1.3]) b.box('red', 0.3, 0.6, 0.12, x, floor + 1.25, fw)
+  for (const x of [-0.95, 0.95]) b.box('glass', 0.4, 0.55, 0.04, x, floor + 1.25, fw)
   // Side walls with a window each.
   for (const s of [-1, 1]) {
     const x = s * 1.4
@@ -170,27 +190,28 @@ export function buildEngine(materials) {
     b.box('red', 0.12, 0.35, cabD, x, floor + 1.9, cabZ)
     b.box('red', 0.12, 0.65, 0.35, x, floor + 1.35, cabZ - cabD / 2 + 0.18)
     b.box('red', 0.12, 0.65, 0.45, x, floor + 1.35, cabZ + cabD / 2 - 0.22)
-    b.box('glass', 0.03, 0.62, 1.38, x, floor + 1.35, cabZ)
+    b.box('glass', 0.03, 0.62, cabD - 0.82, x, floor + 1.35, cabZ - 0.07)
     b.box('trim', 0.14, 0.06, cabD, x, floor + 1.02, cabZ)
     b.box('trim', 0.14, 0.06, cabD, x, floor + 1.7, cabZ)
     // Cab steps and grab rail.
-    b.box('black', 0.4, 0.05, 0.4, s * 1.45, 0.75, cabZ + 0.8)
+    b.box('black', 0.4, 0.05, 0.4, s * 1.45, 0.75, K.step.z)
+    b.box('black', 0.4, 0.05, 0.4, s * 1.45, 1.2, K.step.z)
     b.cyl('brass', 0.03, 1.2, s * 1.48, floor + 0.7, cabZ + cabD / 2 + 0.05, 'y', 6)
   }
   // Roof with overhang and a vent.
-  b.box('roof', 3.1, 0.12, cabD + 0.7, 0, floor + 2.12, cabZ + 0.1)
-  b.box('roof', 2.6, 0.1, cabD + 0.4, 0, floor + 2.22, cabZ + 0.1)
+  b.box('roof', 3.1, 0.12, cabD + 0.5, 0, floor + 2.12, cabZ)
+  b.box('roof', 2.6, 0.1, cabD + 0.3, 0, floor + 2.22, cabZ)
   b.box('black', 0.8, 0.12, 0.8, 0, floor + 2.32, cabZ)
   // Rear drawbar.
-  b.box('black', 0.25, 0.25, 0.4, 0, 1.0, 4.55)
+  b.box('black', 0.25, 0.25, 0.4, 0, 1.0, 4.7)
   // Pilot truck frame.
   for (const s of [-1, 1]) b.box('iron', 0.12, 0.25, 1.9, s * (G2 + 0.12), TR + 0.05, -3.5)
 
   return {
     group: b.build(materials),
-    length: 10.7, // buffer to drawbar
+    length: 10.85, // buffer to drawbar
     front: -5.95,
-    back: 4.75,
+    back: 4.9,
     pivots: 2.6, // half distance between the points that follow the rails
     axles: [
       { z: -4.1, r: TR },
@@ -198,8 +219,10 @@ export function buildEngine(materials) {
       { z: 0.2, r: DR, driver: true },
       { z: 2.1, r: DR, driver: true },
     ],
-    box: { hw: 1.45, h: 4.6, hl: 5.2, z: -0.6 },
+    box: { hw: 1.45, h: 4.6, hl: 5.35, z: -0.5 },
     stack: new Vector3(0, boilerY + 2.7, -4.95),
+    safetyValve: new Vector3(0, boilerY + 1.5, -1.3),
+    whistle: new Vector3(0.3, boilerY + 1.35, 1.7),
     cylinders: [new Vector3(-1.22, 0.9, -4.3), new Vector3(1.22, 0.9, -4.3)],
     cylinderY: 1.05,
     driverZ: [0.2, 2.1],

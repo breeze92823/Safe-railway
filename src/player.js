@@ -15,6 +15,7 @@ export const player = {
   renderPosition: { x: 0, y: 0, z: 0 }, // feet, interpolated for this frame
   velocity: { x: 0, y: 0, z: 0 },
   grounded: true,
+  riding: false, // in the engine cab: cab.js moves the player in the cab's frame
   facing: SPAWN_FACING, // yaw the character model faces, radians
   dims: { ...PLAYER_DIMS },
 }
@@ -46,6 +47,8 @@ export function createPlayerBody() {
 }
 
 export function resetPlayer(spawn = SPAWN, facing = SPAWN_FACING) {
+  if (player.riding) leaveHook?.()
+  player.riding = false
   player.position.x = prev.x = player.renderPosition.x = spawn.x
   player.position.y = prev.y = player.renderPosition.y = spawn.y
   player.position.z = prev.z = player.renderPosition.z = spawn.z
@@ -54,6 +57,24 @@ export function resetPlayer(spawn = SPAWN, facing = SPAWN_FACING) {
   player.facing = facing
   body?.setTranslation({ x: spawn.x, y: spawn.y + HALF, z: spawn.z }, true)
   body?.setNextKinematicTranslation({ x: spawn.x, y: spawn.y + HALF, z: spawn.z })
+}
+
+// Called when a reset (respawn, teleport) pulls the player out of the cab.
+let leaveHook = null
+export function onForcedLeave(fn) {
+  leaveHook = fn
+}
+
+// Places the riding player (cab.js): feet at the latest tick, and where the
+// previous tick had them for interpolation, plus the body for queries.
+export function setRidingPose(x, y, z, px, py, pz) {
+  prev.x = px
+  prev.y = py
+  prev.z = pz
+  player.position.x = x
+  player.position.y = y
+  player.position.z = z
+  body.setNextKinematicTranslation({ x, y: y + HALF, z })
 }
 
 // Where respawn() puts the player: () => { x, y, z, facing } (default: SPAWN).
@@ -122,6 +143,7 @@ function approach2D(v, targetX, targetZ, maxDelta) {
 }
 
 function step(dt) {
+  if (player.riding) return // cab.js moves the player
   prev.x = player.position.x
   prev.y = player.position.y
   prev.z = player.position.z

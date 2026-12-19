@@ -45,6 +45,17 @@ export const TRACK = {
   colliderRange: 120, // m from the player that the ballast gets colliders
   pole: { spacing: 48, offset: 5.2, height: 6.2 }, // telegraph poles beside the line
   colors: { ballast: '#7a6656', ballastDark: '#5a4a3e', sleeper: '#5a3d26', rail: '#8d939b', pole: '#6b4a2c', wire: '#2a2420' },
+  // Gentle grades: raw(s) = sum amp * sin(s / length + phase), then terraced in
+  // steps of `step` m so climbs alternate with long level stretches. Max grade
+  // about 1.6 %, height within about +-9 m. The first `ramp` m from the start are eased in.
+  grades: {
+    waves: [
+      { amp: 6, length: 1500, phase: 0.6 },
+      { amp: 2.6, length: 640, phase: 2.2 },
+    ],
+    step: 3.2,
+    ramp: 1500,
+  },
 }
 
 // --- Desert terrain (terrain.js) ----------------------------------------------------
@@ -79,10 +90,7 @@ export const SCENERY = {
 
 // --- Train (train/) -----------------------------------------------------------------
 export const TRAIN = {
-  // Cruise driver (no cab controls until Phase 2): eases between these speeds.
-  cruise: { speeds: [14, 20, 10, 17], hold: 28, accel: 0.9, decel: 1.2, startDelay: 2.5 },
-  maxSpeed: 24, // m/s (dev keys clamp here)
-  devStep: 3, // m/s per [ / ] press
+  maxSpeed: 26, // m/s hard cap (sound and music scale to it)
   startS: 0, // arc length of the engine at boot
   coupling: 1.0, // m gap between car ends
   slack: 0.18, // m each coupler stretches or bunches under acceleration
@@ -94,6 +102,28 @@ export const TRAIN = {
   bounce: 0.025, // m the body dips at a rail joint
   spawn: { ahead: 30, side: 9 }, // the player appears this far ahead of the engine, beside the line
   shove: { speed: 9, lift: 5 }, // m/s a car flings the player it runs into
+  // Cab layout in engine car space (origin on the rail tops at the car centre, -Z = forward).
+  cab: {
+    z: 3.55, // cab centre
+    depth: 2.5,
+    floor: 1.65, // floor top
+    backhead: 2.45, // z of the boiler back plate (the controls are on it)
+    walk: { x: 1.0, zMin: 2.85, zMax: 4.5 }, // where the player's feet may go
+    step: { z: 4.45 }, // cab steps either side
+    boardRange: 2.3, // m from a step the player can climb in
+    leaveSafeSpeed: 3, // m/s: faster than this, leaving the cab is a jump with the train's speed
+    climbTime: 0.45, // s the climb in or out takes
+    eye: 1.62, // m above the floor (first person in the cab)
+    door: { y: 0.57, width: 0.6, height: 0.5 },
+    gauge: { x: 0.48, y: 1.52, radius: 0.16 },
+    throttle: { x: 0.62, y: 1.25, length: 0.5, closed: 0.15, open: 1.25, reverse: -0.25 }, // lever angle about X (radians)
+    brake: { x: 0.98, z: 3.15, length: 1.05, released: -0.4, applied: 0.45 },
+    whistle: { x: 0.32, z: 2.95 },
+    valve: { x: -0.62, y: 0.95, radius: 0.13 },
+    coalGate: { x: -0.3, y: 0.6, z: 6.0 }, // where the shovel scoops (tender coal, above the floor)
+    walkSpeed: 2.2, // m/s walking in the cab (3.2 with sprint)
+    needle: { stiffness: 70, damping: 7, chuff: 0.12, clack: 0.06, rattleHot: 0.02, rattleRed: 0.05 },
+  },
   colors: {
     iron: '#2e3740',
     black: '#17181a',
@@ -109,12 +139,82 @@ export const TRAIN = {
   },
 }
 
+// Steam engine physics (train/engine.js). Pressure p is 0..1 (gauge fraction).
+export const BOILER = {
+  // Zones: [name, upper bound]; burst at 1.0.
+  zones: { cold: 0.2, low: 0.45, green: 0.75, hot: 0.9 },
+  start: { pressure: 0.5, fire: 0.45, heat: 0.7, water: 0.85, tank: 1, coal: 140 },
+  // Fire: coal in the box (0..1) heats the boiler; heat (0..1) eases toward it.
+  shovel: { coal: 0.11, cleanCoal: 0.15, delay: 1.5, catchTime: 1.2, windUp: 0.25, window: [0.55, 0.85], maxHold: 1.6, tenderUse: 1 },
+  fireToHeat: 1.6, // heat target = fire * this, capped at 1
+  heatEase: 3.5, // s
+  burn: 0.01, // fire used per s at heat 1 (x2 when hot)
+  hotBurn: 2,
+  heatGain: 0.034, // pressure per s at full heat
+  idleLoss: 0.004, // pressure per s always lost
+  steamUse: 0.024, // pressure per s at full throttle at speed
+  doorLoss: 0.016, // pressure per s while the firebox door is open (scaled by heat)
+  doorCool: 0.5, // heat target multiplier while the door is open
+  safetyVent: 0.006, // pressure per s the safety valve lets off in the red
+  // Water: boiler level 0..1 falls with steam use; the injector (water valve) refills it from the tank.
+  waterUse: 0.007, // boiler level per s at full steam use
+  injectorRate: 0.045, // boiler level per s with the valve open
+  injectorCool: 0.01, // pressure per s the cold feed water costs
+  tankPerBoiler: 0.16, // tank fraction used per boiler level injected
+  lowWater: 0.3, // below this the boiler overheats faster
+  lowWaterGain: 1.6, // heat gain multiplier when low
+  warning: 5, // s in the red before the boiler bursts
+  greenBonus: 0.1, // bonus distance per m run in the green
+  // Burst and the patch minigame.
+  patch: { time: 20, seams: 5, hits: 3, recoverPressure: 0.3, recoverFire: 0.25 },
+}
+export const ENGINE = {
+  // Pulling: accel = throttle * pull(pressure) * min(maxAccel, power / speed).
+  maxAccel: 0.6, // m/s^2
+  power: 8.4, // m/s^3
+  // pull(p) through these points (zones: cold crawls, green full, hot faster).
+  pull: [[0, 0], [0.2, 0.08], [0.45, 0.55], [0.6, 0.9], [0.75, 1.0], [0.9, 1.25], [1, 1.3]],
+  reverseSpeed: 3, // m/s cap backing up
+  reversePull: 0.5, // share of forward pull in the reverse notch
+  rolling: 0.02, // m/s^2 rolling resistance
+  drag: 0.00082, // m/s^2 per (m/s)^2
+  gravity: 9.8, // grade term: g * grade
+  brake: 1.7, // m/s^2 at full brake force
+  brakeLag: 1.1, // s the brake force takes to follow the lever
+  leverRate: { throttle: 0.9, brake: 0.75 }, // lever travel per s while a key is held
+  leverEase: 6, // 1/s the visible lever follows its target (weight)
+  stopSpeed: 0.05, // m/s counted as stopped
+}
+
+// Placeholder platform markers (platform.js) for testing a Smooth Stop. Real stations are Phase 4.
+export const PLATFORM = {
+  first: 650, // m ahead of the start
+  spacing: 3200, // m between markers
+  length: 30, // m between the posts: stop with the cab inside
+  side: 3.4, // m right of the track centre
+  width: 3, // m deep
+  height: 0.9,
+  flatSearch: 1500, // m searched forward for level track
+  devAhead: 320, // m ahead the dev key places one
+  colors: { board: '#8b6a45', edge: '#d9c39a', postA: '#c8322a', postB: '#f2ece0', sign: '#2b211b' },
+}
+
 // Particles (particles.js). Pool size scales with the preset's `particles`.
 export const PARTICLES = {
   capacity: 320,
   smoke: { life: 3.6, size: [1.4, 7.5], rise: 3.2, colorA: '#3b3631', colorB: '#a8a29a', alpha: 0.72 },
   steam: { life: 0.9, size: [0.6, 2.6], colorA: '#ffffff', colorB: '#e8eef2', alpha: 0.6 },
   dust: { life: 1.6, size: [0.8, 3.2], colorA: '#c99a68', colorB: '#d9b48a', alpha: 0.35 },
+  spark: { life: 0.55, size: [0.22, 0.06], rise: -14, colorA: '#ffd890', colorB: '#ff5a1a', alpha: 1 },
+  // Smoke colour by boiler zone: tint mixed into the smoke, density (alpha x) and size x.
+  smokeByZone: {
+    cold: { tint: '#d8d4ce', mix: 0.85, alpha: 0.45, size: 0.6 },
+    low: { tint: '#bdb8b0', mix: 0.55, alpha: 0.7, size: 0.85 },
+    green: { tint: '#8f8a84', mix: 0, alpha: 1, size: 1 },
+    hot: { tint: '#2a211b', mix: 0.65, alpha: 1.2, size: 1.2 },
+    red: { tint: '#0d0b0a', mix: 0.85, alpha: 1.35, size: 1.35 },
+    burst: { tint: '#f4f4f2', mix: 0.9, alpha: 0.9, size: 1.1 },
+  },
   drag: 1.4, // 1/s
   wind: { x: 1.6, z: 0.6 }, // m/s drift
 }
@@ -131,7 +231,20 @@ export const AUDIO = {
     // max = simultaneous voices of that sound, cooldown = s before it may play again
     chuff: { max: 4, cooldown: 0.03, gain: 0.85, pitch: 0.06 },
     clack: { max: 8, cooldown: 0.012, gain: 0.5, pitch: 0.08 },
+    shovel: { max: 2, cooldown: 0.15, gain: 0.8, pitch: 0.07 },
+    coalHit: { max: 2, cooldown: 0.1, gain: 0.7, pitch: 0.06 },
+    door: { max: 1, cooldown: 0.12, gain: 0.75, pitch: 0.05 },
+    lever: { max: 2, cooldown: 0.06, gain: 0.45, pitch: 0.08 },
+    valve: { max: 1, cooldown: 0.25, gain: 0.6, pitch: 0.05 },
+    hammer: { max: 2, cooldown: 0.08, gain: 0.85, pitch: 0.06 },
+    burst: { max: 1, cooldown: 1, gain: 1, pitch: 0.03, priority: 2 },
+    alarm: { max: 1, cooldown: 0.9, gain: 0.8, pitch: 0, priority: 2, bus: 'interface' },
+    chime: { max: 1, cooldown: 0.5, gain: 0.7, pitch: 0, bus: 'interface' },
+    click: { max: 2, cooldown: 0.04, gain: 0.4, pitch: 0.05, bus: 'interface' },
   },
+  // Cab loops (gain 0 when idle): positioned at the engine.
+  loops: { whistle: 0.75, safety: 0.55, squeal: 0.4, hiss: 0.35, roar: 0.45 },
+  vibrate: { warning: [120, 70, 120], burst: [300, 100, 300], hammer: 18, clean: 12 },
   roll: { gain: 0.35, refSpeed: 20 }, // rolling rumble loop at the engine
   wind: { gain: 0.22 },
   clatterRange: 90, // m: axles farther than this from the listener stay quiet
@@ -145,6 +258,7 @@ export const MUSIC = {
   lookahead: 0.15, // s scheduled ahead
   fade: 1.5, // beats a layer fades over
   travel: { gain: 0.5 },
+  tension: { gain: 0.42 }, // low strings while boiler pressure is in the red
   // Chord progression (one chord per bar): root note (MIDI) + chord tones.
   progression: [
     { root: 43, tones: [55, 59, 62, 67, 71] }, // G
@@ -284,6 +398,7 @@ export const TOUCH = {
 // --- Camera (camera.js) -------------------------------------------------------
 export const CAMERA = {
   fov: 70,
+  maxPortraitFov: 100, // vertical FOV cap when the screen is taller than wide
   near: 0.1,
   far: 1200,
   startPitch: 0.14, // radians above the horizon (low chase cam)

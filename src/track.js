@@ -40,6 +40,21 @@ export function curvatureAt(s) {
   return k
 }
 
+// Height of the rail bed (m) at arc length s, and its slope dh/ds (+ = climbing).
+const GR = TRACK.grades
+const TAU_G = Math.PI * 2
+export function heightAt(s) {
+  if (s <= 0) return 0
+  let raw = 0
+  for (const w of GR.waves) raw += w.amp * Math.sin(s / w.length + w.phase)
+  const t = s >= GR.ramp ? 1 : s / GR.ramp
+  const u = (raw * t * t * (3 - 2 * t)) / GR.step
+  return GR.step * (u - Math.sin(TAU_G * u) / TAU_G)
+}
+export function gradeAt(s) {
+  return (heightAt(s + 1) - heightAt(s - 1)) / 2
+}
+
 function append() {
   const k = last + 1
   const h = headingAt((k - 0.5) * SP)
@@ -116,12 +131,12 @@ export function nearestS(x, z) {
   return { s: best * SP, distance: Math.sqrt(bestD) }
 }
 
-// Calls fn(x, z) for every `step`-th sample inside an absolute box (terrain bed flattening).
+// Calls fn(x, z, s) for every `step`-th sample inside an absolute box (terrain bed flattening).
 export function forSamplesIn(minX, minZ, maxX, maxZ, step, fn) {
   for (let k = first; k <= last; k += step) {
     const x = xs[k & MASK]
     const z = zs[k & MASK]
-    if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) fn(x, z)
+    if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) fn(x, z, k * SP)
   }
 }
 
@@ -229,6 +244,7 @@ const ringX = new Float64Array(RINGS)
 const ringZ = new Float64Array(RINGS)
 const ringRX = new Float64Array(RINGS) // right vector
 const ringRZ = new Float64Array(RINGS)
+const ringY = new Float64Array(RINGS) // bed height
 const tmp = { x: 0, z: 0, heading: 0 }
 
 function sweep(w, ring0, lat0, y0, lat1, y1, nLat, nY, color, jitter) {
@@ -239,8 +255,9 @@ function sweep(w, ring0, lat0, y0, lat1, y1, nLat, nY, color, jitter) {
     const rx = ringRX[r]
     const rz = ringRZ[r]
     const c = jitter ? jitter(r) : color
-    const a = w.vert(ringX[r] + rx * lat0, y0, ringZ[r] + rz * lat0, rx * nLat, nY, rz * nLat, c)
-    const b = w.vert(ringX[r] + rx * lat1, y1, ringZ[r] + rz * lat1, rx * nLat, nY, rz * nLat, c)
+    const h = ringY[r]
+    const a = w.vert(ringX[r] + rx * lat0, y0 + h, ringZ[r] + rz * lat0, rx * nLat, nY, rz * nLat, c)
+    const b = w.vert(ringX[r] + rx * lat1, y1 + h, ringZ[r] + rz * lat1, rx * nLat, nY, rz * nLat, c)
     if (r > 0) w.quad(prevA, prevB, b, a, rx * nLat, nY, rz * nLat)
     prevA = a
     prevB = b
@@ -261,6 +278,7 @@ function buildPiece(piece, bed, rails) {
     ringZ[r] = tmp.z - oz
     ringRX[r] = Math.cos(tmp.heading)
     ringRZ[r] = Math.sin(tmp.heading)
+    ringY[r] = heightAt(s0 + r * SP)
   }
   const rand = mulberry32(piece.index * 7919 + 13)
 
@@ -284,7 +302,7 @@ function buildPiece(piece, bed, rails) {
     shade.copy(C.sleeper).multiplyScalar(0.75 + rand() * 0.4)
     const rx = Math.cos(tmp.heading)
     const rz = Math.sin(tmp.heading)
-    bed.box(tmp.x - ox, top + sh, tmp.z - oz, rx, rz, TRACK.sleeper.length / 2, sh, TRACK.sleeper.width / 2, shade)
+    bed.box(tmp.x - ox, top + sh + heightAt(s), tmp.z - oz, rx, rz, TRACK.sleeper.length / 2, sh, TRACK.sleeper.width / 2, shade)
   }
 
   // Telegraph poles on the right of the line, wires sagging to the next pole.
@@ -295,8 +313,10 @@ function buildPiece(piece, bed, rails) {
     const rz = Math.sin(tmp.heading)
     const px = tmp.x - ox + rx * P.offset
     const pz = tmp.z - oz + rz * P.offset
-    bed.box(px, P.height / 2, pz, rx, rz, 0.13, P.height / 2, 0.13, C.pole)
-    bed.box(px, P.height - 0.45, pz, rx, rz, 0.85, 0.07, 0.08, C.pole)
+    const py = heightAt(s)
+    const qy = heightAt(s + P.spacing)
+    bed.box(px, py + P.height / 2 - 0.5, pz, rx, rz, 0.13, P.height / 2 + 0.5, 0.13, C.pole)
+    bed.box(px, py + P.height - 0.45, pz, rx, rz, 0.85, 0.07, 0.08, C.pole)
     sampleAt(s + P.spacing, tmp)
     const qx = tmp.x - ox + Math.cos(tmp.heading) * P.offset
     const qz = tmp.z - oz + Math.sin(tmp.heading) * P.offset
@@ -307,7 +327,7 @@ function buildPiece(piece, bed, rails) {
         const t = k / WIRE_SEGS
         const x = px + (qx - px) * t + rx * side
         const z = pz + (qz - pz) * t + rz * side
-        const y = P.height - 0.4 - Math.sin(t * Math.PI) * 0.6
+        const y = py + (qy - py) * t + P.height - 0.4 - Math.sin(t * Math.PI) * 0.6
         const a = bed.vert(x, y - 0.03, z, 0, 1, 0, C.wire)
         const b = bed.vert(x, y + 0.03, z, 0, 1, 0, C.wire)
         if (k > 0) bed.quad(pa, pb, b, a, rx, 0, rz)
@@ -408,11 +428,17 @@ export function createTrack(scene) {
     const half = TRACK.ballastTop / 2
     for (let s = piece.index * L + 4; s < (piece.index + 1) * L; s += 8) {
       sampleAt(s, tmp)
+      // Yaw about Y, then pitch about the box's own X so it lies along the grade.
       const yaw = -tmp.heading
+      const pitch = Math.atan(gradeAt(s))
+      const cy = Math.cos(yaw / 2)
+      const sy = Math.sin(yaw / 2)
+      const cp = Math.cos(pitch / 2)
+      const sp = Math.sin(pitch / 2)
       const c = addFixed(
         RAPIER.ColliderDesc.cuboid(TRACK.ballastTopWidth / 2 + 0.4, half, 4.1),
-        { x: tmp.x - origin.x, y: half, z: tmp.z - origin.z },
-        { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) },
+        { x: tmp.x - origin.x, y: half + heightAt(s), z: tmp.z - origin.z },
+        { x: cy * sp, y: sy * cp, z: -sy * sp, w: cy * cp },
       )
       piece.colliders.push(c)
     }

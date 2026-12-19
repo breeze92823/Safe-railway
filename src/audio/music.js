@@ -1,12 +1,13 @@
 import { MUSIC } from '../config.js'
 import * as audio from './audio.js'
-import { pluck, strum } from './synth.js'
+import { bowed, pluck, strum } from './synth.js'
 
 // Layered music. One beat clock, one key, one tempo for every layer; a layer
 // switched on or off only fades on the next bar line, so layers never drift out
 // of sync and nothing restarts on events. Notes are scheduled a little ahead on
 // the audio clock (MUSIC.lookahead) from a timer, independent of frame rate.
 //
+// Phase 2 adds the tension layer (low strings) while boiler pressure is in the red.
 // Phase 1 has the calm travel layer: boom-chick rhythm guitar (bass on 1 and 3,
 // strums on 2 and 4 with an upstroke), and a picked arpeggio over the second
 // half of the progression. Its tempo follows the train's speed. Later phases add
@@ -40,6 +41,35 @@ async function renderNotes(ctx) {
   return out
 }
 
+// Tension strings: a bowed low root and fifth per chord, one bar long at the
+// slowest tempo (faster tempos overlap them a little, which only thickens the swell).
+async function renderStrings(ctx) {
+  const sr = ctx.sampleRate
+  const out = new Map()
+  const bar = (60 / MUSIC.bpm.min) * MUSIC.beatsPerBar
+  for (const chord of MUSIC.progression) {
+    for (const m of [chord.root, chord.root + 7, chord.root - 12]) {
+      if (!out.has(m)) {
+        out.set(m, audio.makeBuffer([bowed(sr, m, bar * 0.5)]))
+        await new Promise((r) => setTimeout(r, 0))
+      }
+    }
+  }
+  return out
+}
+let strings = null
+
+// Low strings: root + fifth swelling every half bar, a deep pedal on the bar line.
+function tensionParts(bar, inBar, t, beatDur, layer) {
+  if (!strings) return
+  const chord = MUSIC.progression[bar % MUSIC.progression.length]
+  if (inBar === 0) note(strings.get(chord.root - 12), layer, t, 0.55)
+  if (inBar === 0 || inBar === 2) {
+    note(strings.get(chord.root), layer, t, 0.5)
+    note(strings.get(chord.root + 7), layer, t + beatDur * 0.04, 0.38)
+  }
+}
+
 function note(buffer, layer, when, gain) {
   const ctx = audio.context()
   const src = ctx.createBufferSource()
@@ -64,7 +94,9 @@ export function addLayer(name, gain, parts) {
 export function setLayer(name, on) {
   const l = layers.get(name)
   if (l) l.want = on
+  if (name === 'tension') pendingTension = on
 }
+let pendingTension = false
 
 // Tempo follows the train: 0..speedForMax m/s -> bpm.min..max.
 export function setSpeed(speed) {
@@ -136,6 +168,9 @@ export function start() {
     setLayer('travel', true)
     nextTime = ctx.currentTime + 0.1
     timer = setInterval(tick, 25)
+    strings = await renderStrings(ctx)
+    addLayer('tension', MUSIC.tension.gain, tensionParts)
+    if (pendingTension) setLayer('tension', true)
   })
 }
 

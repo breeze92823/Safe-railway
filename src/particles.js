@@ -39,7 +39,7 @@ const fragment = /* glsl */ `
     #include <colorspace_fragment>
   }`
 
-const KINDS = ['smoke', 'steam', 'dust']
+const KINDS = ['smoke', 'steam', 'dust', 'spark']
 
 export function createParticles(scene, renderer) {
   const cap = PARTICLES.capacity
@@ -51,6 +51,12 @@ export function createParticles(scene, renderer) {
   const life = new Float32Array(cap)
   const kindOf = new Uint8Array(cap)
   const grow = new Float32Array(cap) // per-particle size multiplier
+  // Per-particle tint (mixed into the kind's colours) and opacity multiplier:
+  // stack smoke shows boiler pressure through these. Set by tint() before emit().
+  const tintRGB = new Float32Array(cap * 3)
+  const tintMix = new Float32Array(cap)
+  const alphaMul = new Float32Array(cap).fill(1)
+  const next = { r: 1, g: 1, b: 1, mix: 0, alpha: 1 }
 
   const kinds = KINDS.map((k) => {
     const d = PARTICLES[k]
@@ -115,7 +121,19 @@ export function createParticles(scene, renderer) {
     get scale() {
       return active / cap
     },
-    // kind: 'smoke' | 'steam' | 'dust'
+    // Tint for the next emit() calls until clearTint(): colour, how much of it, opacity x.
+    tint(color, mix, alpha = 1) {
+      next.r = color.r
+      next.g = color.g
+      next.b = color.b
+      next.mix = mix
+      next.alpha = alpha
+    },
+    clearTint() {
+      next.mix = 0
+      next.alpha = 1
+    },
+    // kind: 'smoke' | 'steam' | 'dust' | 'spark'
     emit(kind, x, y, z, vx, vy, vz, sizeMul = 1) {
       const k = KINDS.indexOf(kind)
       const i = cursor
@@ -130,6 +148,11 @@ export function createParticles(scene, renderer) {
       life[i] = kinds[k].life * (0.8 + Math.random() * 0.4)
       kindOf[i] = k
       grow[i] = sizeMul
+      tintRGB[i * 3] = next.r
+      tintRGB[i * 3 + 1] = next.g
+      tintRGB[i * 3 + 2] = next.b
+      tintMix[i] = next.mix
+      alphaMul[i] = next.alpha
     },
     update(dt, camera, fog, viewHeight) {
       const drag = Math.exp(-PARTICLES.drag * dt)
@@ -155,10 +178,11 @@ export function createParticles(scene, renderer) {
         const g = 1 - (1 - t) * (1 - t)
         size[i] = (K.size[0] + (K.size[1] - K.size[0]) * g) * grow[i]
         c.copy(K.a).lerp(K.b, t)
-        color[i * 4] = c.r
-        color[i * 4 + 1] = c.g
-        color[i * 4 + 2] = c.b
-        color[i * 4 + 3] = K.alpha * Math.min(1, t * 8) * (1 - t)
+        const m = tintMix[i]
+        color[i * 4] = c.r + (tintRGB[o] - c.r) * m
+        color[i * 4 + 1] = c.g + (tintRGB[o + 1] - c.g) * m
+        color[i * 4 + 2] = c.b + (tintRGB[o + 2] - c.b) * m
+        color[i * 4 + 3] = Math.min(1, K.alpha * alphaMul[i]) * Math.min(1, t * 8) * (1 - t)
       }
       posAttr.needsUpdate = true
       sizeAttr.needsUpdate = true
