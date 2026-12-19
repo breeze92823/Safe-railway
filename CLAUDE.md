@@ -1,5 +1,13 @@
 # Bowling Roll
 
+## Phase workflow (Iron Frontier Railway)
+The game being built here is Iron Frontier Railway (working title), one phase per chat.
+- Before starting, read `docs/PROGRESS.md`, `docs/gdd/00-quality-bar.md`, then only the GDD section(s) the task names in `docs/gdd/` (the phase list, with each phase's quality focus, is in `docs/gdd/README.md`). Do not read the whole GDD.
+- The game must be extremely optimised for mobile and web while staying rich in animation, effects, physics, sound and music. A phase is not done until it passes the done checklist in `00-quality-bar.md`.
+- Do not change systems outside the phase unless the task says so.
+- At the end of the phase, update `docs/PROGRESS.md` (phases done, key files, open problems; keep it short) and commit.
+- Where the old notes below name Bowling Roll, boats or the old world, they describe the leftover base, not the new game.
+
 ## Repos
 - Frontend (this repo): `C:\ThreeJS\Bowling-roll\Bowling-roll`
 - Backend: `C:\ThreeJS\Bowling-roll\Bowling-roll-backend` (Colyseus + MongoDB game server, see its CLAUDE.md). "Backend" always means this folder; "frontend" means this repo. **The frontend no longer talks to it**: `net.js` was removed with the old game, so saving and multiplayer have to be rebuilt.
