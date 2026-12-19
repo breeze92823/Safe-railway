@@ -1,0 +1,346 @@
+import { AUDIO } from '../config.js'
+
+// The one audio manager. Every sound goes through it.
+//
+// Graph: voice -> bus (music, effects, ambience, interface, voice) -> [duck] ->
+// master -> limiter -> speakers. Music, effects and ambience pass through a duck
+// gain that priority cues pull down for a moment; interface and voice don't.
+//
+// Voices: a fixed pool of AUDIO.maxVoices slots, each a persistent gain + 3D
+// panner + stereo panner. A play request takes a free slot or steals a
+// lower-priority one; per-sound caps (`max`) and cooldowns stop the same sound
+// stacking into noise; every play gets a small random pitch/volume change and a
+// random pick among the sound's variants. On the Low preset positional sounds use
+// the cheap stereo path (manual pan + distance falloff) instead of 3D panning.
+//
+// Browser safety: the context is created and resumed on the first tap/key
+// (autoplay rules), iOS is put in 'playback' mode so the silent switch doesn't
+// mute it, the context suspends while the tab is hidden and resumes when it
+// returns; sounds are synthesised once and reused.
+
+const BUSES = ['music', 'effects', 'ambience', 'interface', 'voice']
+const DUCKED = new Set(['music', 'effects', 'ambience'])
+
+let ctx = null
+let master = null
+let duckGain = null
+const buses = {}
+const volumes = { master: 1, ...Object.fromEntries(BUSES.map((b) => [b, 1])) }
+const sounds = new Map() // name -> { buffers, bus, max, cooldown, gain, pitch, priority, last }
+const slots = []
+const readyListeners = []
+let unlocked = false
+let spatial = true
+let simOffset = null
+const listenerState = { x: 0, y: 0, z: 0, fx: 0, fz: -1, rx: 1, rz: 0 }
+
+export const isReady = () => unlocked
+export const context = () => ctx
+export const bus = (name) => buses[name]
+
+export function onReady(fn) {
+  if (unlocked) fn(ctx)
+  else readyListeners.push(fn)
+}
+
+function build() {
+  const AC = window.AudioContext || window.webkitAudioContext
+  if (!AC) return false
+  ctx = new AC({ latencyHint: 'interactive' })
+  const L = AUDIO.limiter
+  const limiter = ctx.createDynamicsCompressor()
+  limiter.threshold.value = L.threshold
+  limiter.knee.value = L.knee
+  limiter.ratio.value = L.ratio
+  limiter.attack.value = L.attack
+  limiter.release.value = L.release
+  limiter.connect(ctx.destination)
+  master = ctx.createGain()
+  master.connect(limiter)
+  duckGain = ctx.createGain()
+  duckGain.connect(master)
+  for (const name of BUSES) {
+    const g = ctx.createGain()
+    g.connect(DUCKED.has(name) ? duckGain : master)
+    buses[name] = g
+  }
+  applyVolumes()
+  const P = AUDIO.panner
+  for (let i = 0; i < AUDIO.maxVoices; i++) {
+    const input = ctx.createGain()
+    const panner = ctx.createPanner()
+    panner.panningModel = 'equalpower'
+    panner.distanceModel = 'inverse'
+    panner.refDistance = P.refDistance
+    panner.rolloffFactor = P.rolloff
+    panner.maxDistance = P.maxDistance
+    const stereo = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain()
+    slots.push({ input, panner, stereo, source: null, end: 0, start: 0, name: '', priority: 0, routed: null, bus: null })
+  }
+  return true
+}
+
+function applyVolumes() {
+  if (!ctx) return
+  master.gain.value = AUDIO.master * volumes.master
+  for (const name of BUSES) buses[name].gain.value = (AUDIO.buses[name] ?? 1) * volumes[name]
+}
+
+// Bus volume 0..1 from settings: 'master', 'music', 'effects', 'ambience', 'interface', 'voice'.
+export function setVolume(name, v) {
+  if (!(name in volumes)) return
+  volumes[name] = v
+  applyVolumes()
+}
+
+export function setSpatial(on) {
+  spatial = on
+}
+export const isSpatialPreset = () => spatial
+
+// Registers a sound: buffers is an array of variants (AudioBuffer).
+export function register(name, buffers, { bus = 'effects', max = 4, cooldown = 0.03, gain = 1, pitch = 0.05, priority = 0 } = {}) {
+  sounds.set(name, { buffers, bus, max, cooldown, gain, pitch, priority, last: -1 })
+}
+
+// Wraps channel data (one Float32Array per channel) into an AudioBuffer.
+export function makeBuffer(channels) {
+  const b = ctx.createBuffer(channels.length, channels[0].length, ctx.sampleRate)
+  channels.forEach((data, i) => b.copyToChannel(data, i))
+  return b
+}
+
+function route(slot, toBus, positional) {
+  const target = positional && spatial ? slot.panner : slot.stereo
+  if (slot.routed !== target) {
+    slot.input.disconnect()
+    slot.input.connect(target)
+    slot.routed = target
+  }
+  if (slot.bus !== toBus) {
+    slot.panner.disconnect()
+    slot.stereo.disconnect()
+    slot.panner.connect(toBus)
+    slot.stereo.connect(toBus)
+    slot.bus = toBus
+  }
+}
+
+function freeSlotFor(priority, now) {
+  let best = null
+  for (const s of slots) if (s.end <= now) return s
+  // Steal the oldest voice with lower or equal priority.
+  for (const s of slots) if (s.priority <= priority && (!best || s.start < best.start)) best = s
+  if (best?.source) {
+    try {
+      best.source.stop()
+    } catch {
+      // Already stopped.
+    }
+  }
+  return best
+}
+
+// Plays a registered sound. opts: when (context time), x/y/z (world position,
+// omit for non-positional), gain, rate. Returns false if it was capped or dropped.
+export function play(name, opts = {}) {
+  if (!unlocked || ctx.state !== 'running') return false
+  const snd = sounds.get(name)
+  if (!snd) return false
+  const now = ctx.currentTime
+  const when = Math.max(now, opts.when ?? now)
+  if (when - snd.last < snd.cooldown) return false
+  let active = 0
+  for (const s of slots) if (s.name === name && s.end > now) active++
+  if (active >= snd.max) return false
+  const slot = freeSlotFor(snd.priority, now)
+  if (!slot) return false
+
+  const buffer = snd.buffers[Math.floor(Math.random() * snd.buffers.length)]
+  const src = ctx.createBufferSource()
+  src.buffer = buffer
+  const rate = (opts.rate ?? 1) * (1 + (Math.random() * 2 - 1) * snd.pitch)
+  src.playbackRate.value = rate
+  let g = snd.gain * (opts.gain ?? 1) * (0.9 + Math.random() * 0.2)
+
+  const positional = opts.x !== undefined
+  route(slot, buses[snd.bus], positional)
+  if (positional) {
+    if (spatial) {
+      const p = slot.panner
+      if (p.positionX) {
+        p.positionX.value = opts.x
+        p.positionY.value = opts.y
+        p.positionZ.value = opts.z
+      } else p.setPosition(opts.x, opts.y, opts.z)
+    } else {
+      // Cheap stereo: pan by the side the sound is on, inverse distance falloff.
+      const L = listenerState
+      const dx = opts.x - L.x
+      const dz = opts.z - L.z
+      const d = Math.hypot(dx, opts.y - L.y, dz)
+      const P = AUDIO.panner
+      g *= P.refDistance / (P.refDistance + P.rolloff * Math.max(0, d - P.refDistance))
+      if (slot.stereo.pan) slot.stereo.pan.value = d > 0.01 ? Math.max(-1, Math.min(1, (dx * L.rx + dz * L.rz) / d)) : 0
+    }
+  } else if (slot.stereo.pan) slot.stereo.pan.value = 0
+  slot.input.gain.value = g
+  src.connect(slot.input)
+  src.start(when)
+  slot.source = src
+  slot.start = when
+  slot.end = when + buffer.duration / rate
+  slot.name = name
+  slot.priority = snd.priority
+  snd.last = when
+  if (snd.priority > 0) duck()
+  return true
+}
+
+// Briefly pulls music, effects and ambience down under a priority cue.
+export function duck(hold = 0.8) {
+  if (!ctx) return
+  const D = AUDIO.duck
+  const g = duckGain.gain
+  const now = ctx.currentTime
+  g.cancelScheduledValues(now)
+  g.setTargetAtTime(D.amount, now, D.attack / 3)
+  g.setTargetAtTime(1, now + hold, D.release / 3)
+}
+
+// A looping buffer with its own gain (and 3D position when positional).
+export function loop(buffer, busName, { positional = false } = {}) {
+  const src = ctx.createBufferSource()
+  src.buffer = buffer
+  src.loop = true
+  const gain = ctx.createGain()
+  gain.gain.value = 0
+  let panner = null
+  src.connect(gain)
+  if (positional) {
+    panner = ctx.createPanner()
+    panner.panningModel = 'equalpower'
+    panner.distanceModel = 'inverse'
+    panner.refDistance = AUDIO.panner.refDistance * 1.5
+    panner.rolloffFactor = AUDIO.panner.rolloff
+    panner.maxDistance = AUDIO.panner.maxDistance
+    gain.connect(panner)
+    panner.connect(buses[busName])
+  } else gain.connect(buses[busName])
+  src.start()
+  let level = 0
+  return {
+    setGain(v, ease = 0.15) {
+      if (Math.abs(v - level) < 0.002) return
+      level = v
+      gain.gain.setTargetAtTime(v, ctx.currentTime, ease)
+    },
+    setRate(r) {
+      src.playbackRate.value = r
+    },
+    setPosition(x, y, z) {
+      if (!panner) return
+      if (spatial) {
+        if (panner.positionX) {
+          panner.positionX.value = x
+          panner.positionY.value = y
+          panner.positionZ.value = z
+        } else panner.setPosition(x, y, z)
+      } else {
+        // Low preset: keep it centred on the listener (falloff applied by the caller's gain).
+        const L = listenerState
+        if (panner.positionX) {
+          panner.positionX.value = L.x
+          panner.positionY.value = L.y
+          panner.positionZ.value = L.z
+        } else panner.setPosition(L.x, L.y, L.z)
+      }
+    },
+  }
+}
+
+// Listener follows the camera every frame.
+export function updateListener(camera) {
+  const L = listenerState
+  const e = camera.matrixWorld.elements
+  L.x = e[12]
+  L.y = e[13]
+  L.z = e[14]
+  L.fx = -e[8]
+  L.fz = -e[10]
+  L.rx = e[0]
+  L.rz = e[2]
+  if (!ctx) return
+  const l = ctx.listener
+  if (l.positionX) {
+    l.positionX.value = L.x
+    l.positionY.value = L.y
+    l.positionZ.value = L.z
+    l.forwardX.value = -e[8]
+    l.forwardY.value = -e[9]
+    l.forwardZ.value = -e[10]
+    l.upX.value = e[4]
+    l.upY.value = e[5]
+    l.upZ.value = e[6]
+  } else {
+    l.setPosition(L.x, L.y, L.z)
+    l.setOrientation(-e[8], -e[9], -e[10], e[4], e[5], e[6])
+  }
+}
+export const listener = listenerState
+
+// Maps simulation time (s) to context time with a small, steady latency, so
+// events stamped inside physics ticks play evenly spaced.
+export function at(simTime) {
+  if (!ctx) return 0
+  const now = ctx.currentTime
+  let t = simOffset === null ? -1 : simTime + simOffset
+  if (t < now + 0.005 || t > now + 0.3) {
+    simOffset = now + 0.06 - simTime
+    t = simTime + simOffset
+  }
+  return t
+}
+
+// --- Unlock and lifecycle --------------------------------------------------------------
+export function install() {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback'
+  } catch {
+    // Not supported.
+  }
+  const unlock = () => {
+    if (!ctx && !build()) return
+    const done = () => {
+      if (ctx.state !== 'running' || unlocked) return
+      unlocked = true
+      // iOS: a silent buffer inside the gesture finishes the unlock.
+      const s = ctx.createBufferSource()
+      s.buffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+      s.connect(ctx.destination)
+      s.start()
+      for (const fn of readyListeners.splice(0)) fn(ctx)
+      for (const type of ['pointerdown', 'keydown', 'touchend']) window.removeEventListener(type, unlock, true)
+    }
+    if (ctx.state === 'running') done()
+    else ctx.resume().then(done, () => {})
+  }
+  for (const type of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(type, unlock, true)
+
+  document.addEventListener('visibilitychange', () => {
+    if (!ctx) return
+    if (document.hidden) ctx.suspend().catch(() => {})
+    else if (unlocked) {
+      ctx.resume().catch(() => {})
+      simOffset = null // resync event timing after the gap
+    }
+  })
+  // iOS can interrupt the context (calls, other apps); a tap resumes it.
+  window.addEventListener(
+    'pointerdown',
+    () => {
+      if (ctx && unlocked && !document.hidden && ctx.state !== 'running') ctx.resume().catch(() => {})
+    },
+    true,
+  )
+}

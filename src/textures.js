@@ -732,3 +732,72 @@ export function paintChecker(a = '#ff5fa8', b = '#ff7fbc', size = 64) {
   ctx.fillRect(size / 2, size / 2, size / 2, size / 2)
   return c
 }
+
+// Desert sand detail: a light, nearly neutral speckle (vertex colours give the hue)
+// with fine wind ripples, plus a normal map from the same field.
+export function paintDesertSand(size = 256) {
+  const field = fbm(size, 8, 5, 311)
+  const rand = mulberry32(312)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x
+      const ripple = 0.5 + 0.5 * Math.sin((x / size) * Math.PI * 2 * 9 + field[i] * 7)
+      field[i] = field[i] * 0.7 + ripple * 0.14 + rand() * 0.16
+    }
+  }
+  return { color: tintCanvas(field, size, '#d6cbbd', '#ffffff'), normal: heightToNormal(field, size, 1.6) }
+}
+
+// Distant mesa silhouettes (impostor cards): `count` flat-topped buttes side by
+// side in one canvas, banded strata, transparent sky. Returns { canvas, count }.
+export function paintMesas(count = 3, w = 512, h = 192) {
+  const c = document.createElement('canvas')
+  c.width = w * count
+  c.height = h
+  const ctx = c.getContext('2d')
+  const rand = mulberry32(919)
+  for (let m = 0; m < count; m++) {
+    const x0 = m * w
+    // Outline: slopes up from the ground, cliffs, a flat ragged top.
+    const topL = w * (0.18 + rand() * 0.12)
+    const topR = w * (0.7 + rand() * 0.15)
+    const topY = h * (0.12 + rand() * 0.2)
+    const path = new Path2D()
+    path.moveTo(x0, h)
+    path.lineTo(x0 + topL * 0.45, h * 0.78)
+    path.lineTo(x0 + topL * 0.8, h * 0.55)
+    path.lineTo(x0 + topL, topY + 8)
+    for (let x = topL; x <= topR; x += 16) path.lineTo(x0 + x, topY + (rand() - 0.5) * 6)
+    path.lineTo(x0 + topR + 10, topY + 14)
+    path.lineTo(x0 + topR + (w - topR) * 0.35, h * 0.6)
+    path.lineTo(x0 + topR + (w - topR) * 0.7, h * 0.82)
+    path.lineTo(x0 + w, h)
+    path.closePath()
+    ctx.save()
+    ctx.clip(path)
+    const g = ctx.createLinearGradient(0, topY, 0, h)
+    g.addColorStop(0, '#e2a77c')
+    g.addColorStop(0.5, '#c97a52')
+    g.addColorStop(1, '#a8603f')
+    ctx.fillStyle = g
+    ctx.fillRect(x0, 0, w, h)
+    // Strata bands and vertical erosion streaks.
+    for (let b = 0; b < 7; b++) {
+      const y = topY + (h - topY) * (b / 7) + rand() * 6
+      ctx.fillStyle = `rgba(${90 + rand() * 60},${40 + rand() * 30},${25},${0.18 + rand() * 0.15})`
+      ctx.fillRect(x0, y, w, 3 + rand() * 7)
+    }
+    for (let s = 0; s < 40; s++) {
+      ctx.fillStyle = `rgba(60,30,20,${0.05 + rand() * 0.08})`
+      ctx.fillRect(x0 + rand() * w, topY, 2 + rand() * 4, h)
+    }
+    // Sunlit left face, shaded right.
+    const lg = ctx.createLinearGradient(x0, 0, x0 + w, 0)
+    lg.addColorStop(0, 'rgba(255,220,180,0.18)')
+    lg.addColorStop(1, 'rgba(40,20,30,0.25)')
+    ctx.fillStyle = lg
+    ctx.fillRect(x0, 0, w, h)
+    ctx.restore()
+  }
+  return { canvas: c, count }
+}

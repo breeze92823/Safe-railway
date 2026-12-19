@@ -1,39 +1,69 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
-import { CAMERA, graphicsPreset, RENDER } from './config.js'
+import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, TRAIN, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
 import { installTouch } from './touch.js'
-import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn } from './player.js'
-import { setCameraSensitivity, syncYawToPlayer, update as updateCamera } from './camera.js'
+import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn, setSpawnProvider, shiftPlayer } from './player.js'
+import { setCameraSensitivity, shiftCamera, syncYawToPlayer, update as updateCamera } from './camera.js'
 import { onModeChanged, toggleMode } from './modes.js'
+import * as physics from './physics.js'
 import { bodyCount, initPhysics, stepPhysics } from './physics.js'
 import { createLighting } from './lighting.js'
-import { buildGround, createWorld, landColliders } from './world.js'
+import { createWorld } from './world.js'
 import { createPostFx } from './postfx.js'
 import { setNeonBloom } from './propkit.js'
+import { origin, onRebase, rebase } from './origin.js'
+import { createTrack, initPath, nearestS } from './track.js'
+import { createTerrain } from './terrain.js'
+import { createParticles } from './particles.js'
+import { createTrain } from './train/train.js'
+import * as audio from './audio/audio.js'
+import * as music from './audio/music.js'
+import { createTrainAudio } from './audio/trainAudio.js'
+import { createPerf } from './perf.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
 import { disposeAnimator, makeAnimator } from './avatar/animator.js'
 
-// Boot order: Bloxity SDK -> renderer -> Rapier (async wasm) -> ground + sky + lighting,
-// player body -> avatar (async, swaps in when ready) -> loop. The SDK is optional at every step.
+// Boot order: Bloxity SDK -> renderer -> Rapier (async wasm) -> sky + lighting,
+// track path, desert terrain, player body, train -> audio (unlocks on the first
+// tap) -> avatar (async, swaps in when ready) -> loop. The SDK is optional at every step.
 let lighting = null
 let renderer = null
 let postfx = null
+let terrain = null
+let track = null
+let particles = null
+let perf = null
+let presetName = ''
+
+function applyPreset(name) {
+  const next = graphicsPreset(name)
+  presetName = GRAPHICS_PRESETS[name] ? name : Object.keys(GRAPHICS_PRESETS).find((k) => graphicsPreset(k) === next) ?? name
+  renderer.shadowMap.enabled = next.shadows
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, next.dpr))
+  lighting?.setShadows(next)
+  postfx?.configure(next)
+  setNeonBloom(next.bloom)
+  postfx?.setSize(window.innerWidth, window.innerHeight)
+  terrain?.setView(next.view, next.scenery)
+  track?.setView(next.view)
+  particles?.setQuality(next.particles)
+  audio.setSpatial(next.spatialAudio)
+  if (scene?.fog) {
+    scene.fog.far = Math.min(FOG.far, next.view * 0.95)
+    scene.fog.near = Math.min(FOG.near, scene.fog.far * 0.3)
+  }
+  perf?.setPreset(presetName)
+}
 
 // Settings come from the portal's settings menu (or their defaults offline).
 function applySetting(key, value) {
   if (key === 'camera_sensitivity') setCameraSensitivity(value)
   else if (key === 'fullscreen') bloxity.requestFullscreen(value)
-  else if (key === 'graphics_quality' && renderer) {
-    const next = graphicsPreset(value)
-    renderer.shadowMap.enabled = next.shadows
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, next.dpr))
-    lighting?.setShadows(next)
-    postfx?.configure(next)
-    setNeonBloom(next.bloom)
-    postfx?.setSize(window.innerWidth, window.innerHeight)
-  }
+  else if (key === 'show_fps') perf?.setVisible(value || import.meta.env.DEV)
+  else if (key.endsWith('_volume')) audio.setVolume(key.slice(0, -'_volume'.length), value)
+  else if (key === 'graphics_quality' && renderer) applyPreset(value)
 }
 bloxity.onSetting(applySetting)
 bloxity.init()
@@ -54,6 +84,7 @@ const scene = new Scene()
 const camera = new PerspectiveCamera(CAMERA.fov, 1, CAMERA.near, CAMERA.far)
 postfx = createPostFx(renderer, scene, camera)
 postfx.configure(preset)
+perf = createPerf(renderer)
 
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight)
@@ -64,18 +95,41 @@ function resize() {
 window.addEventListener('resize', resize)
 resize()
 
-for (const key of Object.keys(bloxity.settings)) applySetting(key, bloxity.settings[key])
-
-// --- Physics + ground + sky --------------------------------------------------
+// --- Physics, sky, route, terrain, train ------------------------------------------
 bloxity.loadingStep('Starting physics')
 await initPhysics()
 
 lighting = createLighting(scene, renderer, preset)
-const world = createWorld(scene) // the sea and clouds
-buildGround(scene)
-landColliders()
-createPlayerBody()
-syncYawToPlayer()
+const world = createWorld(scene) // clouds
+initPath(TRAIN.startS)
+bloxity.loadingStep('Laying track')
+track = createTrack(scene)
+terrain = createTerrain(scene)
+particles = createParticles(scene, renderer)
+createPlayerBody() // before the train: its tick runs first, then the train may shove the player
+const train = createTrain(scene, particles)
+
+// Respawn (R, the touch button, the portal) = beside the line just ahead of the engine.
+setSpawnProvider(() => {
+  const p = train.spawnPoint()
+  terrain.ensureAround(p.x, p.z)
+  return { x: p.x, y: terrain.heightAt(p.x, p.z) + 0.1, z: p.z, facing: p.facing }
+})
+respawn()
+
+for (const key of Object.keys(bloxity.settings)) applySetting(key, bloxity.settings[key])
+perf.setVisible(bloxity.settings.show_fps || import.meta.env.DEV)
+
+// Floating origin: player and camera shift with everything else.
+onRebase((dx, dz) => {
+  shiftPlayer(dx, dz)
+  shiftCamera(dx, dz)
+})
+
+// --- Audio ------------------------------------------------------------------------
+audio.install()
+music.start()
+const trainAudio = createTrainAudio(train)
 
 // --- Player avatar ----------------------------------------------------------
 // The Bloxity base rig (player.glb; procedural fallback if it fails), dressed
@@ -133,19 +187,40 @@ onModeChanged((mode) => {
 onKey('KeyV', toggleMode)
 onKey('KeyN', () => lighting.toggleDayNight())
 onKey('KeyR', respawn)
+onKey('KeyT', respawn)
+if (import.meta.env.DEV || DEV_MODE) {
+  onKey('BracketLeft', () => train.nudgeTarget(-1))
+  onKey('BracketRight', () => train.nudgeTarget(1))
+}
 installTouch({ mode: toggleMode, day: () => lighting.toggleDayNight(), respawn })
+
+// Adaptive quality: sustained low frame rate steps the preset down one notch.
+const ORDER = ['Ultra', 'High', 'Medium', 'Low']
+perf.onLow(() => {
+  const i = ORDER.indexOf(presetName)
+  if (i >= 0 && i < ORDER.length - 1) applyPreset(ORDER[i + 1])
+})
 
 // --- Loop -------------------------------------------------------------------
 const clock = new Clock()
 let shownLoading = true
 let readySince = 0
+let night = 0
+let nearTimer = 0
+const nearest = { s: 0, distance: 0 }
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
   const elapsed = clock.elapsedTime
+  perf.begin()
 
-  stepPhysics(dt) // runs the player controller + world at the fixed rate, interpolates bodies
+  // Floating origin: keep the train near render-space zero.
+  const tp = train.position
+  if (tp.x * tp.x + tp.z * tp.z > ORIGIN.rebaseDistance * ORIGIN.rebaseDistance) rebase(Math.round(tp.x), Math.round(tp.z))
+
+  stepPhysics(dt) // player controller, train, then the world, at the fixed rate
   interpolatePlayer()
+  train.update(dt, physics.alpha)
 
   const p = player.renderPosition
   playerGroup.position.set(p.x, p.y, p.z)
@@ -158,9 +233,33 @@ renderer.setAnimationLoop(() => {
   })
 
   updateCamera(camera, dt)
-  world.update(dt, elapsed)
+
+  // Streaming: track pieces and terrain around the train and the player.
+  nearTimer -= dt
+  if (nearTimer <= 0) {
+    nearTimer = 0.25
+    const n = nearestS(p.x + origin.x, p.z + origin.z)
+    nearest.s = n.s
+    nearest.distance = n.distance
+  }
+  track.update(train.s, nearest)
+  terrain.update(train.position, p, camera)
+
+  particles.update(dt, camera, scene.fog, renderer.domElement.height)
+  world.update(dt, camera)
   lighting.update(dt, playerGroup.position)
+  night += ((lighting.isNight() ? 1 : 0) - night) * Math.min(1, dt / 2)
+  train.setNight(night)
+  terrain.setNight(night)
+  world.setNight(night)
+  particles.setLight(1 - night * 0.75)
+
+  audio.updateListener(camera)
+  trainAudio.update()
+  music.setSpeed(train.speed)
+
   postfx.render()
+  perf.end(dt)
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
   if (shownLoading) {
@@ -170,6 +269,7 @@ renderer.setAnimationLoop(() => {
       bloxity.notifyFirstFrame()
     }
   }
+  void elapsed
 })
 
 window.addEventListener('beforeunload', bloxity.teardown)
@@ -177,8 +277,9 @@ window.addEventListener('beforeunload', bloxity.teardown)
 // Dev-only console hook, e.g. __game.teleport(-24, 0, 6, Math.PI / 2)
 if (import.meta.env.DEV) {
   const teleport = (x, y, z, facing = player.facing) => {
+    terrain.ensureAround(x, z)
     resetPlayer({ x, y, z }, facing)
     syncYawToPlayer()
   }
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport }
+  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport, train, terrain, track, origin, rebase, applyPreset, audio, music }
 }

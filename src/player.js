@@ -56,9 +56,46 @@ export function resetPlayer(spawn = SPAWN, facing = SPAWN_FACING) {
   body?.setNextKinematicTranslation({ x: spawn.x, y: spawn.y + HALF, z: spawn.z })
 }
 
+// Where respawn() puts the player: () => { x, y, z, facing } (default: SPAWN).
+let spawnProvider = null
+export function setSpawnProvider(fn) {
+  spawnProvider = fn
+}
+
 export function respawn() {
-  resetPlayer()
+  const p = spawnProvider?.()
+  if (p) resetPlayer(p, p.facing)
+  else resetPlayer()
   syncYawToPlayer()
+}
+
+// Moves the feet to (x, z) at the current height and sets a velocity: a moving
+// train car pushing or flinging the player clear.
+export function shovePlayer(x, z, vx, vy, vz) {
+  prev.x = player.position.x = x
+  prev.z = player.position.z = z
+  if (vx || vy || vz) {
+    player.velocity.x = vx
+    player.velocity.y = vy
+    player.velocity.z = vz
+    player.grounded = false
+  }
+  const t = body.translation()
+  body.setTranslation({ x, y: t.y, z }, true)
+  body.setNextKinematicTranslation({ x, y: t.y, z })
+}
+
+// Floating-origin shift (origin.js): same place in the world, new coordinates.
+export function shiftPlayer(dx, dz) {
+  player.position.x -= dx
+  player.position.z -= dz
+  prev.x -= dx
+  prev.z -= dz
+  player.renderPosition.x -= dx
+  player.renderPosition.z -= dz
+  const t = body.translation()
+  body.setTranslation({ x: t.x - dx, y: t.y, z: t.z - dz }, true)
+  body.setNextKinematicTranslation({ x: t.x - dx, y: t.y, z: t.z - dz })
 }
 
 const TAU = Math.PI * 2

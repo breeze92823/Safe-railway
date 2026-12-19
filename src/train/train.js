@@ -1,0 +1,417 @@
+import { BoxGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
+import { TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
+import { origin, onRebase } from '../origin.js'
+import { RAPIER, onTick } from '../physics.js'
+import * as physics from '../physics.js'
+import { curvatureAt, ensureAhead, sampleAt } from '../track.js'
+import { player, shovePlayer } from '../player.js'
+import { buildCoach, buildEngine, buildTender, createMaterials, wheelGeometry } from './models.js'
+
+// The train: engine, tender and two coaches running along the track by arc
+// length. Each car follows the rails through two pivot points (its trucks), so
+// it turns correctly on curves; couplers stretch and bunch a little with
+// acceleration. Simulated at the physics rate (positions, colliders, events),
+// drawn interpolated. Visual life: wheels spin at the right rate, the side and
+// main rods pump, coach bodies lean out on curves, wobble and kick at rail joints.
+// Events for sound and smoke: onChuff (4 per driver turn) and onClack (an axle
+// crossing a rail joint), both stamped with exact simulation time.
+
+const TAU = Math.PI * 2
+const G2 = TRACK.gauge / 2
+const SIDES = [-1, 1]
+
+export function createTrain(scene, particles) {
+  const materials = createMaterials()
+  const defs = [buildEngine(materials), buildTender(materials), buildCoach(materials, 1), buildCoach(materials, 2)]
+  const root = new Group()
+  root.name = 'train'
+  scene.add(root)
+
+  // Car centre offsets (arc length behind the engine centre).
+  const offsets = [0]
+  for (let i = 1; i < defs.length; i++) offsets.push(offsets[i - 1] - (defs[i - 1].back + TRAIN.coupling - defs[i].front))
+
+  const cars = defs.map((def, i) => {
+    const carRoot = new Group()
+    const body = def.group
+    carRoot.add(body)
+    root.add(carRoot)
+    const b = def.box
+    const rb = physics.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased())
+    physics.world.createCollider(RAPIER.ColliderDesc.cuboid(b.hw, b.h / 2, b.hl).setTranslation(0, b.h / 2 + 0.2, b.z), rb)
+    return {
+      def,
+      root: carRoot,
+      body,
+      rb,
+      s: 0,
+      sPrev: 0,
+      slack: 0,
+      roll: 0,
+      kick: 0,
+      bump: 0,
+      joints: def.axles.map(() => 0),
+      x: 0,
+      z: 0,
+      yaw: 0,
+      phase: i * 1.7,
+    }
+  })
+
+  // --- Instanced wheels and rods ---
+  const wheelMat = new MeshStandardMaterial({ color: TRAIN.colors.red, roughness: 0.5, metalness: 0.2 })
+  const steel = new MeshStandardMaterial({ color: '#b9bec4', roughness: 0.3, metalness: 0.9 })
+  let driverCount = 0
+  let smallCount = 0
+  for (const c of cars) for (const a of c.def.axles) a.driver ? (driverCount += 2) : (smallCount += 2)
+  const drivers = new InstancedMesh(wheelGeometry(TRAIN.driverRadius, 14), wheelMat, driverCount)
+  const smalls = new InstancedMesh(wheelGeometry(TRAIN.truckWheelRadius, 0), materials.black, smallCount)
+  const rods = new InstancedMesh(new BoxGeometry(1, 1, 1), steel, 6)
+  for (const m of [drivers, smalls, rods]) {
+    m.castShadow = true
+    m.frustumCulled = false
+    root.add(m)
+  }
+
+  // --- State ---
+  const state = {
+    s: TRAIN.startS,
+    speed: 0,
+    target: 0,
+    accel: 0,
+    simTime: 0,
+    cruiseIndex: 0,
+    cruiseTimer: 0,
+    devTarget: null,
+    chuffIndex: 0,
+    night: 0,
+  }
+  const listeners = { chuff: [], clack: [] }
+  const tmp = { x: 0, z: 0, heading: 0 }
+  const tmp2 = { x: 0, z: 0, heading: 0 }
+
+  // Car pose from its centre arc length: midpoint of the two pivots, yaw along them.
+  function pose(car, s) {
+    const p = car.def.pivots
+    sampleAt(s + p, tmp)
+    sampleAt(s - p, tmp2)
+    const dx = tmp.x - tmp2.x
+    const dz = tmp.z - tmp2.z
+    car.x = (tmp.x + tmp2.x) / 2 - origin.x
+    car.z = (tmp.z + tmp2.z) / 2 - origin.z
+    car.yaw = Math.atan2(-dx, -dz)
+  }
+
+  function placeCar(car, s) {
+    pose(car, s)
+    for (let i = 0; i < car.joints.length; i++) car.joints[i] = Math.floor((s - car.def.axles[i].z) / TRACK.jointSpacing)
+  }
+
+  for (let i = 0; i < cars.length; i++) {
+    cars[i].s = cars[i].sPrev = state.s + offsets[i]
+    placeCar(cars[i], cars[i].s)
+  }
+  state.chuffIndex = Math.floor((state.s * TRAIN.chuffsPerTurn) / (TAU * TRAIN.driverRadius))
+
+  // --- Simulation tick ---
+  const q = new Quaternion()
+  const yAxis = new Vector3(0, 1, 0)
+  let lastSpeed = 0
+  function tick(dt) {
+    state.simTime += dt
+    // Cruise driver.
+    state.cruiseTimer += dt
+    const C = TRAIN.cruise
+    if (state.simTime < C.startDelay) state.target = 0
+    else {
+      if (state.cruiseTimer > C.hold) {
+        state.cruiseTimer = 0
+        state.cruiseIndex = (state.cruiseIndex + 1) % C.speeds.length
+      }
+      state.target = state.devTarget ?? C.speeds[state.cruiseIndex]
+    }
+    const diff = state.target - state.speed
+    const rate = diff > 0 ? C.accel : C.decel
+    state.speed += Math.max(-rate * dt, Math.min(rate * dt, diff))
+    const a = (state.speed - lastSpeed) / dt
+    lastSpeed = state.speed
+    state.accel += (a - state.accel) * Math.min(1, dt * 2)
+
+    const sPrev = state.s
+    state.s += state.speed * dt
+    ensureAhead(state.s)
+
+    // Chuffs: crossing a multiple of a quarter driver turn.
+    const perChuff = (TAU * TRAIN.driverRadius) / TRAIN.chuffsPerTurn
+    const idx = Math.floor(state.s / perChuff)
+    if (idx !== state.chuffIndex) {
+      if (idx > state.chuffIndex && state.speed > 0.05) {
+        const frac = (idx * perChuff - sPrev) / Math.max(1e-6, state.s - sPrev)
+        const when = state.simTime - dt + Math.max(0, Math.min(1, frac)) * dt
+        emitChuff(when)
+      }
+      state.chuffIndex = idx
+    }
+
+    // Cars: slack, pose, joints, colliders.
+    const slackTarget = Math.max(-1, Math.min(1, -state.accel / 1.2)) * TRAIN.slack
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i]
+      car.slack += (slackTarget * i - car.slack) * Math.min(1, dt * TRAIN.slackEase)
+      car.sPrev = car.s
+      car.s = state.s + offsets[i] + car.slack
+      pose(car, car.s)
+      const axles = car.def.axles
+      for (let k = 0; k < axles.length; k++) {
+        const sa = car.s - axles[k].z
+        const j = Math.floor(sa / TRACK.jointSpacing)
+        if (j !== car.joints[k]) {
+          if (j > car.joints[k]) {
+            const sPrevAxle = car.sPrev - axles[k].z
+            const frac = (j * TRACK.jointSpacing - sPrevAxle) / Math.max(1e-6, sa - sPrevAxle)
+            const when = state.simTime - dt + Math.max(0, Math.min(1, frac)) * dt
+            onJoint(car, i, k, when)
+          }
+          car.joints[k] = j
+        }
+      }
+      q.setFromAxisAngle(yAxis, car.yaw)
+      car.rb.setNextKinematicTranslation({ x: car.x, y: 0, z: car.z })
+      car.rb.setNextKinematicRotation(q)
+    }
+    shoveCheck()
+  }
+  onTick(tick)
+
+  // --- Events ---
+  const stackWorld = new Vector3()
+  const carMatrix = new Matrix4()
+  const engine = cars[0]
+  function carMatrixOf(car, out) {
+    q.setFromAxisAngle(yAxis, car.yaw)
+    return out.compose(stackWorld.set(car.x, 0, car.z), q, ONE)
+  }
+  const ONE = new Vector3(1, 1, 1)
+  const dirX = () => -Math.sin(engine.yaw)
+  const dirZ = () => -Math.cos(engine.yaw)
+
+  function emitChuff(when) {
+    const strength = Math.min(1, 0.35 + state.speed / 18 + Math.max(0, state.accel) * 0.4)
+    carMatrixOf(engine, carMatrix)
+    const p = stackWorld.copy(engine.def.stack).applyMatrix4(carMatrix)
+    for (const fn of listeners.chuff) fn(when, strength, p.x, p.y, p.z)
+    // Smoke: starts at the train's speed and drags back into a trail.
+    const v = state.speed
+    const puffs = particles.scale > 0.8 ? 2 : 1
+    for (let n = 0; n < puffs; n++) {
+      particles.emit('smoke', p.x, p.y, p.z, dirX() * v * 0.9 + (Math.random() - 0.5) * 1.2, 5 + Math.random() * 3 + strength * 3, dirZ() * v * 0.9 + (Math.random() - 0.5) * 1.2, 0.8 + strength * 0.5)
+    }
+    // Cylinder cocks blow steam while the engine works hard at low speed.
+    if (v < 7) {
+      for (const c of engine.def.cylinders) {
+        const cp = stackWorld.copy(c).applyMatrix4(carMatrix)
+        const side = Math.sign(c.x)
+        const ox = Math.cos(engine.yaw) * side
+        const oz = -Math.sin(engine.yaw) * side
+        particles.emit('steam', cp.x, cp.y, cp.z, ox * 4 + dirX() * v, 0.8, oz * 4 + dirZ() * v, 1 - v / 10)
+      }
+    }
+  }
+
+  function onJoint(car, carIndex, axleIndex, when) {
+    car.kick += (axleIndex & 1 ? 1 : -1) * TRAIN.sway.joint
+    car.bump = TRAIN.bounce
+    if (!listeners.clack.length) return
+    const z = car.def.axles[axleIndex].z
+    const x = car.x + Math.sin(car.yaw) * z
+    const zz = car.z + Math.cos(car.yaw) * z
+    for (const fn of listeners.clack) fn(when, x, 0.5, zz, carIndex)
+  }
+
+  // A car running into the player flings them clear; a parked car just pushes.
+  function shoveCheck() {
+    const r = PLAYER_DIMS.radius
+    const px = player.position.x
+    const pz = player.position.z
+    for (const car of cars) {
+      const b = car.def.box
+      const dx = px - car.x
+      const dz = pz - car.z
+      if (dx * dx + dz * dz > (b.hl + 4) * (b.hl + 4)) continue
+      const cy = Math.cos(car.yaw)
+      const sy = Math.sin(car.yaw)
+      const lx = dx * cy - dz * sy
+      const lz = dx * sy + dz * cy - b.z
+      if (Math.abs(lx) >= b.hw + r || Math.abs(lz) >= b.hl + r) continue
+      if (player.position.y > b.h + 0.2 - 0.3) continue // standing on the roof
+      const side = lx >= 0 ? 1 : -1
+      const nx = side * (b.hw + r + 0.08)
+      const wx = car.x + nx * cy + (lz + b.z) * sy
+      const wz = car.z - nx * sy + (lz + b.z) * cy
+      const fast = state.speed > 2
+      const ox = cy * side
+      const oz = -sy * side
+      const k = TRAIN.shove
+      shovePlayer(wx, wz, fast ? ox * k.speed + dirX() * state.speed * 0.5 : 0, fast ? k.lift : 0, fast ? oz * k.speed + dirZ() * state.speed * 0.5 : 0)
+      return
+    }
+  }
+
+  onRebase(() => {
+    for (const car of cars) {
+      pose(car, car.s)
+      car.rb.setTranslation({ x: car.x, y: 0, z: car.z }, true)
+    }
+  })
+
+  // --- Drawing ---
+  const local = new Matrix4()
+  const inst = new Matrix4()
+  const lp = new Vector3()
+  const lq = new Quaternion()
+  const flip = new Quaternion().setFromAxisAngle(yAxis, Math.PI)
+  const xAxis = new Vector3(1, 0, 0)
+  const spinQ = new Quaternion()
+  const S = new Vector3()
+
+  function setInstance(mesh, i, px, py, pz, quat, sx = 1, sy = 1, sz = 1) {
+    lp.set(px, py, pz)
+    S.set(sx, sy, sz)
+    local.compose(lp, quat, S)
+    inst.multiplyMatrices(carMatrix, local)
+    mesh.setMatrixAt(i, inst)
+  }
+
+  function drawRods(sDriver) {
+    const R = TRAIN.driverRadius
+    const rc = 0.34
+    const def = engine.def
+    const [z1, z2] = def.driverZ
+    const L = z1 - def.crossheadZ
+    let n = 0
+    for (const side of SIDES) {
+      const phi = -sDriver / R + (side > 0 ? Math.PI / 2 : 0)
+      const py = R + rc * Math.cos(phi)
+      const pz = rc * Math.sin(phi)
+      const x = side * (G2 + 0.3)
+      // Side rod joining the two drivers' crank pins.
+      lq.identity()
+      setInstance(rods, n++, x, py, (z1 + z2) / 2 + pz, lq, 0.07, 0.14, z2 - z1 + 0.3)
+      // Main rod from the crosshead to the front crank pin.
+      const pinZ = z1 + pz
+      const dy = py - def.cylinderY
+      const chZ = pinZ - Math.sqrt(Math.max(0.01, L * L - dy * dy))
+      lq.setFromAxisAngle(xAxis, -Math.atan2(dy, pinZ - chZ))
+      setInstance(rods, n++, x + side * 0.1, (py + def.cylinderY) / 2, (pinZ + chZ) / 2, lq, 0.08, 0.16, L + 0.2)
+      // Piston rod into the cylinder.
+      lq.identity()
+      const cylBack = -2.75
+      setInstance(rods, n++, side * 1.22, def.cylinderY, (chZ + cylBack) / 2, lq, 0.06, 0.06, Math.max(0.05, chZ - cylBack))
+    }
+    rods.instanceMatrix.needsUpdate = true
+  }
+
+  // Called once per frame after physics, with the physics interpolation factor.
+  function update(dt, alpha) {
+    let di = 0
+    let si = 0
+    const v = state.speed
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i]
+      const s = car.sPrev + (car.s - car.sPrev) * alpha
+      pose(car, s)
+      car.root.position.set(car.x, 0, car.z)
+      car.root.rotation.y = car.yaw
+      // Body: lean out on curves, wobble with speed, kick and dip at joints.
+      const W = TRAIN.sway
+      const stiff = i === 0 ? 0.35 : i === 1 ? 0.6 : 1
+      const lean = Math.max(-0.07, Math.min(0.07, curvatureAt(s) * v * v * W.curve))
+      car.roll += (lean - car.roll) * Math.min(1, dt * W.ease)
+      car.kick *= Math.exp(-dt * 6)
+      car.bump *= Math.exp(-dt * 10)
+      const wobble = Math.sin(state.simTime * 2.6 + car.phase) * W.wobble * Math.min(1, v / 15)
+      car.body.rotation.z = (car.roll + car.kick + wobble) * stiff
+      car.body.rotation.x = Math.sin(state.simTime * 1.9 + car.phase) * W.wobble * 0.3 * Math.min(1, v / 15) * stiff
+      car.body.position.y = -car.bump * stiff
+
+      // Wheels.
+      carMatrixOf(car, carMatrix)
+      for (const axle of car.def.axles) {
+        const sa = s - axle.z
+        const ang = -sa / axle.r
+        for (const side of SIDES) {
+          spinQ.setFromAxisAngle(xAxis, side > 0 ? -ang : ang)
+          if (side > 0) lq.multiplyQuaternions(flip, spinQ)
+          else lq.copy(spinQ)
+          if (axle.driver) setInstance(drivers, di++, side * G2, axle.r, axle.z, lq)
+          else setInstance(smalls, si++, side * G2, axle.r, axle.z, lq)
+        }
+      }
+      if (i === 0) drawRods(s - car.def.driverZ[0])
+    }
+    drivers.instanceMatrix.needsUpdate = true
+    smalls.instanceMatrix.needsUpdate = true
+
+    // Idle smoke while standing; dust kicked up at speed on High.
+    idleTimer -= dt
+    if (v < 0.6 && idleTimer <= 0) {
+      idleTimer = 0.45
+      carMatrixOf(engine, carMatrix)
+      const p = stackWorld.copy(engine.def.stack).applyMatrix4(carMatrix)
+      particles.emit('smoke', p.x, p.y, p.z, 0, 2.2, 0, 0.6)
+    }
+    if (v > 8 && particles.scale > 0.9) {
+      dustTimer -= dt
+      if (dustTimer <= 0) {
+        dustTimer = 0.12
+        const last = cars[cars.length - 1]
+        const off = last.def.back
+        const side = Math.random() < 0.5 ? -1 : 1
+        const x = last.x + Math.sin(last.yaw) * off + Math.cos(last.yaw) * side * 1.6
+        const z = last.z + Math.cos(last.yaw) * off - Math.sin(last.yaw) * side * 1.6
+        particles.emit('dust', x, 0.3, z, dirX() * v * 0.3, 0.6, dirZ() * v * 0.3, 1)
+      }
+    }
+  }
+  let idleTimer = 0
+  let dustTimer = 0
+
+  return {
+    root,
+    state,
+    cars,
+    update,
+    get position() {
+      return engine.root.position
+    },
+    get speed() {
+      return state.speed
+    },
+    get s() {
+      return state.s
+    },
+    // Render-space point beside the line ahead of the engine, facing back at it.
+    spawnPoint() {
+      const sp = TRAIN.spawn
+      sampleAt(state.s + sp.ahead, tmp)
+      const rx = Math.cos(tmp.heading)
+      const rz = Math.sin(tmp.heading)
+      const x = tmp.x + rx * sp.side - origin.x
+      const z = tmp.z + rz * sp.side - origin.z
+      sampleAt(state.s, tmp2)
+      const facing = Math.atan2(tmp2.x - origin.x - x, tmp2.z - origin.z - z)
+      return { x, z, facing }
+    },
+    onChuff: (fn) => listeners.chuff.push(fn),
+    onClack: (fn) => listeners.clack.push(fn),
+    // Dev keys: nudge the target speed (overrides the cruise driver).
+    nudgeTarget(sign) {
+      const base = state.devTarget ?? state.target
+      state.devTarget = Math.max(0, Math.min(TRAIN.maxSpeed, base + sign * TRAIN.devStep))
+    },
+    setNight(t) {
+      materials.glass.emissiveIntensity = t * 1.8
+      materials.lamp.emissiveIntensity = 1.2 + t * 4
+    },
+  }
+}

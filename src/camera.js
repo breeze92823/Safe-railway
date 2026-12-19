@@ -32,6 +32,14 @@ let clearance = 1 // 0..1 of the boom the walls allow, eased back out
 export const getYaw = () => state.yaw
 export const getPitch = () => state.pitch
 
+// Floating-origin shift (origin.js): keep the smoothing state in the new coordinates.
+export function shiftCamera(dx, dz) {
+  followed.x -= dx
+  followed.z -= dz
+  lastPlayerPos.x -= dx
+  lastPlayerPos.z -= dz
+}
+
 // Snaps the orbit to sit directly behind the player.
 export function syncYawToPlayer() {
   state.yaw = player.facing + Math.PI

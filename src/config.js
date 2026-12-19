@@ -1,29 +1,165 @@
 // Every tunable constant lives here; the rest of src/ holds no theme values.
 
 // --- Identity -------------------------------------------------------------
-export const GAME_SLUG = 'bowling-roll' // slug registered on bloxity.io
-export const GAME_TITLE = 'Bowling Roll'
+export const GAME_SLUG = 'bowling-roll' // slug registered on bloxity.io (still the old game's registration)
+export const GAME_TITLE = 'Iron Frontier Railway'
 
 // Forces the Bloxity SDK and avatar CDN to be treated as unavailable (see .env.example).
 export const DEV_MODE = import.meta.env.VITE_DEV_MODE === 'true'
 
 // --- World (metres: +X east, +Z south, +Y up) -------------------------------
 export const GROUND_Y = 0
-// The ground (world.js): one convex slab of land in a sea. The shoreline sweeps from
-// the front edge (-Z) back toward +Z on both wings.
-export const BEACH = {
-  front: -46, // z of the shoreline at the front edge
-  back: 90, // z of the back edge
-  halfWidth: 75, // x extent of the wings
-  wingZ: 24, // z of the shoreline at the far left/right ends
-  gateEdge: 21.5, // half-width of the straight shoreline at the front edge
-  depth: 4, // slab thickness above the sea floor
-  tile: 18, // m per sand texture tile
-  fenceHeight: 3, // invisible wall around the sand so nobody walks into the sea
-}
-export const WATER = { level: -0.6, size: 1400, color: '#12a9e6', shallow: '#7ff0ff' }
+// Fallback spawn only; the real spawn is beside the train (TRAIN.spawn).
 export const SPAWN = { x: 0, y: 0.05, z: 8 }
 export const SPAWN_FACING = Math.PI // yaw the character faces on spawn (PI = toward -Z)
+
+// Floating origin (origin.js): once the train is this far from the render origin,
+// everything shifts back so coordinates stay small (float32 precision).
+export const ORIGIN = { rebaseDistance: 900 }
+
+// --- Track (track.js) ------------------------------------------------------------
+// The line is an endless curve by arc length s. Its heading is a sum of sines, so it
+// wanders gently but always makes progress (|heading| < 90 deg from -Z).
+export const TRACK = {
+  seed: 1881,
+  sampleSpacing: 2, // m between path samples
+  ahead: 1800, // m of path generated ahead of the train
+  keep: 16384, // samples kept in the ring buffer (x spacing = 32 km)
+  // heading(s) = sum amp * sin(s / length + phase): radius never below ~350 m
+  curves: [
+    { amp: 0.55, length: 520, phase: 0.3 },
+    { amp: 0.22, length: 190, phase: 1.7 },
+    { amp: 0.08, length: 75, phase: 4.1 },
+  ],
+  gauge: 1.5, // m between rail centres
+  railTop: 0.62, // m above the bed: wheels roll here
+  ballastTop: 0.42,
+  ballastTopWidth: 3.2,
+  ballastBaseWidth: 5.2,
+  sleeperSpacing: 0.7,
+  sleeper: { length: 2.6, width: 0.24, height: 0.12 },
+  rail: { head: 0.08, height: 0.1 },
+  jointSpacing: 12, // m between rail joints (the clickety-clack)
+  pieceLength: 160, // m per streamed track mesh
+  viewAhead: 900, // m of track meshes kept ahead of the train / around the player
+  colliderRange: 120, // m from the player that the ballast gets colliders
+  pole: { spacing: 48, offset: 5.2, height: 6.2 }, // telegraph poles beside the line
+  colors: { ballast: '#7a6656', ballastDark: '#5a4a3e', sleeper: '#5a3d26', rail: '#8d939b', pole: '#6b4a2c', wire: '#2a2420' },
+}
+
+// --- Desert terrain (terrain.js) ----------------------------------------------------
+export const TERRAIN = {
+  seed: 77,
+  chunkSize: 192, // m per square chunk
+  segments: 32, // grid cells per chunk side (6 m)
+  dunes: [
+    // heights in m: broad swells, then dunes, then ripples
+    { scale: 520, amp: 9 },
+    { scale: 160, amp: 3.2 },
+    { scale: 46, amp: 0.7 },
+  ],
+  bedFlat: 6, // m either side of the track that stays flat
+  bedBlend: 34, // m over which the dunes rise back
+  colliderChunks: 1, // chunk rings around the player with heightfield colliders
+  tile: 14, // m per sand texture tile
+  colors: { low: '#c98d55', high: '#e3b47c', rock: '#a8613c', bed: '#b98a5e' },
+}
+
+// Scenery scattered per chunk (instanced); counts are per chunk at density 1.
+export const SCENERY = {
+  saguaro: { count: 7, collider: 0.4 },
+  barrel: { count: 10 },
+  rock: { count: 9, collider: true },
+  scrub: { count: 26 },
+  clearTrack: 9, // m from the track kept clear of scenery
+  nearFraction: 0.45, // barrel cacti and scrub only within this share of the view distance
+  mesas: { count: 16, radius: 820, height: [55, 120], width: [140, 320], tint: '#f0d2c0', nightTint: '#120e1c' },
+  colors: { cactus: '#4d7a3a', cactusDark: '#36592a', rock: '#9c5a3a', rockLight: '#c07a4e', scrub: '#8a7a45', mesaNear: '#b8673f', mesaFar: '#d19a77' },
+}
+
+// --- Train (train/) -----------------------------------------------------------------
+export const TRAIN = {
+  // Cruise driver (no cab controls until Phase 2): eases between these speeds.
+  cruise: { speeds: [14, 20, 10, 17], hold: 28, accel: 0.9, decel: 1.2, startDelay: 2.5 },
+  maxSpeed: 24, // m/s (dev keys clamp here)
+  devStep: 3, // m/s per [ / ] press
+  startS: 0, // arc length of the engine at boot
+  coupling: 1.0, // m gap between car ends
+  slack: 0.18, // m each coupler stretches or bunches under acceleration
+  slackEase: 3, // 1/s
+  driverRadius: 0.86,
+  truckWheelRadius: 0.46,
+  chuffsPerTurn: 4,
+  sway: { curve: 0.035, joint: 0.006, wobble: 0.004, ease: 4 }, // radians
+  bounce: 0.025, // m the body dips at a rail joint
+  spawn: { ahead: 30, side: 9 }, // the player appears this far ahead of the engine, beside the line
+  shove: { speed: 9, lift: 5 }, // m/s a car flings the player it runs into
+  colors: {
+    iron: '#2e3740',
+    black: '#17181a',
+    red: '#a3261c',
+    brass: '#d6a33c',
+    wood: '#7a3d22',
+    coach: '#2f5a3c',
+    trim: '#e0b04a',
+    roof: '#3b3532',
+    coal: '#1b1a1a',
+    glass: '#1f2a33',
+    lamp: '#fff0b0',
+  },
+}
+
+// Particles (particles.js). Pool size scales with the preset's `particles`.
+export const PARTICLES = {
+  capacity: 320,
+  smoke: { life: 3.6, size: [1.4, 7.5], rise: 3.2, colorA: '#3b3631', colorB: '#a8a29a', alpha: 0.72 },
+  steam: { life: 0.9, size: [0.6, 2.6], colorA: '#ffffff', colorB: '#e8eef2', alpha: 0.6 },
+  dust: { life: 1.6, size: [0.8, 3.2], colorA: '#c99a68', colorB: '#d9b48a', alpha: 0.35 },
+  drag: 1.4, // 1/s
+  wind: { x: 1.6, z: 0.6 }, // m/s drift
+}
+
+// --- Audio (audio/) ----------------------------------------------------------------
+export const AUDIO = {
+  buses: { music: 0.55, effects: 0.9, ambience: 0.6, interface: 0.8, voice: 1 },
+  master: 0.9,
+  maxVoices: 24,
+  duck: { amount: 0.35, attack: 0.05, release: 0.6 },
+  limiter: { threshold: -6, knee: 2, ratio: 20, attack: 0.003, release: 0.25 },
+  panner: { refDistance: 10, rolloff: 1.1, maxDistance: 700 },
+  sounds: {
+    // max = simultaneous voices of that sound, cooldown = s before it may play again
+    chuff: { max: 4, cooldown: 0.03, gain: 0.85, pitch: 0.06 },
+    clack: { max: 8, cooldown: 0.012, gain: 0.5, pitch: 0.08 },
+  },
+  roll: { gain: 0.35, refSpeed: 20 }, // rolling rumble loop at the engine
+  wind: { gain: 0.22 },
+  clatterRange: 90, // m: axles farther than this from the listener stay quiet
+}
+
+// Music (audio/music.js): layers share key and tempo; they change on bar lines.
+export const MUSIC = {
+  bpm: { min: 72, max: 116 }, // calm travel tempo follows the train speed
+  speedForMax: 20, // m/s that plays at max bpm
+  beatsPerBar: 4,
+  lookahead: 0.15, // s scheduled ahead
+  fade: 1.5, // beats a layer fades over
+  travel: { gain: 0.5 },
+  // Chord progression (one chord per bar): root note (MIDI) + chord tones.
+  progression: [
+    { root: 43, tones: [55, 59, 62, 67, 71] }, // G
+    { root: 48, tones: [52, 55, 60, 64, 67] }, // C
+    { root: 50, tones: [54, 57, 62, 66, 69] }, // D
+    { root: 43, tones: [55, 59, 62, 67, 71] }, // G
+    { root: 40, tones: [52, 55, 59, 64, 67] }, // Em
+    { root: 48, tones: [52, 55, 60, 64, 67] }, // C
+    { root: 50, tones: [54, 57, 62, 66, 69] }, // D
+    { root: 50, tones: [54, 57, 60, 66, 69] }, // D7
+  ],
+}
+
+// Adaptive quality (perf.js): sustained low frame rate steps the preset down.
+export const ADAPTIVE = { targetFps: 50, coarseTargetFps: 42, window: 4, warmup: 8 }
 
 // --- Player modes (modes.js) -------------------------------------------------
 // 'character' = third-person chase cam with the avatar on screen.
@@ -55,21 +191,21 @@ export const PLAYER_DIMS = { radius: 0.75, height: 1.8 } // capsule the characte
 
 // --- Look ------------------------------------------------------------------
 export const RENDER = { exposure: 1.0 }
-export const FOG = { near: 170, far: 650 }
+export const FOG = { near: 140, far: 640 } // far follows the preset's view distance
 // The two lighting moods lighting.js blends between (key N toggles).
 export const TIME_OF_DAY = {
   transition: 2.5, // s to blend day <-> night
   day: {
-    zenith: '#1576f0',
-    horizon: '#a9e2ff',
-    sunColor: '#fff4de',
+    zenith: '#2f7fd6',
+    horizon: '#f1d2a6',
+    sunColor: '#fff0d4',
     // Sun + hemi + env together keep the pale sand (#eed39c) near its own tan;
     // much more and ACES washes it (and the props) out to grey-white.
-    sunIntensity: 2.4,
-    sunElevation: 55, // degrees above the horizon
-    sunAzimuth: 35, // degrees, 0 = from +Z
-    hemiSky: '#e4f2ff',
-    hemiGround: '#d8c39a',
+    sunIntensity: 2.5,
+    sunElevation: 42, // degrees above the horizon
+    sunAzimuth: 60, // degrees, 0 = from +Z
+    hemiSky: '#dcecff',
+    hemiGround: '#c98f5c',
     hemiIntensity: 0.8,
     envIntensity: 0.45,
     lampIntensity: 0,
@@ -77,14 +213,14 @@ export const TIME_OF_DAY = {
     exposure: 0.95,
   },
   night: {
-    zenith: '#050b22',
-    horizon: '#24345e',
+    zenith: '#060a24',
+    horizon: '#3a3354',
     sunColor: '#9fb4ff', // the moon
     sunIntensity: 0.55,
     sunElevation: 38,
     sunAzimuth: -60,
     hemiSky: '#3a4c80',
-    hemiGround: '#1a1a22',
+    hemiGround: '#2a1d1a',
     hemiIntensity: 0.35,
     envIntensity: 0.25,
     lampIntensity: 30,
@@ -93,7 +229,7 @@ export const TIME_OF_DAY = {
   },
 }
 export const LIGHT = {
-  shadowRange: 40, // half-width of the sun's shadow box around the player
+  shadowRange: 45, // half-width of the sun's shadow box around the player
   lampColor: '#ffb35c',
   lampDistance: 22,
 }
@@ -108,10 +244,11 @@ export const MATERIAL_PBR = {
 
 // --- Graphics presets, picked by the Bloxity graphics_quality setting ----------
 export const GRAPHICS_PRESETS = {
-  Low: { shadows: false, shadowMap: 512, antialias: false, dpr: 1, bloom: false, particles: 0.35 },
-  Medium: { shadows: true, shadowMap: 1024, antialias: false, dpr: 1.25, bloom: false, particles: 0.6 },
-  High: { shadows: true, shadowMap: 2048, antialias: true, dpr: 2, bloom: true, particles: 1 },
-  Ultra: { shadows: true, shadowMap: 4096, antialias: true, dpr: 2, bloom: true, particles: 1 },
+  // view = m of terrain drawn around the train/player, scenery = density 0..1
+  Low: { shadows: false, shadowMap: 512, antialias: false, dpr: 1, bloom: false, particles: 0.35, view: 330, scenery: 0.4, spatialAudio: false },
+  Medium: { shadows: true, shadowMap: 1024, antialias: false, dpr: 1.25, bloom: false, particles: 0.6, view: 450, scenery: 0.7, spatialAudio: true },
+  High: { shadows: true, shadowMap: 2048, antialias: true, dpr: 2, bloom: true, particles: 1, view: 600, scenery: 1, spatialAudio: true },
+  Ultra: { shadows: true, shadowMap: 4096, antialias: true, dpr: 2, bloom: true, particles: 1, view: 720, scenery: 1, spatialAudio: true },
 }
 
 // Bloom (postfx.js): only HDR-bright pixels (above threshold, linear, before
@@ -127,14 +264,14 @@ export const NEON = { k: 3.5, plainMax: 1.2 }
 // is a full-screen multi-pass blur, so it stays off on phones).
 export const COARSE_POINTER = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 export const DEFAULT_GRAPHICS = COARSE_POINTER ? 'Medium' : 'High'
-export const MOBILE_GRAPHICS_CAP = { dpr: 1.5, shadowMap: 1024, particles: 0.6 }
+export const MOBILE_GRAPHICS_CAP = { dpr: 1.5, shadowMap: 1024, particles: 0.6, view: 480 }
 
 // The preset to render with on this device.
 export function graphicsPreset(name) {
   const p = GRAPHICS_PRESETS[name] ?? GRAPHICS_PRESETS[DEFAULT_GRAPHICS]
   if (!COARSE_POINTER) return p
   const cap = MOBILE_GRAPHICS_CAP
-  return { ...p, dpr: Math.min(p.dpr, cap.dpr), shadowMap: Math.min(p.shadowMap, cap.shadowMap), bloom: false, particles: Math.min(p.particles, cap.particles) }
+  return { ...p, dpr: Math.min(p.dpr, cap.dpr), shadowMap: Math.min(p.shadowMap, cap.shadowMap), bloom: false, particles: Math.min(p.particles, cap.particles), view: Math.min(p.view, cap.view) }
 }
 
 // --- Touch controls (touch.js) --------------------------------------------------
@@ -174,6 +311,13 @@ export const SETTINGS = {
   graphics_quality: { def: DEFAULT_GRAPHICS, type: 'enum', values: ['Low', 'Medium', 'High', 'Ultra'] },
   camera_sensitivity: { def: '1', type: 'number', min: 0.1, max: 5 },
   show_fps: { def: 'false', type: 'bool' },
+  // Mixer bus volumes (audio/audio.js), 0..1
+  master_volume: { def: '1', type: 'number', min: 0, max: 1 },
+  music_volume: { def: '1', type: 'number', min: 0, max: 1 },
+  effects_volume: { def: '1', type: 'number', min: 0, max: 1 },
+  ambience_volume: { def: '1', type: 'number', min: 0, max: 1 },
+  interface_volume: { def: '1', type: 'number', min: 0, max: 1 },
+  voice_volume: { def: '1', type: 'number', min: 0, max: 1 },
   fullscreen: { def: 'false', type: 'bool' },
 }
 
