@@ -180,9 +180,26 @@ function canyonParts(bar, inBar, t, beatDur, layer, chord) {
   }
 }
 
+// Phase 16d: night, rain and snow thin and colour the travel layer (same tempo, key, progression): a low sustained note at night,
+// light high drops in rain, a slow high chime in snow. The layer's own level stays the player's music volume.
+let weatherNow = 0
+export function setWeather(w) {
+  weatherNow = w | 0
+}
+function weatherParts(bar, inBar, t, beatDur, layer, chord) {
+  const tones = chord.tones
+  if (weatherNow === 1) {
+    if (inBar === 0 || inBar === 2) note(notes.pick.get(tones[(bar + inBar) % tones.length]), layer, t + beatDur * 0.5, 0.13)
+  } else if (weatherNow === 2) {
+    note(notes.pick.get(tones[(bar * 3 + inBar) % tones.length] + 24), layer, t + beatDur * 0.75, 0.09)
+  } else if (weatherNow === 3) {
+    if (inBar === 0) note(notes.pick.get(tones[bar % tones.length] + 24), layer, t + beatDur * 0.25, 0.13)
+  }
+}
 function travelParts(bar, inBar, t, beatDur, layer) {
   const prog = MUSIC.progression
   const chord = prog[bar % prog.length]
+  if (weatherNow) weatherParts(bar, inBar, t, beatDur, layer, chord)
   if (variant !== 'desert') return canyonParts(bar, inBar, t, beatDur, layer, chord)
   const sh = notes.strum.get(chord.tones.join(','))
   // Boom-chick.

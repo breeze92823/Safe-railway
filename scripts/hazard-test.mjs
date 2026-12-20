@@ -15,7 +15,7 @@ function mulberry(a) {
 
 export function run({ route = 2, seed = 1, level = 'steady', noHazards = false, seconds = 1800, onStep } = {}) {
   const rand = mulberry(seed)
-  const sim = createCrewSim({ routeId: route, rand, noHazards })
+  const sim = createCrewSim({ routeId: route, rand, noHazards, serial: seed })
   const ai = createCrewAi({ gate: sim, rand, level })
   for (let i = 0; i < 3; i++) (sim.setMode(i, 'ai'), ai.enable(i, true))
   const log = []
@@ -72,7 +72,7 @@ if (process.argv[1]?.endsWith('hazard-test.mjs')) {
       const r = sim.run.result
       if (r) {
         const l = r.ledger
-        const sum = r.float + l.fares + l.bounties + l.bandits - l.wrongArrest - l.robbed - l.leftBehind - l.coal - l.water - l.shed - l.blast - l.herd - (l.limit || 0) - l.tow
+        const sum = r.float + l.fares + l.bounties + l.bandits - l.wrongArrest - l.robbed - l.leftBehind - l.coal - l.water - l.shed - l.blast - l.herd - (l.limit || 0) - (l.rival || 0) - l.tow
         assert.strictEqual(sum, r.cashBox, `seed ${seed}: books ${sum} vs ${r.cashBox}`)
         assert.ok(r.cashBox >= 0)
       }

@@ -152,6 +152,26 @@ export const BOSS = {
   names: ['The Cinder Kings', 'The Black Hollow Gang', 'The Ash Creek Riders', 'The Widowmakers'],
   bosses: ['Big Jack Calloway', 'Red Hannah Vane', 'Tom Ironside', 'Silas "Hush" Boone'],
 }
+// Run modifiers rolled from the run's serial (the SAME roll on every screen and in the room, shared/features.js applyRun):
+// a damaged bridge (Route 4, 6: the limit drops for the crossing) and a gold shipment (Routes 5-6: attacks come twice as often and a
+// cargo payment is made at the end of the line if the last car is still attached). Money only.
+export const RUNMODS = {
+  damaged: { chance: { 4: 0.3, 6: 0.2 }, speed: 5.5 }, // m/s on the limited span
+  gold: { chance: { 5: 0.25, 6: 0.3 }, pay: { 5: 600, 6: 900 }, attacksX: 2, attacksMax: 6 },
+}
+// The rival train (Phase 16d, a hazard kind in shared/hazards.js): a race on a parallel track to a line 150 m before the stop mark.
+// The rival runs at a fixed pace whatever the crew size, so the race is the engineer's (a steady AI wins about half the time).
+export const RIVAL = {
+  pace: [13.2, 14.8], // m/s: its cruise speed, rolled per race
+  ramp: 4, // s to reach it
+  gap: 40, // m ahead of the train's front when it appears
+  line: 150, // m before the stop mark
+  side: 7, // m beside the line
+  win: { 5: 120, 6: 200 }, // $ for the crew
+  lose: { 5: 40, 6: 70 }, // $ from the cash box
+  maxStart: 1500, // m to the stop mark: a longer race would drag on
+  endAfter: 7, // s after the line before it is gone
+}
 export const FEATURES = {
   warn: 3, // s of warning bell before a portal (the player's speed decides the distance)
   portalMin: 24, // m: the bell never rings closer than this
@@ -643,9 +663,9 @@ export const HAZARDS = {
   bridgeClear: 140, // m either side of the canyon bridge where none starts
   speedMin: 4, // m/s: the train must be rolling
   caps: { 1: 1, 2: 3, 3: 3, 4: 3, 5: 4, 6: 4 }, // hazards per run by route (each kind at most once)
-  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 }, 3: { uncoupler: 0.6, dynamite: 0.6, herd: 0.3 }, 4: { uncoupler: 0.6, dynamite: 0.6, herd: 0.25 }, 5: { uncoupler: 0.6, dynamite: 0.6, herd: 0.2 }, 6: { uncoupler: 0.7, dynamite: 0.6, herd: 0.2, sand: 0.2 } }, // per run
+  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 }, 3: { uncoupler: 0.6, dynamite: 0.6, herd: 0.3 }, 4: { uncoupler: 0.6, dynamite: 0.6, herd: 0.25 }, 5: { uncoupler: 0.6, dynamite: 0.6, herd: 0.2, rival: 0.3 }, 6: { uncoupler: 0.7, dynamite: 0.6, herd: 0.2, sand: 0.2, rival: 0.55 } }, // per run
   weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 }, 3: { night: 0.2, rain: 0.2 }, 4: { night: 0.2, rain: 0.25 }, 5: { night: 0.15, rain: 0.1, snow: 0.35 }, 6: { night: 0.2, rain: 0.25, snow: 0.1 } }, // exclusive, rolled once per run (0 none, 1 night, 2 rain)
-  need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800 }, // m of line to the next stop a hazard needs to start
+  need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800, rival: 900 }, // m of line to the next stop a hazard needs to start
   rain: { brake: 0.85 }, // the brake bites 15% less (the warning distances allow for it)
   snow: { brake: 0.88 }, // snow (weather 3, Phase 16c): the brake bites 12% less, roofs are icy (ICE)
   ice: { traction: 0.3, shove: 1.3, ai: 0.7 }, // roof walking traction x, shove knock x, the AI's roof walking speed x
@@ -1520,9 +1540,9 @@ export const AI = {
   thinkHz: 4, // decisions per second (the walker moves every frame / sim tick; thinking is cheap and rare)
   level: 'steady', // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
   levels: {
-    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5, limOff: 1.1 },
-    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7, limOff: 0.1 },
-    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9, limOff: -0.5 },
+    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5, limOff: 1.1, race: 1.0 },
+    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7, limOff: 0.1, race: 1.12 },
+    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9, limOff: -0.5, race: 1.2 },
   },
   hitsPerDown: 2, // hits that drop one rider
   brakePlan: 0.55, // m/s^2 the AI plans its stop with (as the dev autopilot)

@@ -66,6 +66,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     if (n) pop(n, at)
   }
   const bountyListeners = []
+  const resultHooks = [] // Phase 16d: fn(economy) just before the books are closed (a gold shipment's cargo)
   function bounty(look, at, seat = 0) {
     if (crew) return void crew.cmd(look?.outlaw?.helper ? { c: 'arrest', ok: true, helper: true } : { c: 'arrest', ok: true }) // the room decides the amount
     const crime = look?.outlaw?.crime
@@ -190,6 +191,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
   function finish() {
     s.state = 'payout'
     ui.setNote('')
+    for (const fn of resultHooks) fn(economy)
     const ids = [0, ...aiSeats]
     const r = economy.result({ aboard: s.aboard, time: s.time, legs: R.legs, seatIds: ids })
     if (aiSeats.length) settleAi(r, aiSeats) // an AI seat's pay never reaches the wallet: half comes back to the player, the rest is wages
@@ -338,6 +340,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     fare,
     bounty,
     onBounty: (fn) => bountyListeners.push(fn),
+    onBeforeResult: (fn) => resultHooks.push(fn),
     banditDown,
     wrongArrest,
     robbed,

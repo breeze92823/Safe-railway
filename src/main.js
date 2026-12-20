@@ -34,6 +34,7 @@ import * as audio from './audio/audio.js'
 import * as music from './audio/music.js'
 import { createCanyonAudio } from './audio/canyonAudio.js'
 import { createBossWorld } from './events/boss.js'
+import { createRivalWorld } from './events/rival.js'
 import { createFeatureWorld, spanAhead, stationBlocked } from './events/features.js'
 import { riverAt, themeMix, weight as canyonWeight, zoneAt } from './world/zones.js'
 import { createTrainAudio } from './audio/trainAudio.js'
@@ -87,6 +88,42 @@ import { disposeAnimator, makeAnimator } from './avatar/animator.js'
 // Boot order: Bloxity SDK -> renderer -> Rapier (async wasm) -> sky + lighting,
 // track path, desert terrain, player body, train -> audio (unlocks on the first
 // tap) -> avatar (async, swaps in when ready) -> loop. The SDK is optional at every step.
+// Dev only (Phase 16d): a free camera for looking at what the first-person view cannot (a shed car, the uncoupler, the rival train).
+//   __game.freeCam.nearCar(i, dx, dy, dz)  sit beside car i (offset in metres, render axes), looking at it, and follow it
+//   __game.freeCam.set(x, y, z, yaw, pitch) a fixed spot (render space)      __game.freeCam.off() back to the player
+const freeCam = {
+  on: false,
+  mode: '',
+  car: 0,
+  off3: [8, 3, 0],
+  fix: [0, 0, 0, 0, 0],
+  set(x, y, z, yaw = 0, pitch = 0) {
+    this.on = true
+    this.mode = 'fix'
+    this.fix = [x, y, z, yaw, pitch]
+  },
+  nearCar(i, dx = 8, dy = 3, dz = 0) {
+    this.on = true
+    this.mode = 'car'
+    this.car = i
+    this.off3 = [dx, dy, dz]
+  },
+  off() {
+    this.on = false
+  },
+  apply(cam) {
+    if (this.mode === 'car') {
+      const c = train.cars[this.car]
+      if (!c) return
+      cam.position.set(c.root.position.x + this.off3[0], c.root.position.y + this.off3[1], c.root.position.z + this.off3[2])
+      cam.lookAt(c.root.position.x, c.root.position.y + 1.5, c.root.position.z)
+    } else {
+      cam.position.set(this.fix[0], this.fix[1], this.fix[2])
+      cam.rotation.set(this.fix[4], this.fix[3], 0, 'YXZ')
+    }
+    cam.updateMatrixWorld()
+  },
+}
 let lighting = null
 let renderer = null
 let postfx = null
@@ -456,9 +493,11 @@ const jobChip = createJobChip({
 const eventSfx = createEventAudio()
 const events = createEvents({ scene, camera, train, terrain, particles, sfx: eventSfx, bandit: banditSfx, hud, music, lighting, riders, combat, passengers, run, stations, director, riding, recover, lasso, player, quality, net: crewNet, getRoute: currentRoute, getSeat: () => (crewNet ? Math.max(0, crewNet.seat) : 0) })
 director.setGuard(() => events.blocksAttack || spanAhead(currentRoute(), train.s) < FEATURES.avoid * 3)
-const featureWorld = createFeatureWorld({ scene, train, run, riding, player, lighting, hud, sfx: eventSfx, getRoute: currentRoute, net: crewNet, quality })
+const featureWorld = createFeatureWorld({ scene, train, run, riding, player, lighting, hud, sfx: eventSfx, getRoute: currentRoute, net: crewNet, director })
 const bossWorld = createBossWorld({ riders, director, run, hud, music, sfx: eventSfx, getRoute: currentRoute, net: crewNet, soloAi })
-events.setExtra((ev) => (ev.k.startsWith('boss') ? bossWorld.handle(ev) : featureWorld.handle(ev)))
+const rivalWorld = createRivalWorld({ scene, train, hud, sfx: eventSfx })
+events.setRivalText(() => rivalWorld.text())
+events.setExtra((ev) => (ev.k.startsWith('boss') ? bossWorld.handle(ev) : ev.k === 'haz' || ev.k === 'raceEnd' || ev.k === 'rivalEnd' ? rivalWorld.handle(ev) : featureWorld.handle(ev)))
 stations.setBlocked((s) => stationBlocked(currentRoute(), s))
 soloAi?.attachHazards({ counter: (seat, m) => events.counterFor(seat, m), fill: (v) => (events.fillView(v), featureWorld.fillView(v), bossWorld.fillView(v)) })
 const crewGame = crewNet
@@ -483,6 +522,7 @@ const crewUi = createCrewUi({ net: crewNet, run, saves, bloxity, pendingRoom })
 crewNet?.connect()
 const jumpers = createJumpers({ riders, train, camera, passengers, reveal, director, combat, riding, sfx: anySfx, sfxStep: sfx, particles, hud, quality })
 shove = createShove({ camera, riding, train, jumpers, combat, inspection, ui: lassoUi, sfx: lassoSfx, particles, lasso, recover })
+shove.setExtra((eye, fwd, reach) => events.shoveAt(eye, fwd, reach))
 // --- Phase 10: what the player owns and wears, applied to the game; the store; the save mark ---
 const loadout = createLoadout({ gun, train, sfx })
 loadout.apply(saves.progress)
@@ -687,6 +727,7 @@ function frame(stepDt) {
   events.update(dt)
   featureWorld.update(dt)
   bossWorld.update(dt)
+  rivalWorld.update(dt)
   run.update(realDt) // the cash box and the run's flow (not slowed by hit-stop)
   if (!crewNet) tutorial.update(dt, realDt) // Old Gus: captions, hints, the scripted first run
   saves.update() // a due save goes out (async: never waits on the network)
@@ -708,6 +749,7 @@ function frame(stepDt) {
   combat.afterCamera() // knocked down: the view drops and tips
   recover.afterCamera() // fell off: the tumble, towed through the dust
   shove.afterCamera()
+  if (freeCam.on) freeCam.apply(camera, dt) // dev only: a camera that is not the player's eye
   gun.update(dt, getYaw(), Math.abs(inputState.move.x) + Math.abs(inputState.move.z) > 0.1) // the revolver in hand, and its aim zoom
   effects.update(dt)
   lasso.update(dt) // after the camera and the revolver: the rope hangs from the view
@@ -844,5 +886,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { events, featureWorld, bossWorld, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { freeCam, events, featureWorld, bossWorld, rivalWorld, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

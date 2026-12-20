@@ -16,6 +16,7 @@ export function createShove({ camera, riding, train, jumpers, combat, inspection
   const fwd = new Vector3()
   const v = new Vector3()
 
+  let extraTarget = null // (eye, fwd, reach) => true when a shove hit something else (events.js: the uncoupler)
   const allowed = () => player.riding && riding.mode === 'walk' && !riding.inCab && !riding.boardingCab && !combat.down && !inspection.engaged && !recover.busy
 
   function shove() {
@@ -39,6 +40,14 @@ export function createShove({ camera, riding, train, jumpers, combat, inspection
       best = r
     }
     vibrate(10)
+    if (!best && extraTarget?.(eye, fwd, SHOVE.reach)) {
+      // Phase 16d: the uncoupler working the pin from his horse beside the gap: a shove counters him like a shot or a rope.
+      timescale.hitStop(SHOVE.hitStop)
+      vibrate(...SHOVE.vibrate)
+      inputState.look.dy -= 4
+      ui.toast('Off you go!', 1)
+      return true
+    }
     if (!best) {
       sfx.play('shove', null, { gain: 0.35, rate: 1.4 })
       return true
@@ -78,6 +87,9 @@ export function createShove({ camera, riding, train, jumpers, combat, inspection
   return {
     shove,
     afterCamera,
+    setExtra(fn) {
+      extraTarget = fn
+    },
     update(dt) {
       if (st.cd > 0) st.cd -= dt
       if (st.lunge > 0) st.lunge = Math.max(0, st.lunge - dt * 4.5)

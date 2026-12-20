@@ -1,8 +1,8 @@
 import { BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { FEATURES as F } from '../config.js'
+import { FEATURES as F, RUNMODS } from '../config.js'
 import { origin } from '../origin.js'
-import { clearOf, createLimits, featuresFor, nextSpan } from '../shared/features.js'
+import { applyRun, clearOf, createLimits, featuresFor, goldFor, nextSpan } from '../shared/features.js'
 import { heightAt, sampleAt } from '../track.js'
 import { lastZone } from '../world/zones.js'
 import { disposeTree } from '../world/packs.js'
@@ -93,7 +93,7 @@ function buildTunnels(f) {
   return mesh
 }
 
-export function createFeatureWorld({ scene, train, run, riding, player, lighting, hud, sfx, getRoute, net = null }) {
+export function createFeatureWorld({ scene, train, run, riding, player, lighting, hud, sfx, getRoute, net = null, director = null }) {
   const root = new Group()
   root.name = 'tunnels'
   scene.add(root)
@@ -113,7 +113,16 @@ export function createFeatureWorld({ scene, train, run, riding, player, lighting
   chip.className = 'hz-chip'
   chip.style.top = 'calc(env(safe-area-inset-top, 0px) + 92px)'
   document.body.appendChild(chip)
-  const stats = { knocks: 0, bells: 0, ducked: 0, fines: 0 }
+  const stats = { knocks: 0, bells: 0, ducked: 0, fines: 0, gold: 0 }
+  // A gold shipment's cargo, paid at the end of the line if the last car is still aboard (solo: the room pays a crew's).
+  run.onBeforeResult?.((eco) => {
+    if (net || !feats?.gold || shedSeen) return
+    const pay = RUNMODS.gold.pay[getRoute().id] ?? 0
+    eco.saved(pay, 0)
+    stats.gold += pay
+    hud.banner('Gold delivered', `+$${pay} cargo payment`, 'good', 3)
+  })
+  director?.setPlanScale?.((n) => (goldFor(getRoute(), run.serial) ? Math.min(RUNMODS.gold.attacksMax, n * RUNMODS.gold.attacksX) : n))
 
   function setChip(text, bad) {
     if (text === chipText && bad === chipBad) return
@@ -155,9 +164,14 @@ export function createFeatureWorld({ scene, train, run, riding, player, lighting
     }
   }
 
+  let announced = false
+  let shedSeen = false
   function newRun() {
     serial = run.serial
+    announced = false
+    shedSeen = false
     rebuild()
+    if (feats) applyRun(feats, getRoute(), run.serial)
     tIdx = 0
     belled = -1
     limits = null
@@ -189,6 +203,12 @@ export function createFeatureWorld({ scene, train, run, riding, player, lighting
     // Solo: how far to the next tunnel/limit span (stations, attack starts and hazards keep clear of them).
     update(dt) {
       if (serial !== run.serial) newRun()
+      if (train.shed) shedSeen = true
+      if (feats && !announced && run.active && !run.atDepot) {
+        announced = true
+        if (feats.damaged) hud.banner('Damaged bridge', `The trestle is weak: crawl across at ${Math.round(feats.limit.speed * 3.6)} km/h`, 'bad', 3)
+        else if (feats.gold) hud.banner('Gold shipment aboard', 'Twice the bandits; keep the last car to be paid', 'bad', 3)
+      }
       else if (!feats && key !== `${getRoute().id}:${lastZone()?.s0}`) rebuild()
       if (mesh) mesh.position.set(mesh.userData.base.x - origin.x, 0, mesh.userData.base.z - origin.z)
       if (!feats) {

@@ -183,7 +183,7 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
       send(b, M.whistle)
     }
     // --- speed: cruise, brake to the mark on the planned curve, creep, back up a little if it overshot.
-    const cruise = L.cruise
+    const cruise = L.cruise * (v.hzKind === 5 ? L.race : 1) // a rival train alongside: the engineer pushes (Phase 16d)
     const plan = b.late ? 0.95 : AI.brakePlan
     let target
     if (b.leaving) target = cruise

@@ -27,7 +27,7 @@ const TAU = Math.PI * 2
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
 const KIND = { uncoupler: 'uncoupler', dynamite: 'dynamite', herd: 'herd', sand: 'sand' }
-const KINDS = ['uncoupler', 'dynamite', 'herd', 'sand']
+const KINDS = ['uncoupler', 'dynamite', 'herd', 'sand', 'rival']
 const RAIN_MAX = 480
 const COWS_MAX = 8
 
@@ -108,20 +108,41 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
   }
 
   // ==== The herd: one instanced draw ====
+  // Phase 16d: cattle that look like cattle: a barrel body with a hump, a head with a snout, ears and horns, an udder, a tail and
+  // legs with dark hooves. One merged geometry with vertex colours (patches, pink snout, pale horns) times the herd's coat colour.
   const cowGeo = (() => {
     const p = []
-    const box = (w, h, d, x, y, z) => {
-      const g = new BoxGeometry(w, h, d)
+    const add = (g, x, y, z, col, rx = 0, rz = 0) => {
+      if (rx) g.rotateX(rx)
+      if (rz) g.rotateZ(rz)
       g.translate(x, y, z)
-      p.push(g)
+      const n = g.attributes.position.count
+      const c = new Float32Array(n * 3)
+      const k = new Color(col)
+      for (let i = 0; i < n; i++) c.set([k.r, k.g, k.b], i * 3)
+      g.setAttribute('color', new BufferAttribute(c, 3))
+      p.push(g.index ? g.toNonIndexed() : g)
     }
-    box(0.8, 0.75, 1.7, 0, 1.0, 0)
-    box(0.5, 0.5, 0.55, 0, 1.15, 1.05)
-    box(0.7, 0.12, 0.12, 0, 1.45, 0.95)
-    for (const [x, z] of [[-0.28, 0.65], [0.28, 0.65], [-0.28, -0.65], [0.28, -0.65]]) box(0.16, 0.7, 0.16, x, 0.35, z)
-    return mergeGeometries(p.map((g) => g.toNonIndexed()))
+    const box = (w, h, d, x, y, z, col = '#ffffff', rx = 0, rz = 0) => add(new BoxGeometry(w, h, d), x, y, z, col, rx, rz)
+    box(0.85, 0.8, 1.7, 0, 1.0, 0) // body
+    box(0.7, 0.35, 0.7, 0, 1.55, 0.35, '#e8e8e8') // the shoulder hump
+    box(0.62, 0.46, 0.7, 0, 1.28, 1.2) // head
+    box(0.4, 0.28, 0.3, 0, 1.12, 1.62, '#e9a8a0') // snout
+    box(0.3, 0.1, 0.18, -0.38, 1.46, 1.12, '#cfcfcf', 0, 0.4) // ears
+    box(0.3, 0.1, 0.18, 0.38, 1.46, 1.12, '#cfcfcf', 0, -0.4)
+    add(new CylinderGeometry(0.03, 0.07, 0.34, 5), -0.26, 1.62, 1.18, '#f3ecd8', 0, 0.7) // horns
+    add(new CylinderGeometry(0.03, 0.07, 0.34, 5), 0.26, 1.62, 1.18, '#f3ecd8', 0, -0.7)
+    box(0.3, 0.2, 0.3, 0, 0.62, -0.5, '#e9b4ac') // udder
+    box(0.08, 0.7, 0.08, 0, 1.1, -0.95, '#d0d0d0', 0.25, 0) // tail
+    box(0.2, 0.2, 0.12, 0, 0.72, -1.02, '#3a3a3a') // tail tuft
+    box(0.45, 0.4, 0.5, 0.28, 1.15, -0.3, '#7a7a7a') // a patch on the flank
+    for (const [x, z] of [[-0.28, 0.65], [0.28, 0.65], [-0.28, -0.65], [0.28, -0.65]]) {
+      box(0.17, 0.6, 0.17, x, 0.4, z)
+      box(0.19, 0.12, 0.19, x, 0.06, z, '#2a2a2a') // hooves
+    }
+    return mergeGeometries(p)
   })()
-  const cows = new InstancedMesh(cowGeo, new MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), COWS_MAX)
+  const cows = new InstancedMesh(cowGeo, new MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, vertexColors: true }), COWS_MAX)
   cows.frustumCulled = false
   cows.count = 0
   cows.visible = false
@@ -243,6 +264,18 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
   })
 
   // ---- counters: a human's hit goes to whoever decides (the room, or the shared rules here) ----
+  // Phase 16d: a shove at the uncoupler on his horse beside the gap (he sits ~3.5 m from the rail, so the reach is a little longer).
+  function shoveAt(eye, fwd, reach) {
+    const r = inc.rider
+    if (!inc.on || inc.kind !== 'uncoupler' || inc.countered || inc.shedT >= 0 || !r?.alive || !r.mount) return false
+    const dx = r.x - eye.x
+    const dz = r.z - eye.z
+    const d = Math.hypot(dx, dz)
+    if (d > reach + 1.6 || Math.abs(r.y - (eye.y - 1.4)) > 3) return false
+    if ((dx * fwd.x + dz * fwd.z) / (d * Math.hypot(fwd.x, fwd.z) || 1) < 0.45) return false
+    counter('shoved')
+    return true
+  }
   function counter(how) {
     if (!inc.on || inc.countered) return
     if (net) net.cmd({ c: 'counter', id: inc.id, how })
@@ -251,6 +284,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
 
   // ==== Events from the rules (solo: host.emit; crew: the room's `ev`). A hazAct event carries its own kind in `k`. ====
   let extra = null
+  let rivalText = null
   function handle(ev) {
     switch (ev.k) {
       case 'haz':
@@ -271,6 +305,8 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
       case 'hazEnd':
         if (ev.id === inc.id) end(ev)
         break
+      case 'raceEnd':
+      case 'rivalEnd':
       case 'limitEnter':
       case 'limit':
       case 'boss':
@@ -320,6 +356,9 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
       layHerd(rnd)
       sfx.play('lowing', herdPoint(), { rate: 0.95 })
       hud.banner('Cattle on the line!', 'Whistle early and brake', 'bad', 2.4)
+    } else if (ev.kind === 'rival') {
+      extra?.(ev) // events/rival.js draws the other train; the rules (shared/hazards.js) run the race
+      music.request('tension', 'hz', true)
     } else {
       inc.len = ev.len
       sandOn = true
@@ -329,6 +368,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
   }
 
   function clearIncident() {
+    if (inc.kind === 'rival') extra?.({ k: 'rivalEnd' })
     release()
     inc.on = false
     inc.kind = ''
@@ -400,6 +440,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
     music.request('tension', 'hz', false)
     const how = ev.how
     const mine = ev.by === getSeat()
+    if (inc.kind === 'rival') extra?.({ k: 'rivalEnd' })
     switch (inc.kind) {
       case 'uncoupler':
         if (how === 'saved') {
@@ -535,6 +576,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
     }
     const was = weather
     weather = w
+    music.setWeather?.(w)
     if (was === 1) lighting.setNight(false)
     if (w === 1) {
       lighting.setNight(true)
@@ -616,6 +658,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
       return setChip(`CATTLE ${dist} m · whistle + brake`, dist < 120)
     }
     if (inc.kind === 'sand') return setChip('SANDSTORM · trust the dials', false)
+    if (inc.kind === 'rival') return setChip(rivalText ? rivalText() : '', false)
     setChip('')
   }
 
@@ -726,6 +769,10 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
     },
     setExtra(fn) {
       extra = fn
+    },
+    shoveAt,
+    setRivalText(fn) {
+      rivalText = fn
     },
     update(dt) {
       now += dt

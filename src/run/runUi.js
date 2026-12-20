@@ -204,7 +204,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     mapPay.classList.remove('hint-glow')
     st.payout = true
     const L = r.ledger
-    const pen = L.wrongArrest + L.robbed + L.leftBehind + L.tow + (L.shed || 0) + (L.blast || 0) + (L.herd || 0) + (L.limit || 0)
+    const pen = L.wrongArrest + L.robbed + L.leftBehind + L.tow + (L.shed || 0) + (L.blast || 0) + (L.herd || 0) + (L.limit || 0) + (L.rival || 0)
     // The rows must add up to the net (the books are whole dollars).
     if (import.meta.env.DEV && !r.unpaidLoan && r.float + L.fares + L.bounties + L.bandits - pen - L.coal - L.water + r.bonus.amount - r.loan.repay !== r.net) console.warn('Payout rows do not add up', r)
     const parts = []
@@ -215,6 +215,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     if (r.counts.shed) parts.push('last car lost')
     if (r.counts.blast) parts.push('dynamite blast')
     if (r.counts.limit) parts.push('bridge speed limit')
+    if (r.counts.rival) parts.push('lost a race')
     if (r.counts.herd) parts.push('cattle')
     const targets = {
       float: r.float, fares: L.fares, bounties: L.bounties, bandits: L.bandits, penalties: -pen, coal: -(L.coal + L.water), bonus: r.bonus.amount, loan: -r.loan.repay,

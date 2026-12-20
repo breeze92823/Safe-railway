@@ -1,4 +1,4 @@
-import { FEATURES, HAZARDS as H } from '../config.js'
+import { FEATURES, HAZARDS as H, RIVAL } from '../config.js'
 
 // Special bandits and random events (Phase 15), headless: the SAME rules run in the crew room (shared/crewSim.js)
 // and in the solo game (client). Nobody draws anything here. The owner ticks `update(dt, ctx)` with a reused ctx
@@ -16,7 +16,13 @@ import { FEATURES, HAZARDS as H } from '../config.js'
 // atkQuiet (s since the last attack ended), trainS (the train's front, arc length), aboard.
 // host: { emit(k, d), economy, setAboard(n), hitEngine(frac), forceStop(sec), seatOk(seat), payee(seat) }
 
-export const KINDS = ['uncoupler', 'dynamite', 'herd', 'sand']
+export const KINDS = ['uncoupler', 'dynamite', 'herd', 'sand', 'rival']
+
+// Where the rival train's front is `t` s into the race (pure: the clients draw it from the same numbers the room announced).
+export function rivalPos(r, t) {
+  const k = Math.min(t, RIVAL.ramp)
+  return r.s0 + r.v0 * t + (r.vr - r.v0) * (t - k + (k * k) / (2 * RIVAL.ramp))
+}
 
 export function createHazards({ route, rand = Math.random, host, enabled = true }) {
   const rr = (a, b) => a + rand() * (b - a)
@@ -80,6 +86,7 @@ export function createHazards({ route, rand = Math.random, host, enabled = true 
 
   function canStart(kind, c) {
     if (c.speed < H.speedMin || c.rolled < H.minRolled || c.toStation < H.need[kind] || c.toBridge < H.need[kind] + H.bridgeClear || (c.toFeature ?? 1e9) < FEATURES.avoid) return false
+    if (kind === 'rival' && c.toStation > RIVAL.maxStart) return false
     if (kind === 'uncoupler' && (shedDone || c.aboard < 1)) return false
     return true
   }
@@ -113,6 +120,18 @@ export function createHazards({ route, rand = Math.random, host, enabled = true 
       inc.waitT = 0
       d.at = Math.round(inc.at * 10) / 10
       d.cows = inc.cows
+    } else if (kind === 'rival') {
+      inc.s0 = c.trainS + RIVAL.gap
+      inc.v0 = Math.max(c.speed, 4)
+      inc.vr = rr(...RIVAL.pace)
+      inc.line = c.trainS + c.toStation - RIVAL.line
+      inc.won = null
+      inc.endT = 0
+      d.s0 = Math.round(inc.s0 * 10) / 10
+      d.v0 = Math.round(inc.v0 * 10) / 10
+      d.vr = Math.round(inc.vr * 100) / 100
+      d.line = Math.round(inc.line * 10) / 10
+      d.side = rand() < 0.5 ? -1 : 1
     } else {
       inc.len = rr(...H.sand.len)
       d.len = Math.round(inc.len)
@@ -180,6 +199,23 @@ export function createHazards({ route, rand = Math.random, host, enabled = true 
           if (inc.waitT >= Hd.wait) finish('waited')
         } else inc.waitT = 0
         if (inc.t >= Hd.timeout) finish('over')
+        break
+      }
+      case 'rival': {
+        if (inc.won === null) {
+          const pos = rivalPos(inc, inc.t)
+          if (c.trainS >= inc.line) {
+            inc.won = true
+            const amount = host.economy.saved(RIVAL.win[rid] ?? 0, 0)
+            host.emit('hazAct', { id: inc.id, k: 'raceEnd', won: 1, amount })
+            inc.endT = inc.t + RIVAL.endAfter
+          } else if (pos >= inc.line || inc.t > 150) {
+            inc.won = false
+            const amount = host.economy.fine('rival', Math.min(RIVAL.lose[rid] ?? 0, Math.round(host.economy.cash * 0.2)))
+            host.emit('hazAct', { id: inc.id, k: 'raceEnd', won: 0, amount })
+            inc.endT = inc.t + RIVAL.endAfter
+          }
+        } else if (inc.t >= inc.endT) finish(inc.won ? 'won' : 'lost')
         break
       }
       default:

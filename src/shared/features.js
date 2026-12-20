@@ -1,4 +1,4 @@
-import { FEATURES as F, THEMES } from '../config.js'
+import { FEATURES as F, RUNMODS, THEMES } from '../config.js'
 
 // Tunnels and bridge speed limits (Phase 16b), headless: the SAME rules run in the crew room (shared/crewSim.js)
 // and in the solo game. A route's features are data (THEMES.<theme>.tunnels / .limit, metres from the zone start),
@@ -27,6 +27,30 @@ export function featuresFor(route, s0) {
   if (out.limit) out.spans.push(out.limit)
   return out
 }
+
+// The run's modifiers, rolled from its serial so every screen and the room agree (idempotent: safe to call again each run).
+//   f.damaged  the bridge is damaged this run: the limit span's speed drops (RUNMODS.damaged.speed)
+//   f.gold     a gold shipment: more attacks, a cargo payment at the end (RUNMODS.gold)
+export function applyRun(f, route, serial) {
+  let a = ((serial | 0) * 2654435761 + route.id * 40503) >>> 0
+  const next = () => {
+    a = (a + 0x6d2b79f5) | 0
+    let t = Math.imul(a ^ (a >>> 15), 1 | a)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const r1 = next()
+  const r2 = next()
+  f.damaged = !!f.limit && r1 < (RUNMODS.damaged.chance[route.id] || 0)
+  f.gold = r2 < (RUNMODS.gold.chance[route.id] || 0)
+  if (f.limit) {
+    f.limit.base ??= f.limit.speed
+    f.limit.speed = f.damaged ? RUNMODS.damaged.speed : f.limit.base
+  }
+  return f
+}
+
+export const goldFor = (route, serial) => applyRun({ limit: null }, route, serial).gold
 
 export function clearOf(f, s, margin = F.avoid) {
   for (let i = 0; i < f.spans.length; i++) {

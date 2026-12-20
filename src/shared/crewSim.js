@@ -1,11 +1,11 @@
-import { AI, ATTACKS, BOSS, CANYON, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, UPGRADES, WEAPONS } from '../config.js'
+import { AI, ATTACKS, BOSS, CANYON, RUNMODS, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, UPGRADES, WEAPONS } from '../config.js'
 import { createEngineSim } from '../train/engine.js'
 import { createEconomy } from '../run/economy.js'
 import { routeById, tenderShovels } from '../routes.js'
 import { gradeAt, heightAt } from './track.js'
 import { settleAi } from './crewAi.js'
 import { createHazards, KINDS as HZ_KINDS } from './hazards.js'
-import { clearOf, createLimits, featuresFor, nextSpan } from './features.js'
+import { applyRun, clearOf, createLimits, featuresFor, nextSpan } from './features.js'
 import { createBoss } from './boss.js'
 
 // The crew train, headless (Phase 13b): everything the server decides about ONE run, with no
@@ -82,7 +82,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   const man = { index: -1, tiers: null, regular: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 } // the stop's outlaws (reported once, then counted)
   const names = route.stations
   // Tunnels and the bridge limit (Phase 16b): the same spans every client derives from its zone start.
-  const feat = featuresFor(route, routeStartS + THEMES.start)
+  const feat = applyRun(featuresFor(route, routeStartS + THEMES.start), route, serial)
   function levelSpot(from) {
     for (let s = from; s < from + STATION.flatSearch; s += 6) {
       if (!clearOf(feat, s, FEATURES.avoid + 40)) continue
@@ -143,6 +143,12 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       ids.push(POOL)
       aiIds.push(POOL)
     }
+    // A gold shipment pays its cargo at the end of the line if the last car is still on the train (Phase 16d).
+    if (feat.gold && !carShed) {
+      const pay = RUNMODS.gold.pay[route.id] ?? 0
+      economy.saved(pay, 0)
+      emit('gold', { amount: pay })
+    }
     run.result = economy.result({ aboard: run.aboard, time: run.time, legs: R.legs, seatIds: ids.length ? ids : [0], weights: (ids.length ? ids : [0]).map((i) => (i === POOL ? poolWeight : R.legs - joinLeg[i]) / R.legs) })
     if (aiIds.length) settleAi(run.result, aiIds)
     run.result.at = Date.now()
@@ -186,6 +192,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   // --- Bandit attacks (the director's count and timing; the riders themselves are drawn by the clients) ---
   const rr = (a, b) => a + rand() * (b - a)
   const atk = { sinceEnd: 1e9, left: rr(...ATTACKS.firstAfter), planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)), done: 0, active: null, id: 0, rolled: 0 }
+  if (feat.gold) atk.planned = Math.min(RUNMODS.gold.attacksMax, atk.planned * RUNMODS.gold.attacksX) // a gold shipment draws twice the gangs (Phase 16d)
   const bridgeS = route.theme === 'canyon' ? routeStartS + CANYON.river.bridgeAt : null
   // The gang boss (Phase 16c, shared/boss.js) takes the first attack slot after BOSS.minRun s of running on a route that rolled one.
   const boss = createBoss({
@@ -236,12 +243,16 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   // --- Special bandits and events (Phase 15, shared/hazards.js): one hazard at a time, shared with the attacks ---
   const shock = { left: 0 } // a blast or a herd: a forced stop over a few seconds (never a fail)
   const hzc = { toFeature: 1e9, running: false, tow: false, stopped: false, speed: 0, rolled: 0, toStation: 1e9, toBridge: 1e9, atkBusy: false, atkQuiet: 1e9, trainS: 0, aboard: 0 }
+  let carShed = false // the uncoupler won this run: a gold shipment's cargo is lost with the car
   const hz = createHazards({
     route,
     rand,
     enabled: HAZARDS.on && !noHazards,
     host: {
-      emit,
+      emit: (k, d) => {
+        if (k === 'shed') carShed = true
+        emit(k, d)
+      },
       economy,
       setAboard: (n) => {
         run.aboard = n

@@ -53,6 +53,7 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
   }
 
   // The gang coming: dust on the horizon, the shout, the bugle, the gun out.
+  let planScale = (n) => n // Phase 16d: a gold shipment doubles the attacks planned for a run
   let bossHook = null // Phase 16c: () => escorts (> 0 when this attack is the gang boss's)
   function warn(count = 0) {
     st.phase = 'warn'
@@ -123,6 +124,9 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     setGuard(fn) {
       guard = fn
     },
+    setPlanScale(fn) {
+      planScale = fn
+    },
     setBossHook(fn) {
       bossHook = fn
     },
@@ -139,7 +143,7 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
       if (run && st.runSerial !== run.serial) {
         st.runSerial = run.serial
         st.done = 0
-        st.planned = script ? 0 : Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49))
+        st.planned = script ? 0 : planScale(Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)))
       }
       if (script && script.armed && !script.fired && st.phase === 'idle' && !stations.stopped) {
         // The one fixed attack: `after` m of running from the stop, then `riders` riders come.

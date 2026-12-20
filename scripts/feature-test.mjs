@@ -35,7 +35,7 @@ for (const route of [3, 4, 5, 6]) {
         done++
         nets += result.net
         const l = result.ledger
-        const sum = result.float + l.fares + l.bounties + l.bandits - l.wrongArrest - l.robbed - l.leftBehind - l.coal - l.water - l.shed - l.blast - l.herd - l.limit - l.tow
+        const sum = result.float + l.fares + l.bounties + l.bandits - l.wrongArrest - l.robbed - l.leftBehind - l.coal - l.water - l.shed - l.blast - l.herd - l.limit - (l.rival || 0) - l.tow
         assert.strictEqual(sum, result.cashBox, `seed ${seed}: books ${sum} vs ${result.cashBox}`)
         assert.ok(result.cashBox >= 0)
       }
