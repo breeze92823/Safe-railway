@@ -108,12 +108,8 @@ export const TRAIN = {
     depth: 2.5,
     floor: 1.65, // floor top
     backhead: 2.45, // z of the boiler back plate (the controls are on it)
-    walk: { x: 1.0, zMin: 2.85, zMax: 4.5 }, // where the player's feet may go
     step: { z: 4.45 }, // cab steps either side
-    boardRange: 2.3, // m from a step the player can climb in
-    leaveSafeSpeed: 3, // m/s: faster than this, leaving the cab is a jump with the train's speed
-    climbTime: 0.45, // s the climb in or out takes
-    eye: 1.62, // m above the floor (first person in the cab)
+    zone: { x: 1.4, zMin: 2.3, zMax: 4.95 }, // standing here (on the floor) puts the player at the controls
     door: { y: 0.57, width: 0.6, height: 0.5 },
     gauge: { x: 0.48, y: 1.52, radius: 0.16 },
     throttle: { x: 0.62, y: 1.25, length: 0.5, closed: 0.15, open: 1.25, reverse: -0.25 }, // lever angle about X (radians)
@@ -121,7 +117,7 @@ export const TRAIN = {
     whistle: { x: 0.32, z: 2.95 },
     valve: { x: -0.62, y: 0.95, radius: 0.13 },
     coalGate: { x: -0.3, y: 0.6, z: 6.0 }, // where the shovel scoops (tender coal, above the floor)
-    walkSpeed: 2.2, // m/s walking in the cab (3.2 with sprint)
+    walkSpeed: 2.2, // m/s walking in the cab (3.2 with sprint); the rest of the train uses RIDE
     needle: { stiffness: 70, damping: 7, chuff: 0.12, clack: 0.06, rattleHot: 0.02, rattleRed: 0.05 },
   },
   colors: {
@@ -199,6 +195,50 @@ export const PLATFORM = {
   colors: { board: '#8b6a45', edge: '#d9c39a', postA: '#c8322a', postB: '#f2ece0', sign: '#2b211b' },
 }
 
+// --- Walking on the moving train (train/riding.js, train/deck.js) ------------------
+// The rider lives in the frame of the car under their feet (car space), so the
+// train's motion never makes them slide or jitter; jumps hand over between cars.
+export const RIDE = {
+  radius: 0.28, // m: the rider's footprint against walls (a square of this half-size)
+  height: 1.8, // m standing
+  duckHeight: 1.15, // m ducking (low bridges will test this)
+  walkSpeed: 3.6, // m/s relative to the car
+  runSpeed: 6.2, // with Shift / RUN
+  duckSpeed: 1.7,
+  traction: 14, // 1/s the walk eases toward the stick on floors
+  roofTraction: 7, // on roofs (footing is looser, so the sway can drift you)
+  airAccel: 9, // m/s^2 steering in the air
+  jumpSpeed: 7.6, // m/s (about 1.3 m high: tender coal to the cab roof)
+  gravity: -22,
+  coyoteTime: 0.1,
+  jumpBuffer: 0.12,
+  stepUp: 0.5, // m walked straight up (seats, the clerestory)
+  snapDown: 0.35, // m stepped straight down without leaving the ground
+  duckEase: 12, // 1/s
+  doorAssist: 7, // 1/s pull toward the middle of a coach door while walking through
+  fallKeep: 0.35, // share of the train's speed kept when falling off (then you skid to a stop)
+  fallY: 0.7, // m above the rails: below every floor, so the rider has fallen off
+  boardRange: 2.3, // m from a step the player can climb aboard
+  boardTime: 0.45, // s the climb aboard or down takes
+  leaveSafeSpeed: 3, // m/s: faster than this, stepping off is a jump with the train's speed
+  ladder: { reach: 0.6, speed: 1.7, rung: 0.3, grabTime: 0.16, topTime: 0.42, autoGrab: 0.15 },
+  // Balance on roofs: the body's sway pulls the rider sideways (g * sin(roll) * gain),
+  // fading to nothing at the roof edge, so it drifts you but never throws you off.
+  balance: { gain: 2.4, coach: 1, other: 0.6, edge: 0.5 },
+  door: { range: 1.9, ease: 8, swing: 1.7 },
+  feel: {
+    roll: 1.3, // camera roll per radian of body sway, inside
+    roofRoll: 2.6, // on a roof
+    buffet: 0.007, // rad of wind buffeting on roofs at full speed
+    stride: { base: 0.55, perSpeed: 0.25 }, // m per footstep = base + perSpeed * speed (m/s)
+    bob: 0.032, // m eye dip per footfall walking
+    runBob: 0.05, // at a run (8 m/s and up)
+    bobSide: 0.016, // m side sway per step
+    ladderBob: 0.035,
+    stepEase: 16, // 1/s the eye catches up after stepping up or down (seats, roofs, landings)
+  },
+}
+
 // Particles (particles.js). Pool size scales with the preset's `particles`.
 export const PARTICLES = {
   capacity: 320,
@@ -241,12 +281,20 @@ export const AUDIO = {
     alarm: { max: 1, cooldown: 0.9, gain: 0.8, pitch: 0, priority: 2, bus: 'interface' },
     chime: { max: 1, cooldown: 0.5, gain: 0.7, pitch: 0, bus: 'interface' },
     click: { max: 2, cooldown: 0.04, gain: 0.4, pitch: 0.05, bus: 'interface' },
+    // Moving about (audio/riderAudio.js): one sound per surface, 3-5 variants each.
+    step: { max: 3, cooldown: 0.07, gain: 0.42, pitch: 0.09 },
+    land: { max: 2, cooldown: 0.12, gain: 0.75, pitch: 0.06 },
+    rung: { max: 2, cooldown: 0.06, gain: 0.45, pitch: 0.1 },
+    creak: { max: 2, cooldown: 0.3, gain: 0.45, pitch: 0.1 },
+    latch: { max: 2, cooldown: 0.15, gain: 0.4, pitch: 0.08 },
+    rustle: { max: 1, cooldown: 0.12, gain: 0.3, pitch: 0.1 },
   },
   // Cab loops (gain 0 when idle): positioned at the engine.
   loops: { whistle: 0.75, safety: 0.55, squeal: 0.4, hiss: 0.35, roar: 0.45 },
-  vibrate: { warning: [120, 70, 120], burst: [300, 100, 300], hammer: 18, clean: 12 },
+  vibrate: { warning: [120, 70, 120], burst: [300, 100, 300], hammer: 18, clean: 12, land: 22 },
   roll: { gain: 0.35, refSpeed: 20 }, // rolling rumble loop at the engine
   wind: { gain: 0.22 },
+  roofWind: { gain: 0.5, refSpeed: 22, ease: 0.4 }, // extra gusty wind while on a roof, by train speed
   clatterRange: 90, // m: axles farther than this from the listener stay quiet
 }
 
@@ -275,12 +323,6 @@ export const MUSIC = {
 // Adaptive quality (perf.js): sustained low frame rate steps the preset down.
 export const ADAPTIVE = { targetFps: 50, coarseTargetFps: 42, window: 4, warmup: 8 }
 
-// --- Player modes (modes.js) -------------------------------------------------
-// 'character' = third-person chase cam with the avatar on screen.
-// 'player' = first-person, the camera is the player's eyes and the avatar is hidden.
-export const MODES = ['character', 'player']
-export const START_MODE = 'character'
-
 // --- Physics (physics.js, player.js) ------------------------------------------
 export const PHYSICS = {
   gravity: -22, // m/s^2 for dynamic bodies and the player
@@ -300,6 +342,7 @@ export const PHYSICS = {
   snapToGround: 0.4, // m the controller stays glued to downward steps and slopes
   pushMass: 80, // kg the character weighs when shoving crates
   killY: -6, // sank this far: respawn
+  duckSpeed: 3.5, // m/s on the ground while ducking
 }
 export const PLAYER_DIMS = { radius: 0.75, height: 1.8 } // capsule the character controller moves
 
@@ -399,24 +442,17 @@ export const TOUCH = {
 export const CAMERA = {
   fov: 70,
   maxPortraitFov: 100, // vertical FOV cap when the screen is taller than wide
-  near: 0.1,
+  near: 0.08,
   far: 1200,
-  startPitch: 0.14, // radians above the horizon (low chase cam)
-  minPitch: -0.35,
-  maxPitch: 1.25,
-  firstPersonPitch: 1.45, // |pitch| limit looking up/down in player mode
-  eyeHeight: 0.92, // eye height as a fraction of player height (player mode)
-  distance: 12.4, // resting boom length, m
-  minDistance: 2.5, // wheel in past this enters player mode
-  maxDistance: 26,
-  followLerp: 14, // 1/s: the one smoothing stage, on the point the camera follows
-  targetHeight: 1.2, // look-at point as a fraction of player height
+  pitchLimit: 1.45, // |pitch| limit looking up/down
+  eyeHeight: 0.92, // eye height as a fraction of the player's (ducking) height
+  stepEase: 25, // 1/s the eye eases over steps on the ground (riding is exact)
   lookSensitivity: 0.0026, // rad per pixel of mouse movement
-  zoomStep: 0.9, // m per wheel notch
-  zoomEase: 12, // 1/s the zoom glides to its target
-  speedFov: 6, // degrees the FOV widens at sprint speed
+  speedFov: 5, // degrees the FOV widens at a run
   speedEase: 3, // 1/s the speed framing eases in and out
-  clearEase: 6, // 1/s the boom eases back out once a wall stops blocking it
+  rollEase: 6, // 1/s the camera roll follows the car's sway
+  // Landing squash: a spring on the eye height kicked by the landing speed.
+  dip: { stiffness: 170, damping: 15, perSpeed: 0.2, maxKick: 3, max: 0.24 }, // kick m/s per m/s of landing speed
 }
 
 // --- Bloxity (bloxity.js, avatar/) -------------------------------------------------

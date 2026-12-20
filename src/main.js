@@ -1,11 +1,10 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
 import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, TRAIN, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
-import { install as installInput, onKey } from './input.js'
+import { inputState, install as installInput, onKey } from './input.js'
 import { installTouch, onWorldTap } from './touch.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn, setSpawnProvider, shiftPlayer } from './player.js'
-import { setCameraSensitivity, shiftCamera, syncYawToPlayer, update as updateCamera } from './camera.js'
-import { onModeChanged, toggleMode } from './modes.js'
+import { addYaw, feel, getYaw, setCameraSensitivity, shiftCamera, syncYawToPlayer, update as updateCamera } from './camera.js'
 import * as physics from './physics.js'
 import { bodyCount, initPhysics, stepPhysics } from './physics.js'
 import { createLighting } from './lighting.js'
@@ -22,6 +21,8 @@ import * as music from './audio/music.js'
 import { createTrainAudio } from './audio/trainAudio.js'
 import { createEngineAudio } from './audio/engineAudio.js'
 import { createCab } from './train/cab.js'
+import { createRiding } from './train/riding.js'
+import { createRiderAudio } from './audio/riderAudio.js'
 import { createPlatforms } from './platform.js'
 import { createHud } from './hud.js'
 import { createPerf } from './perf.js'
@@ -137,11 +138,12 @@ music.start()
 const trainAudio = createTrainAudio(train)
 const sfx = createEngineAudio()
 
-// --- Engine cab (Phase 2): controls, riding, HUD ---
+// --- Walking on the train (Phase 3) and the engine cab (Phase 2): controls, HUD ---
 let cab = null
+let riding = null
 const hud = createHud({
-  board: () => cab.board(),
-  leave: () => cab.leave(),
+  board: () => riding.action(),
+  leave: () => riding.leave(),
   throttle: (v) => cab.setThrottle(v),
   brake: (v) => cab.setBrake(v),
   shovelDown: () => cab.shovelDown(),
@@ -149,16 +151,19 @@ const hud = createHud({
   door: () => cab.toggleDoor(),
   whistle: (on) => cab.setWhistle(on),
   valve: () => cab.toggleValve(),
-  camera: () => toggleMode(),
 })
-cab = createCab({ train, camera, particles, terrain, hud, sfx, platforms })
+riding = createRiding({ train, terrain, scene, hud, sfx })
+const riderAudio = createRiderAudio({ particles, train })
+cab = createCab({ train, camera, particles, hud, sfx, platforms, riding })
 onWorldTap((x, y) => cab.tap(x, y))
 
 // --- Player avatar ----------------------------------------------------------
 // The Bloxity base rig (player.glb; procedural fallback if it fails), dressed
 // with the signed-in player's equipped cosmetics and body proportions. It
-// rebuilds on customizer edits and sign-in/out.
+// rebuilds on customizer edits and sign-in/out. The game is first person only,
+// so the local avatar stays hidden (kept for other players once networking lands).
 const playerGroup = new Group()
+playerGroup.visible = false
 scene.add(playerGroup)
 let avatar = null
 let animator = null
@@ -203,11 +208,7 @@ bloxity.onAvatarChanged(loadAvatar)
 bloxity.onProportionsChanged(() => applyProportions(avatar, bloxity.getProportions()))
 bloxity.onRespawnRequest(respawn)
 
-// --- Modes + keys --------------------------------------------------------------
-onModeChanged((mode) => {
-  playerGroup.visible = mode !== 'player' // first person: you are the camera
-})
-onKey('KeyV', toggleMode)
+// --- Keys --------------------------------------------------------------------
 onKey('KeyN', () => lighting.toggleDayNight())
 onKey('KeyR', respawn)
 onKey('KeyT', respawn)
@@ -217,7 +218,7 @@ if (import.meta.env.DEV || DEV_MODE) {
   onKey('KeyO', () => train.engineSim.setPressure(0.6))
   onKey('KeyL', () => platforms.placeAhead(train.s - TRAIN.cab.z))
 }
-installTouch({ mode: toggleMode, day: () => lighting.toggleDayNight(), respawn })
+installTouch({ day: () => lighting.toggleDayNight(), respawn })
 
 // Adaptive quality: sustained low frame rate steps the preset down one notch.
 const ORDER = ['Ultra', 'High', 'Medium', 'Low']
@@ -246,19 +247,15 @@ renderer.setAnimationLoop(() => {
   stepPhysics(dt) // player controller, train, then the world, at the fixed rate
   interpolatePlayer()
   train.update(dt, physics.alpha)
+  riding.update(dt) // after the train: the rider is drawn on its swaying bodies
   cab.update(dt)
+  riderAudio.update(dt)
   platforms.update(dt, train.s, train.speed)
   hud.update(dt)
 
   const p = player.renderPosition
   playerGroup.position.set(p.x, p.y, p.z)
   playerGroup.rotation.y = player.facing
-  animator?.update(dt, {
-    grounded: player.grounded,
-    speed: Math.hypot(player.velocity.x, player.velocity.z),
-    verticalVelocity: player.velocity.y,
-    turn: 0,
-  })
 
   updateCamera(camera, dt)
 
@@ -310,5 +307,5 @@ if (import.meta.env.DEV) {
     resetPlayer({ x, y, z }, facing)
     syncYawToPlayer()
   }
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, platforms, sim: train.sim, engineSim: train.engineSim }
+  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, platforms, sim: train.sim, engineSim: train.engineSim }
 }

@@ -1,6 +1,5 @@
 import { inputState } from './input.js'
 import { getYaw, syncYawToPlayer } from './camera.js'
-import { isFirstPerson } from './modes.js'
 import { RAPIER, alpha, onTick, world } from './physics.js'
 import { PHYSICS, PLAYER_DIMS, SPAWN, SPAWN_FACING } from './config.js'
 
@@ -15,9 +14,15 @@ export const player = {
   renderPosition: { x: 0, y: 0, z: 0 }, // feet, interpolated for this frame
   velocity: { x: 0, y: 0, z: 0 },
   grounded: true,
-  riding: false, // in the engine cab: cab.js moves the player in the cab's frame
-  facing: SPAWN_FACING, // yaw the character model faces, radians
-  dims: { ...PLAYER_DIMS },
+  riding: false, // on the train: train/riding.js moves the player in the frame of the car underfoot
+  facing: SPAWN_FACING, // yaw the body faces, radians (always the view's: first person)
+  dims: { ...PLAYER_DIMS }, // height shrinks while ducking (riding.js)
+  ducking: false, // set by riding.js from C / the DUCK button
+  surface: 'sand', // what the feet stand on: sand | wood | metal | coal (footsteps)
+  onRoof: false,
+  climbing: false, // on a ladder
+  landImpact: 0, // m/s downward at the last touchdown; consumed by riderAudio.js
+  carry: { x: 0, z: 0 }, // world velocity of the floor underfoot (the train car), for effects
 }
 
 const HALF = PLAYER_DIMS.height / 2 // capsule centre above the feet
@@ -54,6 +59,9 @@ export function resetPlayer(spawn = SPAWN, facing = SPAWN_FACING) {
   player.position.z = prev.z = player.renderPosition.z = spawn.z
   player.velocity.x = player.velocity.y = player.velocity.z = 0
   player.grounded = true
+  player.surface = 'sand'
+  player.onRoof = player.climbing = false
+  player.carry.x = player.carry.z = 0
   player.facing = facing
   body?.setTranslation({ x: spawn.x, y: spawn.y + HALF, z: spawn.z }, true)
   body?.setNextKinematicTranslation({ x: spawn.x, y: spawn.y + HALF, z: spawn.z })
@@ -119,14 +127,6 @@ export function shiftPlayer(dx, dz) {
   body.setNextKinematicTranslation({ x: t.x - dx, y: t.y, z: t.z - dz })
 }
 
-const TAU = Math.PI * 2
-// Turns angle `from` toward `to` by at most maxDelta, the short way round.
-function rotateTowards(from, to, maxDelta) {
-  const diff = Math.atan2(Math.sin(to - from), Math.cos(to - from))
-  if (Math.abs(diff) <= maxDelta) return to
-  return (from + Math.sign(diff) * maxDelta) % TAU
-}
-
 // Moves the (x, z) velocity toward the target as one 2D vector so it curves
 // straight instead of warping axis-by-axis.
 function approach2D(v, targetX, targetZ, maxDelta) {
@@ -159,7 +159,7 @@ function step(dt) {
   const scale = len > 1 ? 1 / len : 1
   const wishX = (fwdX * mv.z + rightX * mv.x) * scale
   const wishZ = (fwdZ * mv.z + rightZ * mv.x) * scale
-  const speed = inputState.sprint ? PHYSICS.sprintSpeed : PHYSICS.walkSpeed
+  const speed = player.ducking ? PHYSICS.duckSpeed : inputState.sprint ? PHYSICS.sprintSpeed : PHYSICS.walkSpeed
 
   const rate = !player.grounded ? PHYSICS.airAccel : len > 0.01 ? PHYSICS.accel : PHYSICS.decel
   approach2D(player.velocity, wishX * speed, wishZ * speed, rate * dt)
@@ -180,12 +180,15 @@ function step(dt) {
   jumpQueued = Math.max(0, jumpQueued - dt)
 
   player.velocity.y += PHYSICS.gravity * dt
+  const wasGrounded = player.grounded
+  const fallSpeed = -player.velocity.y
   if (player.grounded && !jumped && player.velocity.y < -2) player.velocity.y = -2 // stay pressed to slopes
 
   const desired = { x: player.velocity.x * dt, y: player.velocity.y * dt, z: player.velocity.z * dt }
   controller.computeColliderMovement(collider, desired, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS)
   const moved = controller.computedMovement()
   player.grounded = !jumped && controller.computedGrounded()
+  if (player.grounded && !wasGrounded) player.landImpact = Math.max(0, fallSpeed)
 
   // Blocked vertically: a ceiling stops the rise, the floor stops the fall.
   if (player.velocity.y > 0 && moved.y < desired.y * 0.5) player.velocity.y = 0
@@ -205,11 +208,8 @@ function step(dt) {
     return
   }
 
-  // The body turns toward its heading; in first person it always faces the view.
-  if (isFirstPerson()) player.facing = yaw + Math.PI
-  else if (Math.hypot(wishX, wishZ) > 0.05) {
-    player.facing = rotateTowards(player.facing, Math.atan2(wishX, wishZ), PHYSICS.turnSpeed * dt)
-  }
+  // First person: the body always faces the view.
+  player.facing = yaw + Math.PI
 }
 
 // Called once per frame after the physics ticks: interpolated feet position.

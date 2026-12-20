@@ -18,10 +18,6 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { AUDIO, BOILER, ENGINE, TRAIN } from '../config.js'
 import { inputState, isHeld, isLocked, onKey, onKeyUp } from '../input.js'
-import { onForcedLeave, player, resetPlayer, setRidingPose } from '../player.js'
-import { addYaw, getYaw, setRigidFollow } from '../camera.js'
-import { getMode, isFirstPerson, setMode } from '../modes.js'
-import { alpha, onTick } from '../physics.js'
 import { paintSoftDot, toTexture } from '../textures.js'
 import { setLayer } from '../audio/music.js'
 import { vibrate } from '../audio/engineAudio.js'
@@ -29,11 +25,8 @@ import { vibrate } from '../audio/engineAudio.js'
 // The engine cab: moving controls on the backhead, riding inside the cab, and
 // every control's feel (animation, effect, sound within 100 ms).
 //
-// Riding: while player.riding, player.js steps nothing; the player walks in
-// the engine's own frame (car space, clamped to the cab floor) and is placed
-// in the world through the engine's pose every tick, and through the drawn
-// (interpolated, swaying) body every frame, so riding never jitters or slides.
-// The camera's yaw turns with the engine.
+// Riding: the player walks on the train with train/riding.js (the engine's
+// own frame); standing on the cab floor puts them at the controls (riding.inCab).
 //
 // Controls (keys, mouse on the 3D control under the crosshair, touch panel):
 // throttle and brake levers (held keys / drag / slider), shovel (hold, release
@@ -46,7 +39,7 @@ const F = K.floor
 const BH = K.backhead
 const TAU = Math.PI * 2
 const v3 = (x, y, z) => new Vector3(x, y, z)
-const SIDES = [-1, 1]
+const smooth = (t) => t * t * (3 - 2 * t)
 
 function paintDial() {
   const c = document.createElement('canvas')
@@ -221,36 +214,12 @@ function buildParts(body) {
   return parts
 }
 
-export function createCab({ train, camera, particles, terrain, hud, sfx, platforms }) {
+export function createCab({ train, camera, particles, hud, sfx, platforms, riding }) {
   const engine = train.engine
   const body = engine.body
   const engineSim = train.engineSim
   const sim = engineSim.sim
   const parts = buildParts(body)
-
-  // --- Riding state (car space) ---
-  const ride = {
-    phase: 'off', // off | climb | walk | leave
-    t: 0,
-    side: 1,
-    x: 0,
-    y: F,
-    z: 4,
-    px: 0,
-    py: F,
-    pz: 4, // previous tick
-    vx: 0,
-    vz: 0,
-    from: v3(0, 0, 0),
-    to: v3(0, 0, 0),
-    facing: 0, // local yaw
-    prevMode: 'character',
-  }
-  const tickMatrix = new Matrix4()
-  const invTick = new Matrix4()
-  const wp = new Vector3()
-  const wpPrev = new Vector3()
-  const lp = new Vector3()
 
   // --- Controls state ---
   const ctl = {
@@ -355,7 +324,7 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
     sim.whistle = on
   }
   function shovelDown() {
-    if (ride.phase !== 'walk' || ctl.shovel !== 'rest') return
+    if (!riding.inCab || ctl.shovel !== 'rest') return
     if (sim.coal <= 0) {
       hud.banner('Tender empty', 'No coal left to shovel', 'bad', 1.8)
       sfx.play('click', null)
@@ -377,64 +346,6 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
     ctl.shovelT = 0
   }
 
-  // --- Boarding and leaving ---
-  function stepWorld(side, out) {
-    return out.set(side * 1.45, 0.75, K.step.z).applyMatrix4(engine.root.matrixWorld)
-  }
-  const stepTmp = new Vector3()
-  function nearestStep() {
-    let best = Infinity
-    let side = 1
-    for (const s of SIDES) {
-      const p = stepWorld(s, stepTmp)
-      const d = Math.hypot(p.x - player.position.x, p.z - player.position.z)
-      if (d < best && Math.abs(p.y - player.position.y) < 2.6) {
-        best = d
-        side = s
-      }
-    }
-    return best <= K.boardRange ? side : 0
-  }
-
-  function board() {
-    if (player.riding) return
-    const side = nearestStep()
-    if (!side) return
-    train.carMatrixOf(engine, tickMatrix)
-    invTick.copy(tickMatrix).invert()
-    ride.from.set(player.position.x, player.position.y, player.position.z).applyMatrix4(invTick)
-    ride.to.set(side * 0.62, F, K.walk.zMax - 0.2)
-    ride.x = ride.px = ride.from.x
-    ride.y = ride.py = ride.from.y
-    ride.z = ride.pz = ride.from.z
-    ride.side = side
-    ride.phase = 'climb'
-    ride.t = 0
-    ride.vx = ride.vz = 0
-    ride.facing = Math.PI // face the backhead (-Z)
-    player.riding = true
-    player.velocity.x = player.velocity.y = player.velocity.z = 0
-    player.grounded = true
-    ride.prevMode = getMode()
-    setMode('player')
-    setRigidFollow(true)
-    lastYaw = null
-    // Look at the backhead.
-    addYaw(engine.yaw - getYaw())
-    sfx.play('lever', worldOf(side * 1.45, 1.2, K.step.z), { rate: 0.6 })
-  }
-
-  function leave() {
-    if (ride.phase !== 'walk') return
-    const side = ride.x >= 0 ? 1 : -1
-    ride.side = side
-    ride.from.set(ride.x, ride.y, ride.z)
-    ride.to.set(side * 2.45, 0, K.step.z)
-    ride.phase = 'leave'
-    ride.t = 0
-    endControls()
-  }
-
   function endControls() {
     if (ctl.dragging) inputState.lookHold = false
     ctl.dragging = null
@@ -443,104 +354,13 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
     if (ctl.shovel === 'scoop' || ctl.shovel === 'hold') ctl.shovel = 'return'
   }
 
-  function release() {
-    // Out of the cab at the step position; at speed, a jump with the train's speed.
-    train.carMatrixOf(engine, tickMatrix)
-    wp.set(ride.to.x, 0, ride.to.z).applyMatrix4(tickMatrix)
-    const ground = terrain.heightAt(wp.x, wp.z)
-    const facing = engine.yaw + (ride.side > 0 ? -Math.PI / 2 : Math.PI / 2) + Math.PI
-    ride.phase = 'off'
-    player.riding = false
-    resetPlayer({ x: wp.x, y: Math.max(ground, wp.y - 0.4) + 0.1, z: wp.z }, facing)
-    const v = train.speed
-    if (Math.abs(v) > K.leaveSafeSpeed) {
-      const ox = Math.cos(engine.yaw) * ride.side
-      const oz = -Math.sin(engine.yaw) * ride.side
-      player.velocity.x = train.dirX() * v * 0.85 + ox * 3
-      player.velocity.y = 4
-      player.velocity.z = train.dirZ() * v * 0.85 + oz * 3
-      player.grounded = false
-    }
-    setRigidFollow(false)
-    if (ride.prevMode !== 'player') setMode(ride.prevMode)
-  }
-
-  onForcedLeave(() => {
-    endControls()
-    ride.phase = 'off'
-    setRigidFollow(false)
-  })
-
-  // --- Physics tick (after the train's): move in car space, place in the world ---
-  const smooth = (t) => t * t * (3 - 2 * t)
-  function tick(dt) {
-    if (!player.riding) return
-    ride.px = ride.x
-    ride.py = ride.y
-    ride.pz = ride.z
-    if (ride.phase === 'walk') {
-      const ly = getYaw() - engine.yaw
-      const fx = -Math.sin(ly)
-      const fz = -Math.cos(ly)
-      const rx = Math.cos(ly)
-      const rz = -Math.sin(ly)
-      const mv = inputState.move
-      const len = Math.hypot(mv.x, mv.z)
-      const k = len > 1 ? 1 / len : 1
-      const sp = inputState.sprint ? K.walkSpeed * 1.45 : K.walkSpeed
-      const wx = (fx * mv.z + rx * mv.x) * k * sp
-      const wz = (fz * mv.z + rz * mv.x) * k * sp
-      const ease = 1 - Math.exp(-14 * dt)
-      ride.vx += (wx - ride.vx) * ease
-      ride.vz += (wz - ride.vz) * ease
-      const W = K.walk
-      ride.x = Math.max(-W.x, Math.min(W.x, ride.x + ride.vx * dt))
-      ride.z = Math.max(W.zMin, Math.min(W.zMax, ride.z + ride.vz * dt))
-      if (ride.x === W.x || ride.x === -W.x) ride.vx = 0
-      if (ride.z === W.zMin || ride.z === W.zMax) ride.vz = 0
-      if (Math.hypot(ride.vx, ride.vz) > 0.2) ride.facing = Math.atan2(ride.vx, ride.vz)
-    } else if (ride.phase === 'climb' || ride.phase === 'leave') {
-      ride.t = Math.min(1, ride.t + dt / (ride.phase === 'climb' ? K.climbTime : K.climbTime * 0.8))
-      const e = smooth(ride.t)
-      const lift = Math.sin(ride.t * Math.PI) * 0.45
-      ride.x = ride.from.x + (ride.to.x - ride.from.x) * e
-      ride.z = ride.from.z + (ride.to.z - ride.from.z) * e
-      if (ride.phase === 'climb') ride.y = ride.from.y + (ride.to.y - ride.from.y) * e + lift
-      else ride.y = ride.from.y + (0.3 - ride.from.y) * e * e + lift * 0.5
-      if (ride.t >= 1) {
-        if (ride.phase === 'climb') {
-          ride.phase = 'walk'
-          ride.y = F
-        } else {
-          release()
-          return
-        }
-      }
-    }
-    // World placement at this tick; the frame update overrides the drawn position.
-    train.carMatrixOf(engine, tickMatrix)
-    wp.set(ride.x, ride.y, ride.z).applyMatrix4(tickMatrix)
-    wpPrev.set(player.position.x, player.position.y, player.position.z)
-    setRidingPose(wp.x, wp.y, wp.z, wpPrev.x, wpPrev.y, wpPrev.z)
-    // World velocity of the walk (for the avatar's animation).
-    const c = Math.cos(engine.yaw)
-    const s = Math.sin(engine.yaw)
-    player.velocity.x = ride.vx * c + ride.vz * s
-    player.velocity.z = -ride.vx * s + ride.vz * c
-    player.velocity.y = 0
-    player.grounded = ride.phase === 'walk'
-    player.facing = isFirstPerson() ? getYaw() + Math.PI : engine.yaw + ride.facing
-  }
-  onTick(tick)
-
   // --- Keys ---
-  onKey('KeyF', () => (player.riding ? leave() : board()))
-  onKey('KeyC', () => player.riding && shovelDown())
+  onKey('KeyC', () => riding.inCab && shovelDown()) // elsewhere C ducks (riding.js)
   onKeyUp('KeyC', () => shovelUp())
-  onKey('KeyG', () => ride.phase === 'walk' && toggleDoor())
-  onKey('KeyH', () => ride.phase === 'walk' && setWhistle(true))
+  onKey('KeyG', () => riding.inCab && toggleDoor())
+  onKey('KeyH', () => riding.inCab && setWhistle(true))
   onKeyUp('KeyH', () => setWhistle(false))
-  onKey('KeyJ', () => ride.phase === 'walk' && toggleValve())
+  onKey('KeyJ', () => riding.inCab && toggleValve())
 
   // --- Mouse on the 3D controls ---
   const canvas = document.querySelector('canvas')
@@ -552,7 +372,7 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
     mouse.in = true
   })
   function act(t, mouseHeld) {
-    if (!t || ride.phase !== 'walk') return
+    if (!t || !riding.inCab) return
     if (t.name === 'throttle' || t.name === 'brake') {
       if (mouseHeld) {
         ctl.dragging = t.name
@@ -572,7 +392,7 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
     }
   }
   window.addEventListener('pointerdown', (e) => {
-    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target !== canvas || !player.riding) return
+    if (e.pointerType !== 'mouse' || e.button !== 0 || e.target !== canvas || !riding.inCab) return
     act(hovered, true)
   })
   window.addEventListener('pointerup', (e) => {
@@ -604,11 +424,11 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
   engineSim.on('burst', () => {
     sfx.play('burst', worldOf(0, F + 1.4, BH + 0.4))
     vibrate(AUDIO.vibrate.burst)
-    hud.banner('BOILER BURST!', player.riding ? 'Hammer every leak within 20 seconds' : 'Get to the cab and patch it!', 'bad', 3)
+    hud.banner('BOILER BURST!', riding.inCab ? 'Hammer every leak within 20 seconds' : 'Get to the cab and patch it!', 'bad', 3)
     burstFx = 1.6
     needle.v += 3
     setLayer('tension', true)
-    if (player.riding && isLocked()) document.exitPointerLock?.() // the mouse is needed to hit the seams
+    if (riding.inCab && isLocked()) document.exitPointerLock?.() // the mouse is needed to hit the seams
   })
   engineSim.on('patched', (ok) => {
     setLayer('tension', sim.zone === 'red')
@@ -656,7 +476,7 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
   })
 
   // --- Frame update ---
-  let lastYaw = null
+  let wasInCab = false
   const seamTmp = new Vector3()
   const ndc = new Vector3()
   const qTmp = new Quaternion()
@@ -679,7 +499,7 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
     const sh = parts.shovel
     ctl.shovelT += dt
     const W = S.windUp
-    hands.set(ride.x * 0.6, F + 1.05, Math.min(ride.z + 0.2, 4.3))
+    hands.set(riding.x * 0.6, F + 1.05, Math.min(riding.z + 0.2, 4.3))
     let blend
     switch (ctl.shovel) {
       case 'rest':
@@ -734,11 +554,6 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
   }
 
   return {
-    get riding() {
-      return player.riding
-    },
-    board,
-    leave,
     setThrottle,
     setBrake,
     toggleDoor,
@@ -748,7 +563,7 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
     shovelUp,
     // Touch tap on the world (touch.js): act on the control under the finger.
     tap(clientX, clientY) {
-      if (ride.phase !== 'walk') return
+      if (!riding.inCab) return
       act(pick((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1), false)
     },
     setNight(t) {
@@ -762,22 +577,9 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
       bodyWorld.copy(body.matrixWorld)
       const zoneShown = sim.burst ? 'burst' : sim.zone
 
-      // --- Riding: drawn position from the swaying body, camera turns with the engine ---
-      if (player.riding) {
-        const a = alpha
-        lp.set(ride.px + (ride.x - ride.px) * a, ride.py + (ride.y - ride.py) * a, ride.pz + (ride.z - ride.pz) * a).applyMatrix4(bodyWorld)
-        player.renderPosition.x = lp.x
-        player.renderPosition.y = lp.y
-        player.renderPosition.z = lp.z
-        if (lastYaw !== null) {
-          let d = engine.yaw - lastYaw
-          if (d > Math.PI) d -= TAU
-          if (d < -Math.PI) d += TAU
-          addYaw(d)
-        }
-        lastYaw = engine.yaw
-      } else lastYaw = null
-      const inCab = ride.phase === 'walk'
+      const inCab = riding.inCab
+      if (wasInCab && !inCab) endControls() // walked out of the cab with a lever or the shovel in hand
+      wasInCab = inCab
 
       // --- Held keys and mouse drags on the levers ---
       if (inCab) {
@@ -920,28 +722,27 @@ export function createCab({ train, camera, particles, terrain, hud, sfx, platfor
 
       // --- HUD ---
       const touch = document.body.classList.contains('touch-ui')
-      hud.setRiding(inCab || ride.phase === 'climb')
-      hud.setPrompt(!player.riding && nearestStep() ? 'Press <kbd>F</kbd> to climb into the cab' : null)
-      hud.setEcho(!player.riding && zoneShown !== 'green' ? zoneShown : null, p)
+      hud.setRiding(inCab || riding.boardingCab)
+      hud.setEcho(!inCab && zoneShown !== 'green' ? zoneShown : null, p)
       // Text readouts refresh at 5 Hz (strings are not rebuilt every frame).
       textTimer -= dt
       const refreshText = textTimer <= 0
       if (refreshText) textTimer = 0.2
-      if (player.riding) {
+      if (inCab) {
         if (refreshText) hud.readout(sim.coal, sim.tank, sim.water, platforms.distanceTo(train.s - K.z), sim.greenDistance)
         hud.controls(sim)
       }
       // Crosshair and hover (desktop, first person, cursor captured; or the free mouse).
       if (inCab && !touch) {
         const locked = isLocked()
-        hovered = locked && isFirstPerson() ? pick(0, 0) : mouse.in && !locked ? pick(mouse.x, mouse.y) : null
+        hovered = locked ? pick(0, 0) : mouse.in && !locked ? pick(mouse.x, mouse.y) : null
         if (ctl.dragging) hovered = targets[ctl.dragging === 'throttle' ? 0 : 1]
         let label = hovered?.label ?? null
         if (hovered?.name === 'gauge') {
           if (refreshText) gaugeLabel = `Steam pressure: <b>${zoneShown.toUpperCase()}</b> ${Math.round(p * 100)}%`
           label = gaugeLabel
         }
-        hud.setCrosshair(locked && isFirstPerson(), !!hovered, label)
+        hud.setCrosshair(locked, !!hovered, label)
       } else {
         hovered = null
         hud.setCrosshair(false, false, null)

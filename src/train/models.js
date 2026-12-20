@@ -16,6 +16,7 @@ import {
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { TRAIN, TRACK } from '../config.js'
 import { mulberry32 } from '../textures.js'
+import { Deck } from './deck.js'
 
 // Procedural models for the 4-4-0 engine, tender and coaches. Every car is
 // built from primitives, then merged to one mesh per material, so a car costs
@@ -24,7 +25,8 @@ import { mulberry32 } from '../textures.js'
 //
 // Car space: origin on the rail tops at the car's centre, -Z = front (the way
 // the train runs), +X = right. Each car returns its axle list (z, radius) and
-// the size of its collision box.
+// the size of its collision box, plus its walkable deck (deck.js): floors,
+// walls, roofs, ladders, boarding steps and doors in the same car space.
 
 const C = TRAIN.colors
 export function createMaterials() {
@@ -96,6 +98,19 @@ function truck(b, z, spacing = 1.5) {
     b.box('iron', 0.18, 0.14, 0.34, s * (G2 + 0.12), TR + 0.28, z)
   }
   b.box('iron', TRACK.gauge + 0.4, 0.2, 0.5, 0, TR + 0.45, z)
+}
+
+// Iron ladder on a wall whose outer face is at z = face (rungs stand off on the +e side),
+// centred on x, from y0 to y1 (its rails run past the top as grab handles).
+function ladderMesh(b, x, face, e, y0, y1) {
+  const h = y1 - y0
+  const zc = face + e * 0.07
+  for (const s of [-1, 1]) {
+    b.box('iron', 0.045, h, 0.045, x + s * 0.2, y0 + h / 2, zc)
+    b.box('iron', 0.045, 0.045, 0.09, x + s * 0.2, y1 - 0.05, face + e * 0.03) // top bracket
+  }
+  const top = y1 - 0.5
+  for (let y = y0 + 0.3; y <= top + 1e-3; y += 0.3) b.box('iron', 0.4, 0.035, 0.035, x, y, zc)
 }
 
 // --- Engine (4-4-0) ---------------------------------------------------------------------
@@ -202,10 +217,27 @@ export function buildEngine(materials) {
   b.box('roof', 3.1, 0.12, cabD + 0.5, 0, floor + 2.12, cabZ)
   b.box('roof', 2.6, 0.1, cabD + 0.3, 0, floor + 2.22, cabZ)
   b.box('black', 0.8, 0.12, 0.8, 0, floor + 2.32, cabZ)
-  // Rear drawbar.
+  // Rear drawbar and the fall plate bridging the gap to the tender.
   b.box('black', 0.25, 0.25, 0.4, 0, 1.0, 4.7)
+  b.box('iron', 1.2, 0.04, 0.65, 0, floor + 0.04, 5.125)
   // Pilot truck frame.
   for (const s of [-1, 1]) b.box('iron', 0.12, 0.25, 1.9, s * (G2 + 0.12), TR + 0.05, -3.5)
+
+  // Deck: cab floor (+ fall plate), backhead, side walls, cab roof, running boards beside the boiler.
+  const F = floor // feet height on the cab floor (TRAIN.cab.floor)
+  const z0 = cabZ - cabD / 2
+  const z1 = cabZ + cabD / 2
+  const deck = new Deck()
+    .floor(-1.4, 1.4, z0, z1, F, 'wood')
+    .floor(-0.6, 0.6, z1 - 0.05, 5.45, F, 'metal')
+    .wall(-1.46, 1.46, F - 0.2, F + 2.06, bh - 0.3, bh)
+    .both((s, d) => d.wall(s * 1.34, s * 1.46, F - 0.2, F + 2.06, z0, z1))
+    .floor(-1.55, 1.55, cabZ - (cabD + 0.5) / 2, cabZ + (cabD + 0.5) / 2, F + 2.18, 'metal', true)
+    .floor(-1.3, 1.3, cabZ - (cabD + 0.3) / 2, cabZ + (cabD + 0.3) / 2, F + 2.27, 'metal', true, 0.1)
+    .floor(-0.4, 0.4, cabZ - 0.4, cabZ + 0.4, F + 2.38, 'metal', true)
+    .both((s, d) => d.floor(s * 1.12, s * 1.56, -4.7, z0, 1.61, 'metal'))
+    .wall(-0.88, 0.88, 1.2, 3.15, -5.7, z0)
+    .both((s, d) => d.step(s * 1.45, 0.75, K.step.z, s, { x: s * 0.62, y: F, z: z1 - 0.5 }, { x: s * 2.45, z: K.step.z }, true))
 
   return {
     group: b.build(materials),
@@ -220,6 +252,8 @@ export function buildEngine(materials) {
       { z: 2.1, r: DR, driver: true },
     ],
     box: { hw: 1.45, h: 4.6, hl: 5.35, z: -0.5 },
+    deck,
+    sway: 0.35, // share of the coach sway this car feels (stiff and heavy)
     stack: new Vector3(0, boilerY + 2.7, -4.95),
     safetyValve: new Vector3(0, boilerY + 1.5, -1.3),
     whistle: new Vector3(0.3, boilerY + 1.35, 1.7),
@@ -259,6 +293,23 @@ export function buildTender(materials) {
   truck(b, 2.0)
   b.box('black', 0.25, 0.25, 0.4, 0, 1.0, -3.45)
   b.box('black', 0.25, 0.25, 0.4, 0, 1.0, 3.45)
+  // Aprons over the couplings and a ladder up the back of the tank.
+  for (const e of [-1, 1]) b.box('iron', 1.2, 0.04, 0.7, 0, 1.29, e * 3.7)
+  ladderMesh(b, 0, 3.33, 1, 1.31, 3.35)
+
+  // Deck: floor plates, the tank (its lid is a roof), coal heap (lower at the front), front wall, hatch.
+  const D = 1.31
+  const deck = new Deck()
+    .floor(-1.35, 1.35, -3.35, 3.35, D, 'wood')
+    .floor(-0.6, 0.6, -4.05, -3.3, D, 'metal')
+    .floor(-0.6, 0.6, 3.3, 4.05, D, 'metal')
+    .box(-1.45, 1.45, 1.2, 2.91, -0.25, 3.35, { walk: true, mat: 'metal', roof: true })
+    .both((s, d) => d.box(s * 1.21, s * 1.35, 1.2, 2.83, -3.27, -0.2, { walk: true, mat: 'metal', roof: true }))
+    .box(-1.35, 1.35, 1.2, 2.2, -3.27, -3.13, { walk: true, mat: 'metal' })
+    .box(-1.21, 1.21, 1.2, 2.45, -3.13, -2.5, { walk: true, mat: 'coal', roof: true })
+    .box(-1.21, 1.21, 1.2, 2.85, -2.5, -0.25, { walk: true, mat: 'coal', roof: true })
+    .box(0.25, 0.95, 2.9, 3.1, 1.95, 2.65, { walk: true, mat: 'metal', roof: true })
+    .ladder(0, 3.35, 1, D, 2.91, 0, 3.0)
   return {
     group: b.build(materials),
     length: 7.1,
@@ -272,6 +323,8 @@ export function buildTender(materials) {
       { z: 2.75, r: TR },
     ],
     box: { hw: 1.4, h: 3.0, hl: 3.5, z: 0 },
+    deck,
+    sway: 0.6,
   }
 }
 
@@ -307,29 +360,76 @@ export function buildCoach(materials, seed = 0) {
     // Lettering band (a trim strip under the windows' header).
     b.box('trim', 0.11, 0.18, len * 0.5, x, wallTop - 0.2, 0)
   }
-  // End walls with doors.
+  // End walls with a door opening (the doors themselves are instanced and swing: doors.js),
+  // open platforms with corner posts and end rails, steps each side, a bridge plate over
+  // the coupling and a ladder up to the roof beside the door.
+  const DW = 0.9 // door opening
+  const DH = 1.9
   for (const e of [-1, 1]) {
     const z = e * half
-    b.box('coach', 2.9, wallTop - floor, 0.1, 0, (floor + wallTop) / 2, z)
-    b.box('wood', 0.8, 1.9, 0.06, 0, floor + 0.95, z + e * 0.05)
-    b.box('glass', 0.45, 0.5, 0.04, 0, floor + 1.45, z + e * 0.09)
-    // Open platform with railings and steps.
+    for (const s of [-1, 1]) b.box('coach', (2.9 - DW) / 2, wallTop - floor, 0.1, s * (DW / 2 + (2.9 - DW) / 4), (floor + wallTop) / 2, z)
+    b.box('coach', DW, wallTop - floor - DH, 0.1, 0, floor + DH + (wallTop - floor - DH) / 2, z)
+    for (const s of [-1, 1]) b.box('trim', 0.06, DH, 0.12, s * (DW / 2 + 0.03), floor + DH / 2, z)
     b.box('wood', 2.6, 0.1, 0.85, 0, floor, z + e * 0.45)
     for (const s of [-1, 1]) {
-      b.box('iron', 0.05, 0.05, 0.8, s * 1.25, floor + 1.0, z + e * 0.45)
       b.box('iron', 0.05, 1.0, 0.05, s * 1.25, floor + 0.5, z + e * 0.85)
+      b.box('iron', 0.7, 0.05, 0.05, s * 0.9, floor + 1.0, z + e * 0.85)
       b.box('black', 0.6, 0.05, 0.3, s * 1.3, 0.75, z + e * 0.6)
     }
-    b.box('iron', 1.6, 0.05, 0.05, 0, floor + 1.0, z + e * 0.85)
     b.box('black', 0.25, 0.25, 0.4, 0, 1.0, z + e * 1.05)
+    b.box('iron', 1.1, 0.04, 0.75, 0, floor + 0.04, z + e * 1.175)
+    ladderMesh(b, 1.0, z + e * 0.07, e, floor + 0.06, wallTop + 0.7)
   }
-  // Clerestory roof.
-  b.box('roof', 3.15, 0.14, len + 1.7, 0, wallTop + 0.08, 0)
+  // Benches either side of the aisle, all facing forward: cushion, front panel, backrest.
+  const rows = 10
+  for (let i = 0; i < rows; i++) {
+    const zr = -5.45 + i * 1.21
+    for (const s of [-1, 1]) {
+      const x = s * 0.93
+      b.box('red', 0.9, 0.12, 0.46, x, floor + 0.39, zr - 0.02)
+      b.box('wood', 0.9, 0.36, 0.05, x, floor + 0.17, zr - 0.22)
+      b.box('red', 0.9, 0.55, 0.08, x, floor + 0.75, zr + 0.24)
+      b.box('wood', 0.06, 0.62, 0.5, s * 0.5, floor + 0.55, zr)
+    }
+  }
+  // Clerestory roof, kept short of the platforms so the ladders reach it.
+  b.box('roof', 3.15, 0.14, len + 0.2, 0, wallTop + 0.08, 0)
   b.box('roof', 1.6, 0.38, len - 0.6, 0, wallTop + 0.34, 0)
   for (const s of [-1, 1]) b.box('glass', 0.03, 0.22, len - 1.2, s * 0.81, wallTop + 0.34, 0)
   b.box('roof', 1.95, 0.09, len, 0, wallTop + 0.56, 0)
   // Lamps' chimneys on the roof.
-  for (const z of [-3.5, 0, 3.5]) b.cyl('black', 0.1, 0.35, 0, wallTop + 0.75, z, 'y', 8)
+  const chimneys = [-3.5, 0, 3.5]
+  for (const z of chimneys) b.cyl('black', 0.1, 0.35, 0, wallTop + 0.75, z, 'y', 8)
+
+  // Deck (car space). Floor tops: floor + 0.06; roof tops from the boxes above.
+  const FL = floor + 0.06
+  const roofY = wallTop + 0.15
+  const capY = wallTop + 0.605
+  const deck = new Deck().floor(-1.475, 1.475, -half - 0.8, half + 0.8, FL, 'wood')
+  for (const e of [-1, 1]) {
+    const z = e * half
+    deck
+      .floor(-0.55, 0.55, z + e * 0.75, z + e * 1.55, FL, 'metal')
+      .both((s, d) => d.wall(s * (DW / 2), s * 1.5, FL - 0.2, wallTop + 0.07, z - 0.05, z + 0.05))
+      .wall(-DW / 2, DW / 2, floor + DH, wallTop + 0.07, z - 0.05, z + 0.05)
+      .both((s, d) => d.wall(s * 0.55, s * 1.3, FL - 0.2, FL + 1.05, z + e * 0.8, z + e * 0.9)) // end rails and corner posts
+      .both((s, d) => d.step(s * 1.3, 0.75, z + e * 0.6, s, { x: s * 0.75, y: FL, z: z + e * 0.5 }, { x: s * 2.45, z: z + e * 0.6 }))
+      .ladder(1.0, z + e * 0.07, e, FL, roofY, 1.22, z - e * 0.3)
+      .door(z, e)
+  }
+  deck.both((s, d) => d.wall(s * 1.4, s * 1.5, FL - 0.2, wallTop + 0.07, -half, half))
+  for (let i = 0; i < rows; i++) {
+    const zr = -5.45 + i * 1.21
+    deck.both((s, d) => {
+      d.wall(s * 0.48, s * 1.4, FL - 0.1, floor + 0.45, zr - 0.25, zr + 0.2) // no headroom to stand on them
+      d.wall(s * 0.48, s * 1.4, FL - 0.1, floor + 1.03, zr + 0.2, zr + 0.28)
+    })
+  }
+  deck
+    .floor(-1.575, 1.575, -half - 0.1, half + 0.1, roofY, 'metal', true, 0.14)
+    .box(-0.8, 0.8, roofY - 0.1, capY - 0.09, -half + 0.3, half - 0.3, { walk: true, mat: 'metal', roof: true })
+    .floor(-0.975, 0.975, -half, half, capY, 'metal', true, 0.09)
+  for (const z of chimneys) deck.wall(-0.11, 0.11, capY - 0.05, capY + 0.33, z - 0.11, z + 0.11)
   truck(b, -4.8)
   truck(b, 4.8)
   return {
@@ -345,6 +445,8 @@ export function buildCoach(materials, seed = 0) {
       { z: 5.55, r: TR },
     ],
     box: { hw: 1.5, h: 4.0, hl: half + 1.0, z: 0 },
+    deck,
+    sway: 1,
     seed,
   }
 }

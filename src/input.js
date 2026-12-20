@@ -9,7 +9,8 @@ export const inputState = {
   look: { dx: 0, dy: 0 }, // raw pixels since the camera last read them
   zoom: 0, // wheel notches since the camera last read them (+ = away)
   sprint: false,
-  jump: false, // edge: cleared by player.js
+  jump: false, // edge: cleared by player.js / riding.js
+  duck: false, // touch DUCK toggle (the C key is read with isHeld)
   lookHold: false, // true while the mouse drags a cab lever: mouse movement goes to the lever, not the camera
   drag: { dx: 0, dy: 0 }, // pointer-lock movement while lookHold (consumed by the cab)
 }

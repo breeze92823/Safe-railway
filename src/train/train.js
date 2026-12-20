@@ -337,7 +337,7 @@ export function createTrain(scene, particles) {
       car.root.rotation.set(car.pitch, car.yaw, 0)
       // Body: lean out on curves, wobble with speed, kick and dip at joints.
       const W = TRAIN.sway
-      const stiff = i === 0 ? 0.35 : i === 1 ? 0.6 : 1
+      const stiff = car.def.sway // the engine barely sways, the coaches most
       const lean = Math.max(-0.07, Math.min(0.07, curvatureAt(s) * v * Math.abs(v) * W.curve))
       car.roll += (lean - car.roll) * Math.min(1, dt * W.ease)
       car.kick *= Math.exp(-dt * 6)
@@ -411,6 +411,8 @@ export function createTrain(scene, particles) {
     state,
     cars,
     engine,
+    // Coupler gap between car ends (riders hand over halfway across it).
+    coupling: TRAIN.coupling,
     engineSim,
     sim,
     update,

@@ -2,8 +2,8 @@
 // the screen; a mouse click hides them again, so hybrid devices get whichever
 // they are using). Everything feeds inputState via input.js:
 //   left zone   - floating joystick (appears under the thumb) -> move, analog
-//   right zone  - one-finger drag -> look, two-finger pinch -> zoom
-//   buttons     - jump, sprint (toggle), camera mode, plus day-night/respawn
+//   right zone  - one-finger drag -> look (a still tap = a tap on the world)
+//   buttons     - jump, sprint (toggle), duck (toggle), plus day-night/respawn
 import './touch.css'
 import { COARSE_POINTER, TOUCH } from './config.js'
 import { inputState, requestLock, setTouchMove, setTouchSprint } from './input.js'
@@ -164,7 +164,7 @@ function installLook(zone) {
   })
 }
 
-// actions: { mode, day, respawn } callbacks (the menu is Boxity's toolbar).
+// actions: { day, respawn } callbacks (the menu is Boxity's toolbar).
 export function installTouch(actions) {
   const root = el('div', 'touch-root')
   const left = el('div', 'touch-zone touch-left')
@@ -181,7 +181,10 @@ export function installTouch(actions) {
   let sprinting = false
   const cluster = el('div', 'touch-cluster')
   cluster.append(
-    button('mode', 'CAM', actions.mode),
+    button('mode duck', 'DUCK', (b) => {
+      inputState.duck = !inputState.duck
+      b.classList.toggle('on', inputState.duck)
+    }),
     button('sprint', 'RUN', (b) => {
       sprinting = !sprinting
       b.classList.toggle('on', sprinting)

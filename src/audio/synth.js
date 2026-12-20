@@ -443,3 +443,117 @@ export function bowed(sr, midi, dur) {
   biquad(d, sr, 'peaking', 220, 1, 3)
   return normalize(d, 0.7)
 }
+
+// --- Moving about (riderAudio.js) ----------------------------------------------------------
+
+// Footstep on a surface: 'wood' (planks: knock and hollow body), 'metal' (tin roof or
+// iron plate: click and ringing), 'coal' (a crunch of lumps), 'sand' (soft scuff).
+// heavy = a landing: longer, lower, louder. Variant = seed.
+export function footstep(sr, mat, variant, heavy = false) {
+  const rand = mulberry32(1500 + variant * 7 + (heavy ? 300 : 0) + mat.length * 31)
+  const len = Math.floor(sr * (heavy ? 0.4 : 0.2))
+  const d = noise(len, rand)
+  const H = heavy ? 1.8 : 1
+  if (mat === 'wood') {
+    biquad(d, sr, 'lowpass', 1300 - variant * 90, 0.7)
+    for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / (0.01 * H)) * 0.7
+    partial(d, sr, 0, (heavy ? 82 : 118) + variant * 9, 0.04 * H, 0.9)
+    partial(d, sr, 0, 390 + variant * 35, 0.018 * H, 0.35)
+    partial(d, sr, 0.004, 760 + variant * 50, 0.01, 0.12)
+  } else if (mat === 'metal') {
+    biquad(d, sr, 'highpass', 1800, 0.7)
+    for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.005) * 0.6
+    const base = 480 + variant * 43
+    for (const [m, decay, amp] of [[1, 0.08, 0.32], [2.31, 0.055, 0.24], [4.07, 0.035, 0.16], [6.2, 0.02, 0.1]]) partial(d, sr, 0, base * m * (0.98 + rand() * 0.04), decay * H, amp)
+    partial(d, sr, 0, heavy ? 95 : 140, 0.025 * H, 0.55)
+  } else if (mat === 'coal') {
+    // Grains: a cluster of tiny clicks spread over the step.
+    d.fill(0)
+    const grains = heavy ? 30 : 14
+    for (let g = 0; g < grains; g++) {
+      const at = Math.pow(rand(), 1.6) * (heavy ? 0.18 : 0.09)
+      const s0 = Math.floor(at * sr)
+      const amp = (0.4 + rand() * 0.6) * (1 - at * 4)
+      for (let i = 0; i < Math.floor(sr * 0.006) && s0 + i < len; i++) d[s0 + i] += (rand() * 2 - 1) * amp * Math.exp(-i / (sr * 0.0015))
+    }
+    biquad(d, sr, 'bandpass', 1900 + variant * 150, 0.6)
+    partial(d, sr, 0, 90, 0.03 * H, 0.35)
+  } else {
+    biquad(d, sr, 'bandpass', 650 + variant * 60, 0.6)
+    for (let i = 0; i < len; i++) {
+      const t = i / sr
+      d[i] *= Math.min(1, t / 0.008) * Math.exp(-t / (0.045 * H))
+    }
+    if (heavy) partial(d, sr, 0, 70, 0.05, 0.6)
+  }
+  return normalize(d, heavy ? 0.9 : 0.75)
+}
+
+// Ladder rung: a glove slapping iron, with a short ring.
+export function rung(sr, variant) {
+  const rand = mulberry32(1700 + variant)
+  const len = Math.floor(sr * 0.25)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 1600, 0.7)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.008) * 0.8
+  const base = 1250 + variant * 110
+  for (const [m, decay, amp] of [[1, 0.06, 0.3], [2.7, 0.035, 0.18], [4.3, 0.02, 0.1]]) partial(d, sr, 0.002, base * m, decay, amp)
+  partial(d, sr, 0, 160, 0.015, 0.4)
+  return normalize(d, 0.75)
+}
+
+// Door hinge creak: stick-slip pulses whose rate rises as the door swings.
+export function creak(sr, variant) {
+  const rand = mulberry32(1800 + variant)
+  const dur = 0.5 + variant * 0.12
+  const len = Math.floor(sr * dur)
+  const d = new Float32Array(len)
+  let phase = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / len
+    const rate = 55 + 70 * t + 15 * Math.sin(t * 9 + variant)
+    phase += rate / sr
+    if (phase >= 1) {
+      phase -= 1
+      d[i] = 0.6 + rand() * 0.4
+    }
+  }
+  const body = new Float32Array(d)
+  biquad(d, sr, 'bandpass', 950 + variant * 120, 6)
+  biquad(body, sr, 'bandpass', 2100 + variant * 200, 8)
+  for (let i = 0; i < len; i++) {
+    const t = i / len
+    d[i] = (d[i] + body[i] * 0.5) * Math.sin(Math.PI * Math.min(1, t * 1.15)) ** 0.6
+  }
+  return normalize(d, 0.6)
+}
+
+// Clothes rustle (ducking): a short band of noise swept up.
+export function rustle(sr, variant) {
+  const rand = mulberry32(1900 + variant)
+  const len = Math.floor(sr * 0.22)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 2200 + variant * 400, 0.5)
+  biquad(d, sr, 'highpass', 900, 0.7)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] *= Math.min(1, t / 0.035) * Math.exp(-t / 0.06)
+  }
+  return normalize(d, 0.6)
+}
+
+// Roof wind loop: rushing air with flutter and gusts (one channel; call twice for stereo).
+export function roofWindLoop(sr, variant) {
+  const rand = mulberry32(2000 + variant)
+  const len = Math.floor(sr * 4.5)
+  const d = noise(len, rand)
+  biquad(d, sr, 'highpass', 500, 0.6)
+  biquad(d, sr, 'bandpass', 1050 + variant * 160, 0.35)
+  for (let i = 0; i < len; i++) {
+    const t = i / len
+    const flutter = 0.82 + 0.18 * Math.sin((2 * Math.PI * 9.5 * i) / sr + variant)
+    const gust = 0.55 + 0.25 * Math.sin(2 * Math.PI * (2 * t + variant * 0.4)) + 0.2 * Math.sin(2 * Math.PI * (5 * t + 0.3))
+    d[i] *= flutter * gust
+  }
+  return normalize(seamless(d, sr, 0.3), 0.75)
+}

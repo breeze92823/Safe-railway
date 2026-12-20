@@ -9,7 +9,8 @@ import { onReservedAreas } from './bloxity.js'
 //   - prompt / climb button, key help, crosshair + hover label (desktop)
 //   - banners (Smooth Stop, overshoot, burst...), shovel timing ring
 //   - boiler patch: steam veil, timer bar, a ring per leaking seam
-//   - touch cab panel: throttle + brake sliders, shovel/door/whistle/water/cam/leave
+//   - touch cab panel: throttle + brake sliders, shovel/door/whistle/water/leave
+//   - touch context button (CLIMB IN, BOARD, CLIMB, LET GO, STEP OFF) beside the prompt
 
 const ZONE_LABEL = { cold: 'COLD', low: 'LOW', green: 'GREEN', hot: 'HOT', red: 'RED', burst: 'BURST' }
 
@@ -136,7 +137,7 @@ export function createHud(actions) {
     'div',
     'keys hidden',
     root,
-    '<kbd>E</kbd><kbd>Q</kbd> throttle &nbsp;<kbd>X</kbd><kbd>Z</kbd> brake<br><kbd>C</kbd> shovel (hold, release in the green)<br><kbd>G</kbd> firebox door &nbsp;<kbd>H</kbd> whistle &nbsp;<kbd>J</kbd> water<br><kbd>F</kbd> leave the cab &nbsp;<kbd>V</kbd> camera',
+    '<kbd>E</kbd><kbd>Q</kbd> throttle &nbsp;<kbd>X</kbd><kbd>Z</kbd> brake<br><kbd>C</kbd> shovel (hold, release in the green)<br><kbd>G</kbd> firebox door &nbsp;<kbd>H</kbd> whistle &nbsp;<kbd>J</kbd> water<br><kbd>F</kbd> leave the cab &nbsp;walk out the back to the tender',
   )
   const cross = el('div', 'cross hidden', root)
   const hover = el('div', 'hover hidden', root)
@@ -156,8 +157,8 @@ export function createHud(actions) {
   const patchFill = patchBar.querySelector('.fill')
   const seams = []
 
-  // --- Touch: climb button and cab panel ---
-  const climb = holdButton(root, 'climb hidden', 'CLIMB IN', () => actions.board())
+  // --- Touch: context button and cab panel ---
+  const climb = holdButton(root, 'climb hidden', '', () => actions.board())
   const panel = el('div', 'cab-panel', root)
   const throttle = slider(panel, 'throttle', 'THR', -0.35, 1, (v) => actions.throttle(v))
   const brake = slider(panel, 'brake', 'BRK', 0, 1, (v) => actions.brake(v))
@@ -166,7 +167,6 @@ export function createHud(actions) {
   const doorBtn = holdButton(grid, 'door', 'DOOR', () => actions.door())
   const whistleBtn = holdButton(grid, 'whistle', 'WHISTLE', () => actions.whistle(true), () => actions.whistle(false))
   const waterBtn = holdButton(grid, 'water', 'WATER', () => actions.valve())
-  holdButton(grid, 'cam', 'CAM', () => actions.camera())
   holdButton(grid, 'leave', 'LEAVE', () => actions.leave())
 
   // Last-shown values, so the DOM is only touched on change.
@@ -189,13 +189,16 @@ export function createHud(actions) {
       show(keys, on)
       keysTimer = on ? 15 : 0 // the key help steps aside after a while
     },
-    // text: desktop prompt (HTML) or null; the touch climb button shows with it.
-    setPrompt(html) {
+    // html: desktop prompt or null; the touch context button shows with it, labelled `label`.
+    setPrompt(html, label = '') {
       if (last.prompt === html) return
       last.prompt = html
       show(prompt, !!html)
       show(climb, !!html)
-      if (html) prompt.innerHTML = html
+      if (html) {
+        prompt.innerHTML = html
+        climb.textContent = label
+      }
     },
     // zone: boiler zone or null to hide. p: pressure 0..1.
     setEcho(zone, p) {
