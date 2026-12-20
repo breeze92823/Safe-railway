@@ -507,8 +507,8 @@ export const ECONOMY = {
       coalPerLeg: 20, // $ for one leg's coal (shovelsPerLeg shovels)
       shovelsPerLeg: 18, // a 1800 m leg at steady cruising (~10 shovels/km); the tender (BOILER.start.coal = 24) holds about 1.3 legs
       bonus: 50, // completion bonus at full coaches
-      fullAt: 10, // passengers aboard that count as full
-      bountyTiers: [100, 150], // $ by poster tier on this route (the full range is 100-500)
+      fullAt: 12, // passengers aboard that count as full (Phase 10: autopilot runs end with 10-16 aboard, so only a well-filled train earns it all)
+      bountyTiers: [100, 125], // $ by poster tier on this route (the full range is 100-500; Route 1 stays at the bottom)
       spacing: 1800, // m between stations on this route (STATION.spacing)
     },
   ],
@@ -534,6 +534,81 @@ export const RUN = {
   count: { cash: 0.5, row: 0.8 }, // s a cash readout move / a payout row takes to count
   burst: { high: 26, medium: 16, low: 8 }, // payout coins
   vibrate: [30, 50, 30, 50, 90],
+}
+
+// --- Phase 10: the shop, owned items, saved progress (shop/, save/) -------------------------
+// One currency: dollars, earned in play, kept in each player's own wallet (never the cash box,
+// which stays with the train for one run). Nothing is sold for Gems/Robux or real money. Prices
+// sit slightly high (docs 06 price bands): a personal Route 1-2 item takes 2-4 good runs for a
+// player in a crew (a solo player, who keeps the whole payout, gets there faster); train upgrades
+// cost 2-3x a personal item; a cosmetic about one good run. The backend keeps its own copy of
+// these prices (Safe-railway-backend/src/railway/catalog.ts): change both together.
+export const SHOP = {
+  tabs: [
+    ['weapons', 'Weapons'],
+    ['train', 'Train'],
+    ['cosmetics', 'Cosmetics'],
+  ],
+  // slot: what equipping it replaces (null = a passive upgrade, in use once owned).
+  // train: owned by the train (saved with the player for now; co-op chip-in later splits `paid`).
+  items: [
+    { id: 'revolver', tab: 'weapons', slot: 'gun', price: 0, name: 'Revolver', desc: 'Six shots, quick to fire', icon: 'revolver' },
+    { id: 'rifle', tab: 'weapons', slot: 'gun', price: 450, name: 'Rifle', desc: 'Reaches far and hits hard, but slow to cycle. Swap with 1 (or 3) / \u21c4', icon: 'rifle' },
+    { id: 'lasso2', tab: 'weapons', slot: null, price: 600, name: 'Braided lasso', desc: 'Longer throw, faster pull', icon: 'lasso' },
+    { id: 'tender', tab: 'train', slot: null, train: true, price: 1100, name: 'Bigger tender', desc: 'More coal between stops (never enough to skip one)', icon: 'tender' },
+    { id: 'boiler', tab: 'train', slot: null, train: true, price: 1000, name: 'Reinforced boiler', desc: 'Longer warning in the red before a burst', icon: 'boiler' },
+    { id: 'brake', tab: 'train', slot: null, train: true, price: 900, name: 'Faster brake', desc: 'The brake bites sooner', icon: 'brake' },
+    { id: 'paint-red', tab: 'cosmetics', slot: 'paint', price: 0, name: 'Company red', desc: 'Paint for the engine and coach trim', icon: 'paint', color: '#a3261c' },
+    { id: 'paint-crimson', tab: 'cosmetics', slot: 'paint', price: 225, name: 'Crimson & gold', desc: 'Paint for the engine and coach trim', icon: 'paint', color: '#7e0f22' },
+    { id: 'paint-forest', tab: 'cosmetics', slot: 'paint', price: 225, name: 'Forest green', desc: 'Paint for the engine and coach trim', icon: 'paint', color: '#1f5a34' },
+    { id: 'paint-navy', tab: 'cosmetics', slot: 'paint', price: 225, name: 'Navy blue', desc: 'Paint for the engine and coach trim', icon: 'paint', color: '#1d3566' },
+    { id: 'coat-rust', tab: 'cosmetics', slot: 'coat', price: 0, name: 'Rust jacket', desc: 'Your sleeves on the gun hand', icon: 'coat', color: '#8a3a2a' },
+    { id: 'coat-duster', tab: 'cosmetics', slot: 'coat', price: 200, name: 'Tan duster', desc: 'Your sleeves on the gun hand', icon: 'coat', color: '#b08a58' },
+    { id: 'coat-indigo', tab: 'cosmetics', slot: 'coat', price: 200, name: 'Indigo frock coat', desc: 'Your sleeves on the gun hand', icon: 'coat', color: '#2c2f63' },
+    { id: 'whistle-std', tab: 'cosmetics', slot: 'whistle', price: 0, name: 'Standard whistle', desc: 'Three pipes', icon: 'whistle' },
+    { id: 'whistle-chime', tab: 'cosmetics', slot: 'whistle', price: 175, name: 'Deep chime', desc: 'Five low pipes', icon: 'whistle' },
+    { id: 'whistle-shriek', tab: 'cosmetics', slot: 'whistle', price: 175, name: 'High shriek', desc: 'A sharp two-note scream', icon: 'whistle' },
+  ],
+  // Later phases: shown greyed so there is a goal (never buyable here).
+  later: [
+    { tab: 'weapons', name: 'Shotgun', note: 'Route 3', icon: 'shotgun' },
+    { tab: 'weapons', name: 'Spyglass', note: 'Route 3', icon: 'spyglass' },
+    { tab: 'train', name: 'Armoured plates', note: 'Route 5', icon: 'plates' },
+  ],
+  defaults: { gun: 'revolver', paint: 'paint-red', coat: 'coat-rust', whistle: 'whistle-std' },
+  confirmFor: 4, // s the "tap again to buy" confirmation stays armed
+  burst: { high: 18, medium: 12, low: 6 }, // coins flying off a purchase
+  vibrate: [20, 30, 40],
+  previewSpin: false, // a rotating 3D preview costs a render target: canvas icons instead (same on Low)
+}
+
+// What each upgrade changes (applied by shop/loadout.js). Before -> after numbers in the shop
+// read from here and the base tunables, so the shop never shows stale values.
+export const UPGRADES = {
+  tender: { coal: 32 }, // shovels: 32 / 18 per leg = 1.78 legs (cap below)
+  tenderMaxLegs: 1.8, // never enough to skip a station
+  boiler: { warning: 8 }, // s in the red before a burst (BOILER.warning = 5)
+  brake: { brakeLag: 0.55 }, // s (ENGINE.brakeLag = 1.1)
+  lasso2: { range: 32, railRange: 64, closing: 21, pull: 9 }, // LASSO.range 24, railRange 54, drag.closing 15, tug.rider.pull 7
+}
+
+// The guns (combat/gun.js, inspect/aim.js). The revolver keeps the Phase 6/7 GUN numbers.
+export const WEAPONS = {
+  revolver: { rounds: 6, damage: 1, range: 120, interval: 0.12, zoom: 1.6, reloadTime: 1.25, kick: 46, sound: 'gunshot' },
+  rifle: { rounds: 5, damage: 2, range: 220, interval: 0.9, zoom: 2.4, reloadTime: 2.1, kick: 75, sound: 'rifle', hip: [0.15, -0.2, -0.52], aim: [0.0, -0.125, -0.46], swap: 0.35 },
+  keys: { cycle: 'Digit1', rifle: 'Digit3' },
+}
+
+// Saving (save/). Schema v1; save/progress.js migrate() upgrades older saves.
+export const SAVE = {
+  version: 1,
+  url: import.meta.env.VITE_SAVE_URL || (import.meta.env.DEV ? 'http://localhost:2567' : ''), // '' = the Bloxity server endpoint
+  key: 'ifr-save-v1', // localStorage prefix
+  history: 10, // run results kept
+  debounce: 1.2, // s after a payout / purchase before the save goes out
+  backoff: [2, 4, 8, 16, 30, 60], // s between retries while offline
+  loadTimeout: 4, // s the first load may take before the game starts on the local copy
+  markFor: 2.2, // s the "Saved" mark stays
 }
 
 // An outlaw let through at a station (bandits/reveal.js).
@@ -738,6 +813,13 @@ export const AUDIO = {
     coins: { max: 1, cooldown: 0.25, gain: 0.6, pitch: 0.03, bus: 'interface' },
     cashLoss: { max: 1, cooldown: 0.2, gain: 0.7, pitch: 0.04, bus: 'interface' },
     kaching: { max: 1, cooldown: 0.6, gain: 0.75, pitch: 0, bus: 'interface' },
+    // Phase 10 shop (interface bus): the till on a purchase (3 variants), tab / equip taps, a refusal.
+    till: { max: 2, cooldown: 0.12, gain: 0.7, pitch: 0.04, bus: 'interface' },
+    shopTap: { max: 2, cooldown: 0.04, gain: 0.4, pitch: 0.06, bus: 'interface' },
+    shopNo: { max: 1, cooldown: 0.2, gain: 0.5, pitch: 0.03, bus: 'interface' },
+    whistlePreview: { max: 1, cooldown: 0.4, gain: 0.6, pitch: 0, bus: 'interface' },
+    rifle: { max: 2, cooldown: 0.12, gain: 1, pitch: 0.04, group: 'gun', rank: 1 }, // shares the 4-gun cap
+    bolt: { max: 1, cooldown: 0.3, gain: 0.6, pitch: 0.05 },
     click: { max: 2, cooldown: 0.04, gain: 0.4, pitch: 0.05, bus: 'interface' },
     // Moving about (audio/riderAudio.js): one sound per surface, 3-5 variants each.
     step: { max: 3, cooldown: 0.07, gain: 0.42, pitch: 0.09 },

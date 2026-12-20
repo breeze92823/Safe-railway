@@ -30,6 +30,8 @@ export function createInspectAudio() {
     audio.register('scuffle', list(synth.scuffle, 4), { bus: 'effects', ...S.scuffle })
     await idle()
     audio.register('gunshot', list(synth.gunshot, 4), { bus: 'effects', ...S.gunshot })
+    audio.register('rifle', list(synth.rifleShot, 3), { bus: 'effects', ...S.rifle }) // Phase 10
+    audio.register('bolt', list(synth.bolt, 2), { bus: 'effects', ...S.bolt })
     await idle()
     audio.register('ricochet', list(synth.ricochet, 3), { bus: 'effects', ...S.ricochet })
     audio.register('thwack', list(synth.thwack, 3), { bus: 'effects', ...S.thwack })

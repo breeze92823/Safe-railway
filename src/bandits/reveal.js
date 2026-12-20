@@ -244,11 +244,11 @@ export function createReveal({ passengers, stations, train, camera, combat, sfx,
     res.honest = !(a && a.phase === 'fight')
     return res
   }
-  function hit(f, dir) {
+  function hit(f, dir, damage = 1) {
     const a = active.find((q) => q.p === f.p)
     if (!a || a.phase !== 'fight') return
     const p = a.p
-    a.health -= f.head ? 2 : 1
+    a.health -= (f.head ? 2 : 1) * damage
     a.flashT = 0.14
     for (const part of p.parts) passengers.crowd.setColor(part, '#fff8ec')
     passengers.bonePos(p, BONE.head, 0, 0.2, 0, v3)

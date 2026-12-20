@@ -251,14 +251,33 @@ export function loop(buffer, busName, { positional = false } = {}) {
   } else gain.connect(buses[busName])
   src.start()
   let level = 0
+  let rate = 1
+  let source = src
   return {
+    // Swap the looped sound (a new whistle): the new source starts under the same gain.
+    setBuffer(b) {
+      const next = ctx.createBufferSource()
+      next.buffer = b
+      next.loop = true
+      next.playbackRate.value = rate
+      next.connect(gain)
+      next.start()
+      try {
+        source.stop()
+      } catch {
+        // already stopped
+      }
+      source.disconnect()
+      source = next
+    },
     setGain(v, ease = 0.15) {
       if (Math.abs(v - level) < 0.002) return
       level = v
       gain.gain.setTargetAtTime(v, ctx.currentTime, ease)
     },
     setRate(r) {
-      src.playbackRate.value = r
+      rate = r
+      source.playbackRate.value = r
     },
     setPosition(x, y, z) {
       if (!panner) return

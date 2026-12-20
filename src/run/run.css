@@ -311,17 +311,18 @@
     width: min(100%, 760px);
     display: grid;
     grid-template-columns: 1.15fr 1fr;
-    grid-template-rows: auto auto auto auto auto 1fr;
+    grid-template-rows: auto auto auto auto auto auto 1fr;
     column-gap: 16px;
     padding: 8px 14px;
   }
   .run-title { grid-column: 1 / 3; font-size: 20px; }
   .run-sub { grid-column: 1 / 3; margin-bottom: 4px; }
-  .run-rows { grid-column: 1; grid-row: 3 / 7; }
+  .run-rows { grid-column: 1; grid-row: 3 / 8; }
   .run-net { grid-column: 2; grid-row: 3; margin-top: 0; }
   .run-split { grid-column: 2; grid-row: 4; margin: 6px 0; font-size: 13px; }
-  .run-card .run-btn.big { grid-column: 2; grid-row: 5; }
-  .run-hint { grid-column: 2; grid-row: 6; margin-top: 4px; }
+  .run-wallet { grid-column: 2; grid-row: 5; margin: 0 0 6px; }
+  .run-card .run-actions { grid-column: 2; grid-row: 6; }
+  .run-hint { grid-column: 2; grid-row: 7; margin-top: 4px; }
   .run-row { padding: 2px 2px; }
   .run-row em { font-size: 14px; }
   .run-row .v { font-size: 15px; }

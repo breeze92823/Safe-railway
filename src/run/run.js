@@ -11,11 +11,13 @@ import { createRunUi } from './runUi.js'
 //
 // States: running -> arrived (the last stop, the fanfare) -> payout (the screen) -> running again.
 
-export function createRun({ stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers }) {
+// Phase 10: onPayout(result) puts the player's share in their wallet and returns { from, to } for
+// the payout screen; onShop(from) opens the depot store; canStore() says if it may open now.
+export function createRun({ stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers, onPayout = null, onShop = () => {}, canStore = () => true }) {
   const economy = createEconomy()
   const R = economy.route
   const sim = train.sim
-  const maxCoal = BOILER.start.coal
+  let maxCoal = BOILER.start.coal // the tender (Phase 10: the bigger-tender upgrade changes it)
   const T = ECONOMY.tow
   const where = new Vector3()
   const s = {
@@ -30,6 +32,7 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
     onRestart: () => restart(),
     onBuyCoal: () => buyCoal(),
     onLoan: () => takeLoan(),
+    onShop: (from) => onShop(from),
   })
   economy.onChange(() => ui.setCash(economy.cash))
 
@@ -159,7 +162,10 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
   function finish() {
     s.state = 'payout'
     ui.setNote('')
-    ui.showPayout(economy.result({ aboard: s.aboard, time: s.time, legs: R.legs }))
+    const r = economy.result({ aboard: s.aboard, time: s.time, legs: R.legs })
+    r.at = Date.now()
+    const wallet = onPayout ? onPayout(r) : null
+    ui.showPayout(r, wallet)
   }
 
   function restart() {
@@ -217,10 +223,13 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
     } else if (sim.coal > 8) s.dryTold = false
 
     // The shop panel at a platform; text rebuilt only when a number changed.
+    maxCoal = BOILER.start.coal
     const stopped = atStop()
+    const store = stopped && canStore()
     const coalInt = Math.floor(sim.coal)
-    if (stopped !== s.last.stopped || coalInt !== s.last.coal || economy.cash !== s.last.cash) {
+    if (stopped !== s.last.stopped || coalInt !== s.last.coal || economy.cash !== s.last.cash || store !== s.last.store) {
       s.last.stopped = stopped
+      s.last.store = store
       s.last.coal = coalInt
       s.last.cash = economy.cash
       if (!stopped) ui.setShop(false, '', '', false, '')
@@ -229,7 +238,7 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
         const loan = economy.canLoan(sim.coal, maxCoal)
         const info = `Tender ${coalInt} of ${maxCoal}. Water is free at the tower`
         const coalText = q.missing <= 0 ? 'TENDER FULL' : q.shovels <= 0 ? 'NO CASH FOR COAL' : q.shovels < q.missing ? `BUY COAL $${q.cost} (all you can afford) [I]` : `BUY COAL $${q.cost} [I]`
-        ui.setShop(true, info, coalText, q.shovels > 0, loan ? `COMPANY LOAN: one leg, repay +25% [0]` : '')
+        ui.setShop(true, info, coalText, q.shovels > 0, loan ? `COMPANY LOAN: one leg, repay +25% [0]` : '', store)
       }
     }
   }
@@ -252,6 +261,14 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
     get serial() {
       return s.serial
     },
+    // At a platform with the run under way (the depot store may open).
+    get atStop() {
+      return atStop()
+    },
+    get payoutOpen() {
+      return s.state === 'payout'
+    },
+    setWallet: (n) => ui.setWallet(n),
     get state() {
       return { state: s.state, legsDone: s.legsDone, legs: R.legs, cash: economy.cash, time: +s.time.toFixed(1), stall: +s.stall.toFixed(1), loanOwed: economy.loanOwed, rep: economy.rep, ledger: { ...economy.ledger }, tow: s.towPhase }
     },

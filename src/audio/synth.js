@@ -412,13 +412,20 @@ export function click(sr) {
 // --- Cab loops (seamless) ----------------------------------------------------------------
 
 // Steam whistle: three detuned pipes (a minor-ish chord) over breathy noise.
-export function whistleLoop(sr) {
+// Phase 10 cosmetics: 'whistle-chime' (five low pipes, mellow) and 'whistle-shriek' (a sharp
+// high two-note scream with more steam); anything else is the standard three-pipe chord.
+const WHISTLES = {
+  'whistle-chime': { band: 900, q: 0.5, breath: 0.14, pipes: [[261.6, 0.26], [329.6, 0.22], [392, 0.2], [466.2, 0.15], [523.3, 0.12]] },
+  'whistle-shriek': { band: 2700, q: 0.9, breath: 0.26, pipes: [[1046.5, 0.34], [1174.7, 0.3], [2093, 0.06]] },
+}
+export function whistleLoop(sr, kind = '') {
+  const W = WHISTLES[kind] ?? { band: 1500, q: 0.6, breath: 0.18, pipes: [[440, 0.32], [523.3, 0.26], [659.3, 0.22], [880, 0.08]] }
   const rand = mulberry32(1100)
   const len = Math.floor(sr * 1.25)
   const d = noise(len, rand)
-  biquad(d, sr, 'bandpass', 1500, 0.6)
-  for (let i = 0; i < len; i++) d[i] *= 0.18
-  for (const [f, amp] of [[440, 0.32], [523.3, 0.26], [659.3, 0.22], [880, 0.08]]) {
+  biquad(d, sr, 'bandpass', W.band, W.q)
+  for (let i = 0; i < len; i++) d[i] *= W.breath
+  for (const [f, amp] of W.pipes) {
     const ff = Math.round(f * 1.25) / 1.25 // whole cycles in the loop
     for (let i = 0; i < len; i++) d[i] += Math.sin((2 * Math.PI * ff * i) / sr) * amp
   }
@@ -1348,4 +1355,64 @@ export function shoveHit(sr, variant) {
   partial(d, sr, 0, 85 + variant * 8, 0.07, 1.1)
   noiseHit(d, sr, 0.0, 0.03, 0.005, 0.5, rand)
   return normalize(d, 0.85)
+}
+
+// --- Phase 10: the rifle and the shop ------------------------------------------------------
+
+// Rifle: a sharper, longer crack than the revolver with a deep boom and a rolling echo.
+export function rifleShot(sr, variant) {
+  const rand = mulberry32(5100 + variant)
+  const len = Math.floor(sr * 1.4)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.012, 0.0015, 1, rand) // supersonic crack
+  const body = noise(len, rand)
+  biquad(body, sr, 'lowpass', 900 + variant * 90, 0.8)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const echo = t > 0.32 ? Math.exp(-(t - 0.32) / 0.35) * 0.22 : 0 // off the canyon walls
+    d[i] += body[i] * (Math.exp(-t / 0.08) * 1.0 + Math.exp(-t / 0.45) * 0.22 + echo)
+  }
+  partial(d, sr, 0, 48 + variant * 4, 0.14, 1)
+  partial(d, sr, 0, 96, 0.06, 0.4)
+  return normalize(d, 0.98)
+}
+
+// The bolt worked: up, back (a slide), forward, down (a clack).
+export function bolt(sr, variant) {
+  const rand = mulberry32(5200 + variant)
+  const len = Math.floor(sr * 0.42)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.006, 0.001, 0.5, rand)
+  const slide = noise(len, rand)
+  biquad(slide, sr, 'bandpass', 2400 + variant * 200, 1.2)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] += slide[i] * (t > 0.04 && t < 0.15 ? 0.25 : 0) + slide[i] * (t > 0.22 && t < 0.3 ? 0.2 : 0)
+  }
+  noiseHit(d, sr, 0.3, 0.012, 0.001, 0.9, rand)
+  partial(d, sr, 0.3, 1700, 0.02, 0.4)
+  return normalize(d, 0.6)
+}
+
+// The till: the drawer thunks open and the bell rings (three voicings).
+export function till(sr, v) {
+  const rand = mulberry32(5300 + v)
+  const len = Math.floor(sr * 1.1)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.03, 0.004, 0.5, rand) // drawer
+  partial(d, sr, 0, 120, 0.06, 0.5)
+  const f = [2349, 2489, 2217][v % 3]
+  partial(d, sr, 0.05, f, 0.35, 0.5)
+  partial(d, sr, 0.05, f * 2.76, 0.12, 0.15)
+  partial(d, sr, 0.12, f * 1.25, 0.3, 0.3)
+  return normalize(d, 0.7)
+}
+
+// A refused tap (not enough money): a soft low double knock.
+export function shopNo(sr) {
+  const len = Math.floor(sr * 0.32)
+  const d = new Float32Array(len)
+  partial(d, sr, 0, 220, 0.05, 0.6)
+  partial(d, sr, 0.13, 175, 0.07, 0.6)
+  return normalize(d, 0.5)
 }

@@ -44,6 +44,9 @@ export function createCombatUi(actions) {
   const zoom = button(pad, 'zoom', 'ZOOM', () => actions.zoom())
   const reload = button(pad, 'reload', '&#10227;', () => actions.reload())
   reload.setAttribute('aria-label', 'Reload')
+  // Phase 10: swap revolver / rifle (shown once the rifle is owned).
+  const swap = button(pad, 'swap hidden', '&#8644;', () => actions.swap())
+  swap.setAttribute('aria-label', 'Swap guns')
   button(pad, 'jump', 'JUMP', () => {
     inputState.jump = true
   })
@@ -60,7 +63,7 @@ export function createCombatUi(actions) {
   const toast = el('div', 'cmb-toast hidden', root)
   let toastT = 0
   let hurtK = 0
-  const last = { armed: null, gun: null, drawn: null, ammo: -1, hot: null, no: null, text: null, zoom: null, hp: -1, show: null, low: null, down: null }
+  const last = { armed: null, gun: null, drawn: null, ammo: -1, rounds: 6, hot: null, no: null, text: null, zoom: null, hp: -1, show: null, low: null, down: null, swap: null, weapon: '' }
   const set = (k, v) => {
     if (last[k] === v) return false
     last[k] = v
@@ -90,6 +93,16 @@ export function createCombatUi(actions) {
         gun.classList.toggle('drawn', drawn)
         gun.textContent = drawn ? 'HOLSTER' : 'GUN'
         gun.style.fontSize = drawn ? '10px' : ''
+      }
+    },
+    // Phase 10: the swap button and which gun's rounds the chambers show (the rifle holds 5).
+    setSwap(show, weapon, rounds) {
+      if (set('swap', show)) swap.classList.toggle('hidden', !show)
+      if (set('weapon', weapon)) {
+        last.rounds = rounds
+        last.ammo = -2
+        ammo.classList.toggle('rifle', weapon === 'rifle')
+        chambers.forEach((c, i) => c.classList.toggle('hidden', i >= rounds))
       }
     },
     setAmmo(n, reloading) {

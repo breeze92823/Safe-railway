@@ -35,6 +35,7 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     zoom: () => ui.setZoom(aim.toggleAim()),
     reload: () => aim.reload(),
     toggle: () => toggle(),
+    swap: () => gun.cycle(),
   })
   const st = {
     health: C.health,
@@ -114,7 +115,7 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     probe.folk = null
     probe.no = false
     coachExit()
-    const max = Math.min(C.range, probe.block)
+    const max = Math.min(gun.stats.range, probe.block) // the gun in hand (Phase 10: the rifle reaches farther)
     let best = max
     const res = riders.raycast(o, d, max)
     if (res) {
@@ -155,11 +156,11 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
       effects.impact('glass', wp.x, wp.y, wp.z, d.x, d.y, d.z, probe.ci, p3)
     }
     if (probe.kind === 'rider' || probe.kind === 'horse') {
-      riders.hit(probe.res, d)
+      riders.hit(probe.res, d, gun.stats.damage)
       return
     }
     if (probe.kind === 'outlaw') {
-      folks.hit(probe.folk, d)
+      folks.hit(probe.folk, d, gun.stats.damage)
       return
     }
     if (probe.block < Infinity) {
@@ -169,7 +170,7 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
       return
     }
     // Missed everyone: dust where the shot lands (a few samples against the terrain).
-    for (let t = 4; t < C.range; t *= 1.35) {
+    for (let t = 4; t < gun.stats.range; t *= 1.35) {
       p3.set(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t)
       const gy = terrain.heightAt(p3.x, p3.z)
       if (p3.y < gy) {
@@ -364,6 +365,7 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
       const hot = probe.kind === 'rider' || probe.kind === 'outlaw'
       ui.target(hot, probe.no, probe.no ? 'Not at folks' : null)
       aim.setLowered(probe.no)
+      ui.setSwap(gun.canSwap, gun.weapon, gun.stats.rounds)
       ui.setAmmo(aim.ammo, aim.reloading)
     }
     ui.health(st.health / C.health, st.fighting || st.sinceHit < C.showFor || st.down >= 0)

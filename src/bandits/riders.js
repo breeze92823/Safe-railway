@@ -470,13 +470,13 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     sfx.play('thwack', w3.set(hb[12], hb[13], hb[14]), { gain: 0.7 })
   }
 
-  function hit(r, head, dir) {
+  function hit(r, head, dir, damage = 1) {
     if (!r.alive) return
     if (!r.mount) {
       if (r.onTrain) for (const fn of listeners.jumperHit) fn(r, head, dir)
       return
     }
-    r.health -= head ? R.headShot : 1
+    r.health -= (head ? R.headShot : 1) * damage // Phase 10: the rifle hits twice as hard
     r.flashT = R.hitFlash
     r.pose.flail = 0.6 // a jolt
     knockHat(r, dir.x, dir.z)
@@ -1363,8 +1363,8 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     update,
     raycast,
     // Apply a hit found by raycast. dir: the shot's direction.
-    hit(res, dir) {
-      if (res.kind === 'rider') hit(res.r, res.head, dir)
+    hit(res, dir, damage = 1) {
+      if (res.kind === 'rider') hit(res.r, res.head, dir, damage)
       else if (res.kind === 'horse') {
         // Nothing happens to the horse: a puff of dust off the saddle blanket and a thud.
         particles.emit('dust', res.x, res.y, res.z, -dir.x, 0.5, -dir.z, 0.4)

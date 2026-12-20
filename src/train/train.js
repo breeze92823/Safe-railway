@@ -424,6 +424,10 @@ export function createTrain(scene, particles) {
   return {
     root,
     state,
+    // Phase 10: the engine paint (a cosmetic): the company colour on the cab, beam and wheels.
+    setPaint(color) {
+      if (color) materials.red.color.set(color)
+    },
     cars,
     engine,
     // Coupler gap between car ends (riders hand over halfway across it).

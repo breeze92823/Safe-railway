@@ -1,5 +1,9 @@
 // Run: npx esbuild scripts/economy-test.mjs --bundle --platform=node --format=esm --define:import.meta.env.VITE_DEV_MODE='"false"' --outfile=%TEMP%/eco.mjs && node %TEMP%/eco.mjs
-import { createEconomy } from '../src/run/economy.js'
+import { createEconomy as make } from '../src/run/economy.js'
+import { ECONOMY } from '../src/config.js'
+// Fixed route numbers so the arithmetic checks do not move with tuning.
+const ROUTE = { ...ECONOMY.routes[0], fullAt: 10, bountyTiers: [100, 150] }
+const createEconomy = (o = {}) => make({ route: ROUTE, ...o })
 let fails = 0
 const eq = (a, b, m) => { if (a !== b) { fails++; console.log('FAIL', m, a, '!=', b) } else console.log('ok  ', m, a) }
 

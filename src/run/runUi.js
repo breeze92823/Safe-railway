@@ -24,7 +24,7 @@ function el(tag, cls, parent, text) {
   return e
 }
 
-export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBuyCoal, onLoan }) {
+export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBuyCoal, onLoan, onShop }) {
   const host = document.querySelector('.hud') ?? document.body
   const root = el('div', 'run-ui', host)
 
@@ -39,7 +39,8 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const shopInfo = el('div', 'run-shop-info', shop, '')
   const coalBtn = el('button', 'run-btn', shop, '')
   const loanBtn = el('button', 'run-btn loan hidden', shop, '')
-  coalBtn.type = loanBtn.type = 'button'
+  const storeBtn = el('button', 'run-btn shopb hidden', shop, 'DEPOT STORE [B]') // Phase 10
+  coalBtn.type = loanBtn.type = storeBtn.type = 'button'
   const press = (b, fn) => {
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault()
@@ -53,6 +54,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   }
   press(coalBtn, () => onBuyCoal())
   press(loanBtn, () => onLoan())
+  press(storeBtn, () => onShop('station'))
 
   // --- Pops ---
   const pops = []
@@ -94,9 +96,16 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const splitTeam = el('div', '', split)
   const splitPers = el('div', '', split)
   const splitYou = el('div', 'you', split)
-  const again = el('button', 'run-btn big', card, 'RUN AGAIN')
-  again.type = 'button'
+  // Phase 10: the player's wallet (their share lands in it), and the store beside RUN AGAIN.
+  const walletRow = el('div', 'run-wallet', card)
+  el('span', '', walletRow, 'Your wallet')
+  const walletVal = el('b', '', walletRow, '$0')
+  const actions = el('div', 'run-actions', card)
+  const shopBtn = el('button', 'run-btn big shopb', actions, 'SHOP')
+  const again = el('button', 'run-btn big', actions, 'RUN AGAIN')
+  again.type = shopBtn.type = 'button'
   press(again, () => onRestart())
+  press(shopBtn, () => onShop('payout'))
   const hint = el('div', 'run-hint', card, 'Tap to skip the count')
   const coins = []
   for (let i = 0; i < RUN.burst.high; i++) coins.push({ e: el('i', 'run-coin hidden', pay), flip: false })
@@ -105,6 +114,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const st = {
     shown: economy.cash, from: economy.cash, to: economy.cash, t: 1, text: -1, dir: 0, tickT: 0,
     payout: false, seq: 0, rowT: 0, rowCount: 0, netT: -1, result: null, flip: false, noteText: '', subText: '', shopKey: '',
+    walletFrom: 0, walletTo: 0, walletT: -1, walletShown: -1,
   }
   cashVal.textContent = money(Math.round(st.shown))
 
@@ -160,8 +170,16 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     }
   }
 
-  function showPayout(r) {
+  function showPayout(r, wallet = null) {
     st.result = r
+    st.walletFrom = wallet ? wallet.from : 0
+    st.walletTo = wallet ? wallet.to : 0
+    st.walletT = -1
+    st.walletShown = -1
+    walletVal.textContent = money(st.walletFrom)
+    walletRow.classList.remove('on')
+    walletRow.classList.toggle('hidden', !wallet)
+    shopBtn.classList.remove('on')
     st.payout = true
     const L = r.ledger
     const pen = L.wrongArrest + L.robbed + L.leftBehind + L.tow
@@ -226,6 +244,9 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     netRow.classList.add('on')
     split.classList.add('on')
     again.classList.add('on')
+    shopBtn.classList.add('on')
+    walletRow.classList.add('on')
+    if (st.walletT < 0) st.walletT = 0 // the wallet counts up after the net
     hint.classList.add('hidden')
     if (st.netT < 0) endSequence()
     st.seq = rows.length + 1
@@ -237,12 +258,29 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     if (navigator.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate(RUN.vibrate)
   }
   pay.addEventListener('pointerup', (e) => {
-    if (e.target === again || !st.payout || !st.result || st.seq > rows.length) return
+    if (e.target === again || e.target === shopBtn || !st.payout || !st.result || st.seq > rows.length) return
     finishCount()
   })
 
   // The count: rows one after another, then the net; each count ticks a coin whose pitch climbs.
+  // Phase 10: the player's share ticks into their wallet once the net is shown.
+  function updateWallet(dt) {
+    if (st.walletT < 0 || st.walletT > 1) return
+    st.walletT = Math.min(1.0001, st.walletT + dt / 0.9)
+    const k = Math.min(1, st.walletT)
+    const n = Math.round(lerp(st.walletFrom, st.walletTo, ease(k)))
+    if (n !== st.walletShown) {
+      st.walletShown = n
+      walletVal.textContent = money(n)
+    }
+    st.tickT -= dt
+    if (st.tickT <= 0 && k < 1 && st.walletTo > st.walletFrom) {
+      st.tickT = lerp(RUN.tick.max, RUN.tick.min, k)
+      cashSfx.tick(0.5 + k * 0.5)
+    }
+  }
   function updatePayout(dt) {
+    updateWallet(dt)
     const r = st.result
     if (!r || st.seq > rows.length) return
     if (st.seq === rows.length) {
@@ -305,11 +343,12 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     }
   }
 
-  function setShop(show, info, coalText, coalOn, loanText) {
-    const key = `${show}|${info}|${coalText}|${coalOn}|${loanText}`
+  function setShop(show, info, coalText, coalOn, loanText, storeOn = false) {
+    const key = `${show}|${info}|${coalText}|${coalOn}|${loanText}|${storeOn}`
     if (key === st.shopKey) return
     st.shopKey = key
     shop.classList.toggle('hidden', !show)
+    storeBtn.classList.toggle('hidden', !storeOn)
     shopInfo.textContent = info
     coalBtn.textContent = coalText
     coalBtn.classList.toggle('off', !coalOn)
@@ -333,6 +372,12 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     fade: (on) => fade.classList.toggle('on', on),
     showPayout,
     hidePayout,
+    // The wallet after a purchase made from the payout screen.
+    setWallet(n) {
+      st.walletT = 2
+      st.walletTo = n
+      walletVal.textContent = money(n)
+    },
     get payoutOpen() {
       return st.payout
     },

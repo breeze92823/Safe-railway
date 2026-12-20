@@ -1,6 +1,7 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
-import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, STATION, TRAIN, graphicsPreset, RENDER } from './config.js'
+import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
+import * as cfg from './config.js'
 import { inputState, install as installInput, onKey } from './input.js'
 import { installTouch, onWorldTap } from './touch.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn, setSpawnProvider, shiftPlayer } from './player.js'
@@ -31,6 +32,11 @@ import { createHud } from './hud.js'
 import './run/run.css'
 import { createRun } from './run/run.js'
 import { createCashAudio } from './audio/cashAudio.js'
+import './shop/shop.css'
+import { createSaves } from './save/sync.js'
+import { createSaveMark } from './save/mark.js'
+import { createLoadout } from './shop/loadout.js'
+import { createShop } from './shop/shop.js'
 import { createWanted } from './station/wanted.js'
 import { createInspection } from './inspect/inspection.js'
 import { createInspectAudio } from './audio/inspectAudio.js'
@@ -187,7 +193,43 @@ onWorldTap((x, y) => cab.tap(x, y))
 let passengers = null
 const quality = () => Math.max(0, Math.min(1, (particles.scale - 0.35) / 0.65)) // 0 on Low .. 1 on High
 const cashSfx = createCashAudio()
-const run = createRun({ stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers: () => passengers })
+// --- Phase 10: the wallet, saved progress (save/) and the depot store (shop/) ---
+// The save endpoint: VITE_SAVE_URL / localhost in dev, else the Bloxity game server (resolved once).
+let saveUrl = SAVE.url
+let saveUrlAsked = false
+function saveEndpoint() {
+  if (saveUrl || saveUrlAsked) return saveUrl
+  saveUrlAsked = true
+  try {
+    const id = bloxity.authState.user ? String(bloxity.authState.user.id ?? bloxity.authState.user.userId ?? '') : ''
+    bloxity
+      .resolveServerEndpoint(id)
+      .then((e) => {
+        saveUrl = String(e?.endpoint ?? '').replace(/^ws/, 'http').replace(/\/$/, '')
+      })
+      .catch(() => {
+        saveUrlAsked = false // try again on the next save
+      })
+  } catch {
+    saveUrlAsked = false
+  }
+  return saveUrl
+}
+const saves = createSaves({ endpoint: saveEndpoint })
+const saveMark = createSaveMark()
+let shop = null
+let combat = null
+const run = createRun({
+  stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers: () => passengers,
+  // The player's share of the payout goes into their wallet (solo: team pool + personal bonus).
+  onPayout(r) {
+    const from = saves.progress.wallet
+    saves.act({ kind: 'payout', run: r, player: 0 })
+    return { from, to: saves.progress.wallet }
+  },
+  onShop: (from) => openShop(from),
+  canStore: () => !combat?.fighting && !combat?.down,
+})
 onKey('KeyI', () => run.buyCoal())
 onKey('Digit0', () => run.takeLoan())
 
@@ -207,8 +249,8 @@ const banditSfx = createBanditAudio()
 const effects = createEffects({ scene, camera, particles, train, quality, sfx: banditSfx })
 const riders = createRiders({ scene, camera, train, terrain, particles, effects, sfx: banditSfx, quality })
 let reveal = null
-const folks = { raycast: (o, d, max) => reveal?.raycast(o, d, max) ?? null, hit: (f, d) => reveal?.hit(f, d) }
-const combat = createCombat({ camera, canvas: renderer.domElement, gun, riding, train, terrain, stations, effects, sfx: banditSfx, riders, folks, inspection })
+const folks = { raycast: (o, d, max) => reveal?.raycast(o, d, max) ?? null, hit: (f, d, dmg) => reveal?.hit(f, d, dmg) }
+combat = createCombat({ camera, canvas: renderer.domElement, gun, riding, train, terrain, stations, effects, sfx: banditSfx, riders, folks, inspection })
 riders.setTarget(combat)
 const director = createDirector({ riders, combat, passengers, stations, train, effects, sfx: banditSfx, hud, music, run })
 reveal = createReveal({ passengers, stations, train, camera, combat, sfx: { play: (n, p, o) => (banditSfx.play(n, p, o) || inspectSfx.play(n, p, o)) }, hud, particles, arrest: inspection.arrest, director, run })
@@ -232,6 +274,76 @@ lasso = createLasso({ scene, camera, combat, riding, train, terrain, riders, par
 recover = createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui: lassoUi, sfx: lassoSfx, particles, quality, combat, groundAt: stations.groundAt, run })
 const jumpers = createJumpers({ riders, train, camera, passengers, reveal, director, combat, riding, sfx: anySfx, sfxStep: sfx, particles, hud, quality })
 shove = createShove({ camera, riding, train, jumpers, combat, inspection, ui: lassoUi, sfx: lassoSfx, particles, lasso, recover })
+// --- Phase 10: what the player owns and wears, applied to the game; the store; the save mark ---
+const loadout = createLoadout({ gun, train, sfx })
+loadout.apply(saves.progress)
+saves.onChange((p) => {
+  loadout.apply(p)
+  if (shop?.isOpen && run.payoutOpen) run.setWallet(p.wallet)
+})
+saves.onStatus((s) => {
+  saveMark.set(s)
+  shop?.setStatus(s)
+})
+saves.onReject((op, reason) => {
+  if (op?.kind === 'buy') hud.banner('Purchase refused', reason === 'funds' ? 'The saved wallet could not pay for it' : 'The server did not accept it', 'bad', 3)
+  else if (op?.kind === 'payout') hud.banner('Payout not saved', reason === 'time' || reason === 'rate' ? 'That run was too quick to count' : 'The server did not accept that run', 'bad', 3)
+})
+shop = createShop({
+  saves,
+  sfx: cashSfx,
+  quality,
+  // Only at a stop (or on the payout screen), never during an attack.
+  canOpen(from) {
+    if (from === 'payout') return run.payoutOpen
+    if (combat.fighting || combat.down) {
+      hud.banner('Not now', 'The store is shut while bandits are about', 'bad', 1.8)
+      return false
+    }
+    if (!run.atStop) {
+      hud.banner('Depot store', 'Opens when the train stands at a platform', 'good', 1.8)
+      return false
+    }
+    return true
+  },
+})
+shop.setStatus(saves.status)
+function openShop(from) {
+  return shop.open(from)
+}
+onKey('KeyB', () => (shop.isOpen ? shop.close() : openShop(run.payoutOpen ? 'payout' : 'station')))
+// Guns: 1 swaps revolver / rifle while one is drawn (from the lasso, 1 brings the gun back first);
+// 3 takes the rifle straight out. Touch: the ⇄ button on the fight pad.
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || shop.isOpen || e.target instanceof HTMLInputElement) return
+  if (e.code === WEAPONS.keys.cycle && combat.armed && gun.aim.drawn) gun.cycle()
+  else if (e.code === WEAPONS.keys.rifle && gun.canSwap) {
+    if (gun.weapon !== 'rifle') gun.cycle()
+    if (!combat.armed && combat.allowed) combat.alarm()
+  }
+})
+// Signed in -> the account's save on the backend; a guest -> this browser. The last account's
+// cached copy loads at once so the first run already has the player's gear.
+const lastKey = `${SAVE.key}:last`
+let lastUser = ''
+try {
+  lastUser = (import.meta.env.DEV && new URLSearchParams(location.search).get('devUser')) || localStorage.getItem(lastKey) || ''
+} catch {
+  lastUser = ''
+}
+saves.setIdentity(lastUser)
+bloxity.subscribeAuth((s) => {
+  if (!s.ready) return
+  let id = s.user ? String(s.user.id ?? s.user.userId ?? s.user.uid ?? '') : ''
+  if (!id && import.meta.env.DEV) id = new URLSearchParams(location.search).get('devUser') || ''
+  try {
+    if (id) localStorage.setItem(lastKey, id)
+    else localStorage.removeItem(lastKey)
+  } catch {
+    // storage off: nothing to remember
+  }
+  saves.setIdentity(id)
+})
 function respawnPlayer() {
   recover.reset()
   respawn()
@@ -323,8 +435,9 @@ let night = 0
 let nearTimer = 0
 const nearest = { s: 0, distance: 0 }
 
-renderer.setAnimationLoop(() => {
-  const realDt = Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
+let fastForward = 0 // dev: frames pumped by __game.fast() skip drawing
+function frame(stepDt) {
+  const realDt = stepDt ?? Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
   const dt = realDt * timescale.update(realDt) // hit-stop and slow motion scale the game's time
   const elapsed = clock.elapsedTime
   perf.begin()
@@ -347,6 +460,9 @@ renderer.setAnimationLoop(() => {
   reveal.update(dt)
   director.update(dt)
   run.update(realDt) // the cash box and the run's flow (not slowed by hit-stop)
+  saves.update() // a due save goes out (async: never waits on the network)
+  saveMark.update()
+  shop.update(realDt)
   jumpers.update(dt)
   riders.update(dt)
   combat.update(dt)
@@ -403,7 +519,7 @@ renderer.setAnimationLoop(() => {
     music.setLayer('travel', !wantStation)
   }
 
-  postfx.render()
+  if (!fastForward) postfx.render()
   perf.end(realDt)
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
@@ -415,7 +531,8 @@ renderer.setAnimationLoop(() => {
     }
   }
   void elapsed
-})
+}
+renderer.setAnimationLoop(() => frame())
 
 window.addEventListener('beforeunload', bloxity.teardown)
 
@@ -437,5 +554,32 @@ if (import.meta.env.DEV) {
     const pitch = -Math.atan2(b.y - eye, Math.hypot(b.x - a.x, b.z - a.z)) // + looks down
     inputState.look.dy += (pitch - getPitch()) / (CAMERA.lookSensitivity * getCameraSensitivity())
   }
-  window.__game = { run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  // Fast-forward: pump `seconds` of game time through frame() without drawing (the dev pane only
+  // draws during screenshots). hook(dt) runs before each frame; a truthy 'stop' return ends early.
+  const fast = async (seconds, dt = 1 / 30, hook = null) => {
+    fastForward++
+    let t = 0
+    try {
+      while (t < seconds) {
+        for (let i = 0; i < 120 && t < seconds; i++) {
+          if (hook && hook(dt) === 'stop') return t
+          frame(dt)
+          t += dt
+        }
+        await new Promise((r) => setTimeout(r, 0))
+      }
+    } finally {
+      fastForward--
+    }
+    return t
+  }
+  let pilot = null
+  const autoRun = async (maxSeconds = 1200) => {
+    const { createAutopilot } = await import('./dev/autopilot.js')
+    pilot = createAutopilot({ train, stations, inspection, passengers, riders, director, run, riding, stationView })
+    const t0 = performance.now()
+    const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
+    return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
+  }
+  window.__game = { cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

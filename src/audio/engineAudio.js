@@ -22,6 +22,8 @@ export function vibrate(pattern) {
 export function createEngineAudio() {
   let ready = false
   const loops = {}
+  let whistleKind = ''
+  let builtWhistle = ''
 
   audio.onReady(async (ctx) => {
     const sr = ctx.sampleRate
@@ -45,7 +47,8 @@ export function createEngineAudio() {
     reg('chime', synth.chime, 1)
     reg('click', synth.click, 1)
     await idle()
-    loops.whistle = audio.loop(audio.makeBuffer([synth.whistleLoop(sr)]), 'effects', { positional: true })
+    loops.whistle = audio.loop(audio.makeBuffer([synth.whistleLoop(sr, whistleKind)]), 'effects', { positional: true })
+    builtWhistle = whistleKind
     loops.safety = audio.loop(audio.makeBuffer([synth.safetyLoop(sr)]), 'effects', { positional: true })
     await idle()
     loops.squeal = audio.loop(audio.makeBuffer([synth.squealLoop(sr)]), 'effects', { positional: true })
@@ -63,6 +66,15 @@ export function createEngineAudio() {
   }
 
   return {
+    // Phase 10: the whistle cosmetic. Built when the browser is idle, swapped under the same gain.
+    setWhistle(kind) {
+      whistleKind = kind || ''
+      if (!loops.whistle || builtWhistle === whistleKind) return
+      builtWhistle = whistleKind
+      const make = () => loops.whistle.setBuffer(audio.makeBuffer([synth.whistleLoop(audio.context().sampleRate, whistleKind)]))
+      if (window.requestIdleCallback) requestIdleCallback(make, { timeout: 500 })
+      else setTimeout(make, 30)
+    },
     // name: registered sound; p: world position {x, y, z} or null (non-positional).
     play(name, p, opts = {}) {
       if (!ready) return false
