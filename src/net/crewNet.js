@@ -207,6 +207,8 @@ export function createCrewNet({ endpoint, auth, name = '', route = 0, roomId = '
     sendPose,
     sendProfile,
     again: () => room?.send('again', {}),
+    // Dev only (the room refuses it in production): __game.crew.net.dev('devHazard', { kind: 'dynamite' })
+    dev: (type, msg = {}) => import.meta.env.DEV && room?.send(type, msg),
     // Chip in toward a train upgrade of seat `to`: resolves with the room's answer { ok, paid, owned, reason }.
     chipIn(item, to, amount) {
       return new Promise((resolve) => {

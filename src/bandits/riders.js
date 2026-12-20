@@ -70,7 +70,7 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   const carLen = (i) => train.cars[i].def.length
   const engineS = () => train.cars[0].s
   const tailS = () => {
-    const n = train.cars.length - 1
+    const n = train.tailIndex
     return train.cars[n].s - carLen(n) / 2
   }
   const laneMin = (side) => (side > 0 ? R.lane.right[0] : -R.lane.left[0])
@@ -949,7 +949,7 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
       let hd
       if (h.wm) hd = worldStep(h, dt)
       else {
-        if (r) steer(r, h, dt)
+        if (r) (r.script ? r.script(r, h, dt) : steer(r, h, dt)) // Phase 15: the uncoupler and the dynamiter ride a script (events/)
         else loose(h, dt)
         if (!h.alive) continue
         hd = place(h)
@@ -1398,6 +1398,31 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     get ragdolls() {
       return rag
     },
+    // Phase 15: one scripted rider (events/): track space (arc length `s`, `d` across, + = right), driven by script(r, h, dt) which
+    // sets h.s / h.d / h.vs / h.vd. He never shoots (state 'script'), is never paid by the pack rule (r.paid), and is shot, roped and
+    // felled like any rider; onDown listeners see him with r.special set.
+    spawnScripted(s, d, special, script) {
+      const r = spawnRider(0, d >= 0 ? 1 : -1, Math.abs(d))
+      if (!r) return null
+      const h = r.horse
+      h.s = s
+      h.d = d
+      h.vs = Math.max(0, train.speed)
+      h.vd = 0
+      r.state = 'script'
+      r.script = script
+      r.special = special
+      r.paid = true
+      r.burst = 0
+      place(h)
+      return r
+    },
+    releaseScripted(r) {
+      const h = r.horse
+      r.script = null
+      freeRider(r)
+      if (h) freeHorse(h)
+    },
     // n riders out of the desert, some on each side.
     spawn(n) {
       let made = 0
@@ -1420,12 +1445,12 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     // Riders still in the saddle and fighting.
     get active() {
       let n = 0
-      for (const r of riders) if (r.alive && (r.mount || r.onTrain || r.state === 'leap') && r.state !== 'leave') n++
+      for (const r of riders) if (r.alive && !r.special && (r.mount || r.onTrain || r.state === 'leap') && r.state !== 'leave') n++
       return n
     },
     get riding() {
       let n = 0
-      for (const r of riders) if (r.alive && r.mount) n++
+      for (const r of riders) if (r.alive && r.mount && !r.special) n++
       return n
     },
     // The pack's middle (render space) and how far out it is, or null.

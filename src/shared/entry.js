@@ -6,3 +6,5 @@ export { encodeSnap, decodeSnap, newSnap, writePose, readPose, poseSize, POSE_MA
 export { createCrewAi, settleAi, newView, JOB, ACT } from './crewAi.js'
 export { createAiBody, AI_NODES } from './aiBody.js'
 export { AI, CREW, WEAPONS } from '../config.js'
+export { createHazards, KINDS as HAZARD_KINDS } from './hazards.js'
+export { HAZARDS } from '../config.js'

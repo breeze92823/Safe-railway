@@ -543,6 +543,30 @@ export const ATTACKS = {
   banner: 2.6, // s of "Bandits beaten!"
 }
 
+// --- Special bandits and random events (Phase 15: shared/hazards.js) ------------------------
+// ONE hazard at a time, shared with the attacks: an uncoupler, a dynamiter, a herd or a sandstorm never
+// overlaps a bandit attack or another hazard (`quiet` s clear around each). Night and rain are weather
+// for the whole run, not hazards. The room (or the solo director) owns when, how many and every dollar;
+// each event carries a `seed` so every screen draws the same thing. Money is Wins/money only.
+export const HAZARDS = {
+  on: true,
+  quiet: 25, // s clear before and after any hazard or attack
+  firstAfter: [50, 100], // s of running before the first hazard of a run
+  gap: [35, 80], // s between two hazards
+  minRolled: 250, // m rolled since the last departure
+  bridgeClear: 140, // m either side of the canyon bridge where none starts
+  speedMin: 4, // m/s: the train must be rolling
+  caps: { 1: 1, 2: 3 }, // hazards per run by route (each kind at most once)
+  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 } }, // per run
+  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 } }, // exclusive, rolled once per run (0 none, 1 night, 2 rain)
+  need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800 }, // m of line to the next stop a hazard needs to start
+  rain: { brake: 0.85 }, // the brake bites 15% less (the warning distances allow for it)
+  uncoupler: { ride: 7, pull: 10, grace: 0.6, share: 0.5, refundCap: 60, fine: 30, total: 90, reward: 5, hows: ['shot', 'roped', 'shoved'] },
+  dynamite: { ride: 6, radius: 35, trigger: 12, brakeDecel: 1.0, margin: 1.4, near: 60, min: 220, max: 480, fuseMin: 9, fuseMax: 30, finePct: 0.08, fineCap: 45, stop: 3, pressure: 0.12, reward: 5, shootRange: 230, spook: 0.5, hows: ['bundle', 'down'] },
+  herd: { cows: [4, 8], min: 180, max: 420, whistle: [100, 320], scatter: 3, wait: 4, finePct: 0.05, fineCap: 20, stop: 2.5, pressure: 0.04, hitSpeed: 2, timeout: 60 },
+  sand: { len: [30, 45], endBefore: 300 }, // s; m before a stop it must be over
+}
+
 // --- Economy and runs (Phase 9: run/) -----------------------------------------------------
 // One currency: dollars, earned and spent in play. Nothing is priced in Gems/Robux or real money.
 // The cash box belongs to the train for one run (never a player's own money); money resets each
@@ -912,6 +936,7 @@ export const AUDIO = {
   limiter: { threshold: -6, knee: 2, ratio: 20, attack: 0.003, release: 0.25 },
   // Phase 11, the canyon: one shared echo send (a delay with feedback, not a reverb per sound; the
   // whistle and gunshots feed it) and two ambience loops (outside the 24 voices, like the other loops).
+  events: { rain: 0.5, sand: 0.42, fuse: 0.55, fuseRange: 140 }, // loop levels for the weather and the burning fuse (Phase 15)
   canyon: { echo: { delay: 0.27, feedback: 0.36, lowpass: 2400, level: 0.55 }, river: 0.55, wind: 0.34, riverRange: 80 },
   panner: { refDistance: 10, rolloff: 1.1, maxDistance: 700 },
   sounds: {
@@ -986,6 +1011,13 @@ export const AUDIO = {
     hurt: { max: 1, cooldown: 0.25, gain: 0.8, pitch: 0.06, bus: 'voice', priority: 1 }, // you, hit
     cower: { max: 2, cooldown: 0.6, gain: 0.5, pitch: 0.12, bus: 'voice' }, // passengers yelling
     bugle: { max: 1, cooldown: 3, gain: 0.75, pitch: 0, bus: 'interface', priority: 2 }, // bandits incoming
+    // Special bandits and events (Phase 15, audio/eventAudio.js). Only `signal` (and the existing bugle) are alarms that duck; the rest are effects.
+    signal: { max: 1, cooldown: 4, gain: 0.8, pitch: 0.01, bus: 'interface', priority: 2 }, // the dynamiter's whistle
+    blast: { max: 1, cooldown: 1.5, gain: 1, pitch: 0.04 },
+    pin: { max: 1, cooldown: 1, gain: 0.8, pitch: 0.05 },
+    shed: { max: 1, cooldown: 3, gain: 0.9, pitch: 0.03 },
+    lowing: { max: 2, cooldown: 0.6, gain: 0.7, pitch: 0.08 },
+    thunder: { max: 1, cooldown: 8, gain: 0.8, pitch: 0.03, bus: 'ambience' },
     shout: { max: 1, cooldown: 2, gain: 0.8, pitch: 0.05, bus: 'voice', priority: 1 }, // "Bandits!"
     // Lasso, falling, shoving (Phase 8, audio/lassoAudio.js). 3D, stereo on Low.
     whirl: { max: 1, cooldown: 0.1, gain: 0.5, pitch: 0.04 }, // one lap of the loop overhead (pitch follows the swing rate)
@@ -1315,9 +1347,9 @@ export const AI = {
   thinkHz: 4, // decisions per second (the walker moves every frame / sim tick; thinking is cheap and rare)
   level: 'steady', // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
   levels: {
-    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55 },
-    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8 },
-    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9 },
+    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5 },
+    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7 },
+    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9 },
   },
   hitsPerDown: 2, // hits that drop one rider
   brakePlan: 0.55, // m/s^2 the AI plans its stop with (as the dev autopilot)

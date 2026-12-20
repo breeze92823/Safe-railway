@@ -28,6 +28,7 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
   const tmpDrop = new Vector3()
   let remotes = null
   let voices = null
+  let hzApi = null // Phase 15: { counter(seat, m), fill(v) } from events/events.js (the shared hazard rules)
   let enabled = false
   let clock = 0
   let level = AI.level
@@ -202,6 +203,9 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
             },
           })
         }
+        // Phase 15: foiling an uncoupler / dynamiter goes through the very rules the crew room runs.
+        case 'counter':
+          return hzApi ? hzApi.counter(seat, m) : false
         case 'down': {
           if (!attackOn) return false
           const r = world.dropRider()
@@ -277,6 +281,7 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
         patchSum = hits
       }
       if (inspection.engaged) hSta = clock
+      if (hzApi) hzApi.fill(v)
       v.humans = 1
       const grace = clock < AI.idleBack
       v.held[1] = grace || declared[0] === 1 || clock - hEng < AI.lease
@@ -338,6 +343,9 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
     source,
     world,
     // The remote avatars exist after this is built (main.js): sounds are positioned at them.
+    attachHazards(api) {
+      hzApi = api
+    },
     attach(r) {
       remotes = r
       voices = createRemoteSounds({ sfx, remotes: r, selfSeat: () => 0, aiSeat: isMine })

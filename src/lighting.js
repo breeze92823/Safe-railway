@@ -161,6 +161,29 @@ export function createLighting(scene, renderer, preset) {
     scene.environmentIntensity = lerp(D.envIntensity, N.envIntensity, night) * (1 + fill * LIGHT_FILL.env)
   }
 
+  // --- Weather (Phase 15): rain and sandstorm thicken and tint the fog and sky, dim the exposure. No lights, no draws. ---
+  const wx = { rain: 0, sand: 0, tRain: 0, tSand: 0, on: false }
+  const fogBase = { near: FOG.near, far: FOG.far }
+  const rainTint = new Color('#7d8a98')
+  const sandTint = new Color('#b98a58')
+  function applyWeather() {
+    const k = Math.max(wx.rain, wx.sand)
+    if (k <= 0.001) {
+      if (!wx.on) return
+      wx.on = false
+      scene.fog.near = fogBase.near
+      scene.fog.far = fogBase.far
+      return
+    }
+    wx.on = true
+    // (rain and a sandstorm together never close in past a quarter of the view: the dials stay readable, the platform does not)
+    scene.fog.near = fogBase.near * Math.max(0.3, 1 - 0.55 * wx.sand - 0.2 * wx.rain)
+    scene.fog.far = fogBase.far * Math.max(0.25, 1 - 0.6 * wx.sand - 0.25 * wx.rain)
+    for (const col of [scene.fog.color, skyMaterial.uniforms.bottom.value]) col.lerp(rainTint, wx.rain * 0.6).lerp(sandTint, wx.sand * 0.78)
+    skyMaterial.uniforms.top.value.lerp(rainTint, wx.rain * 0.45).lerp(sandTint, wx.sand * 0.6)
+    renderer.toneMappingExposure *= 1 - 0.12 * wx.rain - 0.1 * wx.sand
+  }
+
   function apply() {
     const t = night
     mix('zenith', skyMaterial.uniforms.top.value)
@@ -186,6 +209,7 @@ export function createLighting(scene, renderer, preset) {
       lamp.light.intensity = lampLevel
       lamp.bulb.emissiveIntensity = 0.3 + (lampLevel / N.lampIntensity) * 3
     }
+    applyWeather()
   }
 
   apply()
@@ -195,6 +219,27 @@ export function createLighting(scene, renderer, preset) {
     sun,
     addLamp,
     isNight: () => target === 1,
+    // Phase 15: a night run (a fade to night / back to day), rain and a sandstorm (0..1 targets, eased in a few seconds), and the
+    // preset's fog range (main.js sets it here, so weather can thicken it and give it back).
+    setNight(on) {
+      target = on ? 1 : 0
+    },
+    setWeather(rain, sand) {
+      wx.tRain = rain
+      wx.tSand = sand
+    },
+    setFogRange(near, far) {
+      fogBase.near = near
+      fogBase.far = far
+      applyWeather()
+      if (!wx.on) {
+        scene.fog.near = near
+        scene.fog.far = far
+      }
+    },
+    get weather() {
+      return wx
+    },
     // A world's sky { day, night } (WORLDS): swapped at once, keeping day or night as it is.
     setMoods(sky) {
       if (sky.day === D && sky.night === N) return
@@ -229,6 +274,14 @@ export function createLighting(scene, renderer, preset) {
     },
     // Called every frame with the player's position so the sun's shadow box and the sky follow them.
     update(dt, focus) {
+      if (wx.rain !== wx.tRain || wx.sand !== wx.tSand) {
+        const k = Math.min(1, dt / 3)
+        wx.rain += (wx.tRain - wx.rain) * k
+        wx.sand += (wx.tSand - wx.sand) * k
+        if (Math.abs(wx.tRain - wx.rain) < 0.004) wx.rain = wx.tRain
+        if (Math.abs(wx.tSand - wx.sand) < 0.004) wx.sand = wx.tSand
+        apply()
+      }
       if (night !== target) {
         const stepAmount = dt / TIME_OF_DAY.transition
         night = target > night ? Math.min(target, night + stepAmount) : Math.max(target, night - stepAmount)

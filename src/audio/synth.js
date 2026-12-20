@@ -1454,3 +1454,143 @@ export function canyonWindLoop(sr, variant) {
   }
   return normalize(seamless(d, sr, 0.5), 0.7)
 }
+
+// --- Special bandits and events (Phase 15) ------------------------------------------------------
+
+// The dynamiter's signal: a shrill two-note whistle with a wobble (the warning: priority cue, ducks like the bugle).
+export function signalWhistle(sr) {
+  const len = Math.floor(sr * 1.1)
+  const d = new Float32Array(len)
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const second = t > 0.42
+    const f = (second ? 2350 : 1860) * (1 + 0.012 * Math.sin(2 * Math.PI * 31 * t)) * (second ? 1 - 0.1 * ((t - 0.42) / 0.68) : 1)
+    ph += (2 * Math.PI * f) / sr
+    const on = t < 0.34 ? Math.min(1, t / 0.02) * Math.min(1, (0.34 - t) / 0.03) : t > 0.42 ? Math.min(1, (t - 0.42) / 0.02) * Math.exp(-(t - 0.42) / 0.45) : 0
+    d[i] = (Math.sin(ph) + 0.18 * Math.sin(2 * ph)) * on
+  }
+  return normalize(d, 0.7)
+}
+
+// A burning fuse (loop): a crackling hiss.
+export function fuseLoop(sr) {
+  const rand = mulberry32(7100)
+  const len = Math.floor(sr * 1.6)
+  const d = noise(len, rand)
+  biquad(d, sr, 'highpass', 3200, 0.8)
+  for (let i = 0; i < len; i++) d[i] *= 0.25 + 0.2 * Math.sin((i / sr) * 41) * Math.sin((i / sr) * 13)
+  for (let k = 0; k < 26; k++) noiseHit(d, sr, rand() * 1.55, 0.004, 0.0012, 0.8, rand) // sparks popping
+  // seamless: fade the ends into each other
+  const f = Math.floor(sr * 0.05)
+  for (let i = 0; i < f; i++) {
+    const a = i / f
+    d[i] = d[i] * a + d[len - f + i] * (1 - a) * (1 - a)
+    d[len - f + i] *= 1 - a
+  }
+  return normalize(d, 0.45)
+}
+
+// The blast: a deep boom, a crack, rocks raining down.
+export function blast(sr) {
+  const rand = mulberry32(7200)
+  const len = Math.floor(sr * 2.4)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 700, 0.8)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.5)
+  partial(d, sr, 0, 46, 0.5, 1.6)
+  partial(d, sr, 0, 90, 0.25, 0.9)
+  noiseHit(d, sr, 0, 0.05, 0.012, 1.1, rand)
+  for (let k = 0; k < 24; k++) {
+    const at = 0.25 + rand() * 1.4
+    noiseHit(d, sr, at, 0.012, 0.003, 0.35 * (1 - at / 2), rand)
+    partial(d, sr, at, 300 + rand() * 900, 0.02, 0.1)
+  }
+  return normalize(d, 0.95)
+}
+
+// The coupling pin: a ring of metal and a clunk.
+export function pinClunk(sr, variant) {
+  const rand = mulberry32(7300 + variant)
+  const len = Math.floor(sr * 0.5)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.008, 0.002, 0.9, rand)
+  partial(d, sr, 0, 760 + variant * 40, 0.12, 0.7)
+  partial(d, sr, 0, 1540, 0.08, 0.3)
+  partial(d, sr, 0.14, 90, 0.07, 0.8)
+  return normalize(d, 0.8)
+}
+
+// The last car breaking away: groaning iron, a rattle of chain and a long rumble.
+export function carShed(sr) {
+  const rand = mulberry32(7400)
+  const len = Math.floor(sr * 2.2)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 420, 0.8)
+  for (let i = 0; i < len; i++) d[i] *= Math.min(1, i / sr / 0.1) * Math.exp(-i / sr / 1.0)
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    ph += (2 * Math.PI * (180 - 70 * (t / 2.2))) / sr
+    d[i] += 0.28 * Math.sin(ph) * Math.exp(-t / 0.9) * (0.6 + 0.4 * Math.sin(2 * Math.PI * 9 * t))
+  }
+  for (let k = 0; k < 14; k++) partial(d, sr, 0.05 + rand() * 0.6, 1800 + rand() * 2400, 0.02 + rand() * 0.04, 0.16)
+  noiseHit(d, sr, 0, 0.02, 0.006, 0.9, rand)
+  return normalize(d, 0.85)
+}
+
+// A cow's low moo: a voiced glide with a formant.
+export function lowing(sr, variant) {
+  const rand = mulberry32(7500 + variant)
+  const dur = 1.3 + variant * 0.12
+  const len = Math.floor(sr * dur)
+  const d = new Float32Array(len)
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const f = (118 + 22 * variant) * (1 + 0.25 * Math.min(1, t / 0.35) - 0.3 * Math.max(0, (t - 0.7) / (dur - 0.7))) * (1 + 0.015 * Math.sin(2 * Math.PI * 5.5 * t))
+    ph += (2 * Math.PI * f) / sr
+    const env = Math.min(1, t / 0.12) * Math.min(1, (dur - t) / 0.3)
+    d[i] = (Math.sin(ph) + 0.6 * Math.sin(2 * ph) + 0.4 * Math.sin(3 * ph) + 0.25 * Math.sin(4 * ph) + (rand() - 0.5) * 0.12) * env
+  }
+  biquad(d, sr, 'bandpass', 520 + variant * 60, 0.9)
+  return normalize(d, 0.6)
+}
+
+// Thunder: a long soft rolling rumble.
+export function thunder(sr) {
+  const rand = mulberry32(7600)
+  const len = Math.floor(sr * 4.2)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 260, 0.9)
+  const bumps = [0, 0.5, 1.1, 1.9, 2.6]
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    let e = 0
+    for (const b of bumps) if (t >= b) e += Math.exp(-(t - b) / 0.8) * 0.5
+    d[i] *= Math.min(1, t / 0.05) * e * Math.exp(-t / 2.2)
+  }
+  return normalize(d, 0.8)
+}
+
+// Rain (loop) and a sandstorm's wind (loop): shaped noise, seamless.
+export function weatherLoop(sr, kind) {
+  const rand = mulberry32(kind === 'rain' ? 7700 : 7800)
+  const len = Math.floor(sr * 3)
+  const d = noise(len, rand)
+  if (kind === 'rain') {
+    biquad(d, sr, 'highpass', 1400, 0.7)
+    biquad(d, sr, 'lowpass', 9000, 0.7)
+    for (let k = 0; k < 90; k++) noiseHit(d, sr, rand() * 2.95, 0.003, 0.0008, 0.5, rand) // big drops
+  } else {
+    biquad(d, sr, 'bandpass', 520, 0.5)
+    for (let i = 0; i < len; i++) d[i] *= 0.65 + 0.35 * Math.sin((i / sr) * 2 * Math.PI * (1 / 3)) * Math.sin((i / sr) * 2 * Math.PI * (2 / 3) + 1)
+  }
+  const f = Math.floor(sr * 0.1)
+  for (let i = 0; i < f; i++) {
+    const a = i / f
+    d[i] = d[i] * a + d[len - f + i] * (1 - a)
+    d[len - f + i] *= 1 - a
+  }
+  return normalize(d, 0.5)
+}

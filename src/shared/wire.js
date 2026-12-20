@@ -9,6 +9,7 @@
 //           u8 flags (door 1, valve 2, burst 4, whistle 8, patch 16) | u8 warning x10
 //           [patch: u8 time | u8 seams n | n x u8 hits]
 //   run:    u8 state (0 running 1 arrived 2 payout) | u8 leg | u8 legs | i32 cash | u8 aboard | u8 stall s | u8 flags (tow 1) | u8 serial
+//   hazards (Phase 15): u8 weather (0 clear 1 night 2 rain) | u8 incident id (0 none) | u8 incident kind (1 uncoupler 2 dynamite 3 herd 4 sand)
 //   station: f32 s0 | u8 index | u8 stopped
 //   poses:  u8 mask (bit = seat 0..2) then per seat in order: POSE (below, with the seat's index implied)
 //
@@ -109,6 +110,10 @@ export function encodeSnap(buf, snap, poses) {
   dv.setUint8(o++, clamp(Math.round(r.stall), 0, 255))
   dv.setUint8(o++, r.tow ? 1 : 0)
   dv.setUint8(o++, r.serial & 255)
+  const hz = snap.hz
+  dv.setUint8(o++, hz ? hz.w & 255 : 0)
+  dv.setUint8(o++, hz ? hz.id & 255 : 0)
+  dv.setUint8(o++, hz ? hz.k & 255 : 0)
   dv.setFloat32(o, snap.st.s0, true), (o += 4)
   dv.setUint8(o++, snap.st.i & 255)
   dv.setUint8(o++, snap.st.stopped ? 1 : 0)
@@ -127,7 +132,7 @@ export function encodeSnap(buf, snap, poses) {
 // Decodes into `out` (reused: out.e, out.run, out.st, out.poses[3] each with .on). Returns false on junk.
 export function decodeSnap(bytes, out) {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  if (dv.byteLength < 54 || dv.getUint8(0) !== 1) return false
+  if (dv.byteLength < 57 || dv.getUint8(0) !== 1) return false
   let o = 1
   out.t = dv.getUint32(o, true) / 1000, (o += 4)
   out.s = dv.getFloat64(o, true), (o += 8)
@@ -171,6 +176,9 @@ export function decodeSnap(bytes, out) {
   r.stall = dv.getUint8(o++)
   r.tow = dv.getUint8(o++) & 1
   r.serial = dv.getUint8(o++)
+  out.hz.w = dv.getUint8(o++)
+  out.hz.id = dv.getUint8(o++)
+  out.hz.k = dv.getUint8(o++)
   out.st.s0 = dv.getFloat32(o, true), (o += 4)
   out.st.i = dv.getUint8(o++)
   out.st.stopped = dv.getUint8(o++)
@@ -192,6 +200,7 @@ export function newSnap() {
     e: { p: 0, f: 0, h: 0, w: 0, k: 0, c: 0, tt: 0, th: 0, bt: 0, br: 0, bf: 0, d: false, vl: false, bu: false, wh: false, wn: 0, pt: null, ptSeams: [], ptTime: 0 },
     run: { state: 'running', leg: 0, legs: 0, cash: 0, aboard: 0, stall: 0, tow: 0, serial: 0 },
     st: { s0: 0, i: 0, stopped: 0 },
+    hz: { w: 0, id: 0, k: 0 },
     poses: [pose(), pose(), pose()],
   }
 }

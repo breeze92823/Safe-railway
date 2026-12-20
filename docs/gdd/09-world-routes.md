@@ -9,9 +9,9 @@ The line starts as a short desert hop and grows into a cross-country journey; ea
 | Route | Length | Stations | New mechanic | Landmark view |
 | --- | --- | --- | --- | --- |
 | 1. Dust Flats | ~4 min | 1 | Basics: coal, brakes, one poster | Mesas at sunrise |
-| 2. Red Rock Canyon | ~8 min | 2 | Uncouplers (Phase 15), baggage checks | Narrow canyon walls, river below |
+| 2. Red Rock Canyon | ~8 min | 2 | Uncouplers, dynamiters (Phase 15), baggage checks | Narrow canyon walls, river below |
 | 3. Silver Hills | ~10 min | 3 | Tunnels, accomplices, grades | Mining town on a cliff |
-| 4. High Trestle Line | ~14 min | 3 | Bridge speed limits, dynamiters | Wooden trestle 60 m above a gorge |
+| 4. High Trestle Line | ~14 min | 3 | Bridge speed limits | Wooden trestle 60 m above a gorge |
 | 5. Thunder Pass | ~20 min | 4 | Snow, ice on roofs, gang boss | Mountain summit station |
 | 6. Gold Coast Express | ~30 min | 5 | Rival trains, everything combined | Ocean arrival at the end of the line |
 

@@ -62,6 +62,8 @@ import { createWanted } from './station/wanted.js'
 import { createInspection } from './inspect/inspection.js'
 import { createInspectAudio } from './audio/inspectAudio.js'
 import { createBanditAudio } from './audio/banditAudio.js'
+import { createEventAudio } from './audio/eventAudio.js'
+import { createEvents } from './events/events.js'
 import { createGun } from './combat/gun.js'
 import { createEffects } from './combat/effects.js'
 import { createCombat } from './combat/combat.js'
@@ -106,8 +108,8 @@ function applyPreset(name) {
   particles?.setQuality(next.particles)
   audio.setSpatial(next.spatialAudio)
   if (scene?.fog) {
-    scene.fog.far = Math.min(FOG.far, next.view * 0.95)
-    scene.fog.near = Math.min(FOG.near, scene.fog.far * 0.3)
+    const fogFar = Math.min(FOG.far, next.view * 0.95)
+    lighting?.setFogRange(Math.min(FOG.near, fogFar * 0.3), fogFar)
   }
   perf?.setPreset(presetName)
 }
@@ -446,8 +448,14 @@ const jobChip = createJobChip({
   get: () => (crewNet ? crewJob : soloAi.job),
   set: (j) => (crewNet ? crewNet.cmd({ c: 'job', j }) : soloAi.setJob(j)),
 })
+// Special bandits and random events (Phase 15): solo runs the shared rules here (offline), a crew run draws what the room says.
+const eventSfx = createEventAudio()
+const events = createEvents({ scene, camera, train, terrain, particles, sfx: eventSfx, bandit: banditSfx, hud, music, lighting, riders, combat, passengers, run, stations, director, riding, recover, lasso, player, quality, net: crewNet, getRoute: currentRoute, getSeat: () => (crewNet ? Math.max(0, crewNet.seat) : 0) })
+director.setGuard(() => events.blocksAttack)
+soloAi?.attachHazards({ counter: (seat, m) => events.counterFor(seat, m), fill: (v) => events.fillView(v) })
 const crewGame = crewNet
   ? wireCrew({
+      events,
       net: crewNet, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, passengers, director, gun, lasso, recover, aiWorld,
       onJob: (j) => ((crewJob = j), jobChip.sync()),
       teleportTo: (x, y, z, yaw) => teleport(x, y, z, yaw),
@@ -666,6 +674,8 @@ function frame(stepDt) {
   inspection.update(dt)
   reveal.update(dt)
   director.update(dt)
+  if (!crewNet) events.setEnabled(!tutorial.active) // Old Gus's lesson stays as it was: no special bandits, no weather
+  events.update(dt)
   run.update(realDt) // the cash box and the run's flow (not slowed by hit-stop)
   if (!crewNet) tutorial.update(dt, realDt) // Old Gus: captions, hints, the scripted first run
   saves.update() // a due save goes out (async: never waits on the network)
@@ -804,5 +814,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { events, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

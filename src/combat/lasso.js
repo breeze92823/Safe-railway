@@ -144,6 +144,7 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
     grabs.length = 0
     const cars = train.cars
     for (let ci = 0; ci < cars.length; ci++) {
+      if (cars[ci].detached) continue // a shed car is not the train any more (Phase 15)
       const deck = cars[ci].def.deck
       let home = 0
       for (const s of deck.steps) {
@@ -151,7 +152,7 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
         grabs.push({ ci, x: s.x * 0.92, y: s.to.y + 0.78, z: s.z, label: 'Coach handle', rail: false })
         home = Math.max(home, s.to.y)
       }
-      if (ci === cars.length - 1 && home > 0) {
+      if (ci === train.tailIndex && home > 0) {
         const z = cars[ci].def.back - 0.2
         for (const sx of [-1, 1]) grabs.push({ ci, x: sx * 0.92, y: home + 1.0, z, label: 'Rear rail', rail: true })
       }

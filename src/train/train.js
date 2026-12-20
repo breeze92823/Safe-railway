@@ -63,8 +63,16 @@ export function createTrain(scene, particles, opts = {}) {
       yaw: 0,
       pitch: 0,
       phase: i * 1.7,
+      detached: false, // Phase 15: shed by an uncoupler
+      v: 0,
+      sink: 0,
     }
   })
+
+  // Phase 15: an uncoupler can shed the last car. It stays in `cars` (passengers, riding and the deck code index it), flagged
+  // `detached`: it then coasts to a stop on its own arc position and `tailIndex` is the last car still on the train.
+  const SHED = { decel: 1.5 }
+  const shedCar = cars[cars.length - 1]
 
   // --- Instanced wheels and rods ---
   const wheelMat = new MeshStandardMaterial({ color: TRAIN.colors.red, roughness: 0.5, metalness: 0.2 })
@@ -125,6 +133,7 @@ export function createTrain(scene, particles, opts = {}) {
 
   // --- Rescue tow (Phase 9): a scripted pull to a stop mark: ease up to ECONOMY.tow.speed, brake to rest on it ---
   const tow = { on: false, target: 0 }
+  const shock = { left: 0 }
   function towAccel(dt) {
     const T = ECONOMY.tow
     const dist = tow.target - state.s
@@ -147,6 +156,11 @@ export function createTrain(scene, particles, opts = {}) {
     // Steam engine: throttle, pressure, brake, grade -> acceleration.
     let a = engineSim.tick(dt, state.speed, gradeAt(state.s), state)
     if (tow.on) a = towAccel(dt) // the company engine pulls the train to the stop mark (Phase 9)
+    if (shock.left > 0) {
+      // Phase 15: a blast or a herd stops the train over a few seconds (solo; a crew run's train follows the room)
+      a = -state.speed / Math.max(shock.left, dt)
+      shock.left -= dt
+    }
     state.speed = Math.max(-TRAIN.maxSpeed, Math.min(TRAIN.maxSpeed, state.speed + a * dt))
     if (Math.abs(state.speed) < 1e-4) state.speed = 0
     state.accel += (a - state.accel) * Math.min(1, dt * 2)
@@ -173,9 +187,16 @@ export function createTrain(scene, particles, opts = {}) {
     const slackTarget = Math.max(-1, Math.min(1, -state.accel / 1.2)) * TRAIN.slack
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i]
-      car.slack += (slackTarget * i - car.slack) * Math.min(1, dt * TRAIN.slackEase)
       car.sPrev = car.s
-      car.s = state.s + offsets[i] + car.slack
+      if (car.detached) {
+        // Shed: it coasts down on its own (never rolls back), then sits on the line.
+        car.v = Math.max(0, car.v - SHED.decel * dt)
+        car.s += car.v * dt
+        car.slack += (0 - car.slack) * Math.min(1, dt * 4)
+      } else {
+        car.slack += (slackTarget * i - car.slack) * Math.min(1, dt * TRAIN.slackEase)
+        car.s = state.s + offsets[i] + car.slack
+      }
       pose(car, car.s)
       const axles = car.def.axles
       for (let k = 0; k < axles.length; k++) {
@@ -349,7 +370,7 @@ export function createTrain(scene, particles, opts = {}) {
       const car = cars[i]
       const s = car.sPrev + (car.s - car.sPrev) * alpha
       pose(car, s)
-      car.root.position.set(car.x, car.y, car.z)
+      car.root.position.set(car.x, car.y - car.sink, car.z)
       car.root.rotation.set(car.pitch, car.yaw, 0)
       // Body: lean out on curves, wobble with speed, kick and dip at joints.
       const W = TRAIN.sway
@@ -373,8 +394,9 @@ export function createTrain(scene, particles, opts = {}) {
           spinQ.setFromAxisAngle(xAxis, side > 0 ? -ang : ang)
           if (side > 0) lq.multiplyQuaternions(flip, spinQ)
           else lq.copy(spinQ)
-          if (axle.driver) setInstance(drivers, di++, side * G2, axle.r, axle.z, lq)
-          else setInstance(smalls, si++, side * G2, axle.r, axle.z, lq)
+          const hide = car.sink > 3 ? 0 : 1 // a shed car that has sunk out of sight takes its wheels with it
+          if (axle.driver) setInstance(drivers, di++, side * G2, axle.r, axle.z, lq, hide, hide, hide)
+          else setInstance(smalls, si++, side * G2, axle.r, axle.z, lq, hide, hide, hide)
         }
       }
       if (i === 0) drawRods(s - car.def.driverZ[0])
@@ -431,6 +453,42 @@ export function createTrain(scene, particles, opts = {}) {
     },
     cars,
     engine,
+    forceStop(sec) {
+      shock.left = Math.max(shock.left, sec)
+    },
+    // Phase 15: the last car on the train (the shed one is not).
+    get tailIndex() {
+      return shedCar.detached ? cars.length - 2 : cars.length - 1
+    },
+    get shed() {
+      return shedCar.detached ? shedCar : null
+    },
+    // The pin is pulled: the last car is on its own. Returns it (or null when there is none / already shed).
+    shedLast() {
+      if (shedCar.detached) return null
+      shedCar.detached = true
+      shedCar.v = Math.max(0, state.speed)
+      shedCar.sink = 0
+      return shedCar
+    },
+    // The shed car has been out of sight long enough: it goes under, then is hidden (its wheels go with it, see update).
+    sinkShed(dt) {
+      if (!shedCar.detached || shedCar.sink > 3) return
+      shedCar.sink += dt * 1.6
+      shedCar.root.visible = shedCar.sink < 3
+      if (shedCar.sink > 3) shedCar.rb.setNextKinematicTranslation({ x: shedCar.x, y: -400, z: shedCar.z })
+    },
+    // A new run: the car is back on the train.
+    restoreShed() {
+      if (!shedCar.detached) return
+      shedCar.detached = false
+      shedCar.sink = 0
+      shedCar.v = 0
+      shedCar.root.visible = true
+      shedCar.slack = 0
+      shedCar.s = shedCar.sPrev = state.s + offsets[cars.length - 1]
+      placeCar(shedCar, shedCar.s)
+    },
     // Coupler gap between car ends (riders hand over halfway across it).
     coupling: TRAIN.coupling,
     engineSim,

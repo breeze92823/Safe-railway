@@ -239,7 +239,9 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
       updateTow(dt)
       return
     }
-    const stalled = s.departed && !stations.stopped && speed < RUN.stallSpeed
+    // Out of coal and steam and rolling about on a grade counts as stalled too (Phase 15: events must never strand a run)
+    const dry = sim.coal <= 0 && sim.pressure < 0.06 && speed < 4
+    const stalled = s.departed && !stations.stopped && (speed < RUN.stallSpeed || dry)
     s.stall = stalled ? s.stall + dt : 0
     const left = Math.ceil(T.stall - s.stall)
     const sec = s.stall > T.warnAt ? left : -1
@@ -375,6 +377,9 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     },
     get active() {
       return s.state === 'running'
+    },
+    get towing() {
+      return !!s.towPhase
     },
     get serial() {
       return s.serial

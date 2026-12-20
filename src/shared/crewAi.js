@@ -26,6 +26,8 @@ export function newView() {
     outlaws: -1, arrested: 0, wrong: 0,
     waiting: 0, // solo: passengers still on the platform to board (the engineer does not pull out on them)
     attackOn: false, attackId: 0, attackRiders: 0, attackDowns: 0,
+    // Phase 15: what a human sees of a special bandit or event (the HUD cue, the chip's metres, the sky): kind 0 none 1 uncoupler 2 dynamite 3 herd 4 sand
+    hzKind: 0, hzId: 0, hzT: 0, hzPlanted: false, hzDist: -1, wx: 0,
     fallen: 0, // bit per seat lying off the train
     held: [false, false, false, false], // [_, engine, station, defence]: a human holds the job
     humans: 0,
@@ -65,6 +67,7 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
     arrestOk: { c: 'arrest', ok: true },
     arrestBad: { c: 'arrest', ok: false },
     rescue: { c: 'rescue', seat: 0 },
+    counter: { c: 'counter', id: 0, how: 'shot' },
   }
 
   function make(seat) {
@@ -77,6 +80,8 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
       stopLeg: -1, nextAt: 0, idx: 0, missed: 0, wrongAt: -1, wrongDone: true, manifestWait: 0,
       // defence
       attackId: -1, engageAt: 0, shotAt: 0, reloadUntil: 0, shots: 0, hits: 0,
+      // events (Phase 15)
+      hzSeen: -1, hzBlind: false, hzReactAt: 0, hzWhistled: -1, hzWalkAt: 0, hzDone: -1, hzErr: 0,
       // rescue
       rescueAt: -1, rescueSeat: -1, nextRope: 0,
     }
@@ -93,7 +98,7 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
   function assign() {
     urg[1] = v.running && !v.tow ? (v.stopped ? 1 : 2) : 0
     urg[2] = v.running && v.stopped && v.legsDone < v.legs && shared.stationDone !== v.legsDone ? 2.5 : 0
-    urg[3] = v.attackOn && v.attackDowns < v.attackRiders ? 4 : 0
+    urg[3] = v.attackOn && v.attackDowns < v.attackRiders ? 4 : v.hzKind === 1 ? 4.5 : v.hzKind === 2 && v.hzPlanted && v.hzDist > 0 && v.hzDist < 125 ? 3 : 0
     // An AI that holds a job a human now holds, or that no longer has work, lets go (the human sees no jerk: the levers stay put).
     for (const b of brains) {
       if (!b.on || !b.job) continue
@@ -180,6 +185,8 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
     if (b.leaving) target = cruise
     else if (dist > 0) target = Math.min(cruise, Math.sqrt(2 * plan * Math.max(0, dist - 0.6)))
     else target = 0
+    const hzCap = hazardBrake(b)
+    if (hzCap < target) target = hzCap
     let thr
     let brk
     // Standing outside the platform window: creep back (or on) to the mark itself, with a little hysteresis so it never hunts.
@@ -201,6 +208,30 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
     }
     lever(b, thr, brk)
     fireAndWater(b)
+  }
+
+  // A planted bundle or a herd ahead: the engineer slows to stop clear of it, after a reaction (and sometimes it simply misses
+  // the cue). It reads only what a human sees: the cue, the metres on the chip, its own dials. In a sandstorm the metres are noisier.
+  function hazardBrake(b) {
+    if (v.hzId === 0 || (v.hzKind !== 2 && v.hzKind !== 3)) {
+      if (b.hzSeen >= 0 && v.hzId === 0) b.hzSeen = -1
+      return 99
+    }
+    if (b.hzSeen !== v.hzId) {
+      b.hzSeen = v.hzId
+      b.hzBlind = rand() < L.hzMiss
+      b.hzReactAt = now + rr(L.react[0], L.react[1])
+      b.hzErr = gauss() * L.stopErr * (v.wx === 3 ? 2 : 1)
+    }
+    if (b.hzBlind || now < b.hzReactAt || (v.hzKind === 2 && !v.hzPlanted)) return 99
+    if (v.hzKind === 3 && v.hzDist > 100 && v.hzDist < 320 && b.hzWhistled !== v.hzId && rand() < L.detect) {
+      b.hzWhistled = v.hzId
+      M.whistle.on = true
+      send(b, M.whistle)
+      b.whistleOff = now + 0.9
+    }
+    const d = v.hzDist - (v.hzKind === 2 ? 60 : 30) + b.hzErr
+    return d > 0 ? Math.max(0, Math.sqrt(2 * AI.brakePlan * L.brakeAt * d)) : 0
   }
 
   function lever(b, thr, brk) {
@@ -307,7 +338,31 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
   }
 
   // ---- defence ----------------------------------------------------------------------------------
+  // The uncoupler on the last car / the bundle in sight: walk there, then shoot; counted by the room once.
+  function defenceHazard(b) {
+    if (b.hzDone === v.hzId) return
+    if (b.hzSeen !== -2 - v.hzId) {
+      b.hzSeen = -2 - v.hzId
+      b.hzWalkAt = now + rr(L.hzWalk[0], L.hzWalk[1])
+      b.shots = 0
+      b.hits = 0
+      b.reloadUntil = 0
+    }
+    if (now < b.hzWalkAt || now < b.shotAt || now < b.reloadUntil) return
+    if (!send(b, M.fire)) return
+    act(b, ACT.aim)
+    b.shotAt = now + rr(L.shotGap[0], L.shotGap[1])
+    if (++b.shots % WEAPONS.revolver.rounds === 0) b.reloadUntil = now + WEAPONS.revolver.reloadTime + 0.4
+    if (rand() < L.aim * (v.hzKind === 2 ? 0.5 : 1) && ++b.hits >= AI.hitsPerDown) {
+      b.hits = 0
+      M.counter.id = v.hzId
+      M.counter.how = v.hzKind === 2 ? 'bundle' : 'shot'
+      if (send(b, M.counter)) b.hzDone = v.hzId
+    }
+  }
+
   function defence(b) {
+    if (!v.attackOn && (v.hzKind === 1 || (v.hzKind === 2 && v.hzPlanted))) return defenceHazard(b)
     if (!v.attackOn) {
       b.attackId = -1
       return

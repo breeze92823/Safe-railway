@@ -14,7 +14,7 @@ import { createRemoteSounds } from './remoteSounds.js'
 // Everything that matters (money, the train, the stops) is the room's; this only draws and sends.
 
 
-export function wireCrew({ net, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, switchRoute, announce, passengers, director, gun, teleportTo, lasso, recover, aiWorld = null, onJob = () => {} }) {
+export function wireCrew({ events = null, net, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, switchRoute, announce, passengers, director, gun, teleportTo, lasso, recover, aiWorld = null, onJob = () => {} }) {
   const cars = train.cars
   const tmp = new Vector3()
   const pose = { flags: 0, car: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0 }
@@ -68,6 +68,7 @@ export function wireCrew({ net, remotes, run, stations, hud, saves, riding, trai
     if (ok && mine?.unlocked?.length) announce(mine.unlocked[0])
   })
   net.on('roster', () => {})
+  net.on('snap', (s) => events?.setWeather(s.hz.w)) // the run's night / rain, the same on every screen
   net.on('ev', (list) => {
     for (const ev of list) onEvent(ev)
   })
@@ -142,6 +143,8 @@ export function wireCrew({ net, remotes, run, stations, hud, saves, riding, trai
         if (director.state?.phase !== 'idle') director.stop()
         break
       default:
+        // Special bandits and events (Phase 15): haz, plant, spook, shed, blast, hazEnd
+        events?.handle(ev)
         break
     }
     voices.handle(ev, tmp) // teammates' sounds, positioned, capped; the AI crew's also by AI.sound.max

@@ -297,7 +297,7 @@ export function createRecover({ camera, riding, train, terrain, stations, riders
 
   // Behind the last car, by how much (m); Infinity when the train is gone.
   function behind() {
-    const last = train.cars[train.cars.length - 1].root.position
+    const last = train.cars[train.tailIndex].root.position
     return Math.hypot(last.x - player.position.x, last.z - player.position.z)
   }
 

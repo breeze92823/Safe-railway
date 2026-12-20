@@ -1,0 +1,24 @@
+/* Special bandits and events (Phase 15): the one chip that tells what is happening and what to do. */
+.hz-chip {
+  position: fixed;
+  left: 50%;
+  top: calc(env(safe-area-inset-top, 0px) + 56px);
+  transform: translateX(-50%);
+  z-index: 18;
+  pointer-events: none;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font: 600 clamp(12px, 3.4vmin, 16px) / 1.25 Fredoka, system-ui, sans-serif;
+  color: #fff;
+  background: rgba(40, 24, 10, 0.72);
+  border: 2px solid rgba(255, 220, 160, 0.55);
+  text-align: center;
+  white-space: nowrap;
+  max-width: calc(100vw - 150px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: none;
+}
+.hz-chip.on { display: block; }
+.hz-chip.bad { background: rgba(120, 18, 10, 0.82); border-color: rgba(255, 140, 110, 0.8); animation: hzPulse 0.6s ease-in-out infinite alternate; }
+@keyframes hzPulse { from { transform: translateX(-50%) scale(1); } to { transform: translateX(-50%) scale(1.06); } }

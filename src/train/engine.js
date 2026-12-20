@@ -52,6 +52,7 @@ export function createEngineSim(opts = {}) {
     throttle: 0,
     brakeTarget: 1, // 0..1: starts with the brake on
     brake: 1,
+    brakeScale: 1, // Phase 15: rain makes the brake bite less (HAZARDS.rain.brake)
     brakeForce: 1, // lags behind the lever
     doorOpen: false,
     valveOpen: false,
@@ -227,7 +228,7 @@ export function createEngineSim(opts = {}) {
     }
     a -= E.gravity * grade
     // Resistance and brake oppose motion; at a standstill they hold the train up to their strength.
-    const resist = E.rolling + E.drag * v * v + E.brake * sim.brakeForce
+    const resist = E.rolling + E.drag * v * v + E.brake * sim.brakeForce * sim.brakeScale
     if (av > E.stopSpeed) a -= Math.sign(v) * resist
     else if (Math.abs(a) <= resist) a = -v / dt // held still
     else a -= Math.sign(a) * resist

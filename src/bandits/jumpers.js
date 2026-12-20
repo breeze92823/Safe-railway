@@ -66,8 +66,9 @@ export function createJumpers({ riders, train, camera, passengers, reveal, direc
       if (r.state === 'flank') r.jt -= dt
       if (r.jt <= 0 && !r.jclose && Math.abs(train.speed) > 3) {
         // Choose the coach nearest his side-by-side slot.
-        let best = COACHES[0]
-        for (const ci of COACHES) if (Math.abs(train.cars[ci].s - h.s) < Math.abs(train.cars[best].s - h.s)) best = ci
+        const open = COACHES.filter((ci) => !train.cars[ci].detached)
+        let best = open[0]
+        for (const ci of open) if (Math.abs(train.cars[ci].s - h.s) < Math.abs(train.cars[best].s - h.s)) best = ci
         r.jci = best
         r.jclose = true
         r.burst = 0

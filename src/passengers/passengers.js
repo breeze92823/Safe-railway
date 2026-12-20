@@ -1628,6 +1628,30 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     despawn(p) {
       kill(p)
     },
+    // Phase 15: a coach the uncoupler took: everyone in it goes with it and no one boards it (openCoach: a new run).
+    closeCoach(ci) {
+      const k = coaches.indexOf(ci)
+      if (k < 0) return 0
+      let n = 0
+      for (const p of pool) {
+        if (p.alive && p.space === 'car' && p.ci === ci && !p.gus) {
+          kill(p)
+          n++
+        }
+      }
+      seats[k].fill(32000)
+      return n
+    },
+    openCoach(ci) {
+      const k = coaches.indexOf(ci)
+      if (k >= 0) seats[k].fill(-1)
+    },
+    // How many are sitting or standing in car ci right now.
+    inCar(ci) {
+      let n = 0
+      for (const p of pool) if (p.alive && p.space === 'car' && p.ci === ci && !p.gus) n++
+      return n
+    },
     // Dev: seat a disguised outlaw in coach 1 (to test a reveal). Returns them.
     devSeatOutlaw(kind = 'beard') {
       const p = spawn(makeOutlaw(rand, kind))

@@ -530,8 +530,9 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
 
     // Hand-over across a coupling (the middle of the gap).
     const half = train.coupling / 2
-    if (st.z > c.def.back + half && st.ci < cars.length - 1) transfer(st.ci + 1)
-    else if (st.z < c.def.front - half && st.ci > 0) transfer(st.ci - 1)
+    // (a coupling the uncoupler has opened is no way across: Phase 15)
+    if (st.z > c.def.back + half && st.ci < cars.length - 1 && !cars[st.ci + 1].detached) transfer(st.ci + 1)
+    else if (st.z < c.def.front - half && st.ci > 0 && !c.detached) transfer(st.ci - 1)
 
     // Off the train: clear of the sides, or below every floor.
     const cc = car()

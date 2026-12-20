@@ -106,6 +106,8 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
   }
 
   let devAim = null // dev: aim at this world point instead of the view's middle
+  // Phase 15: one extra shootable thing (the dynamite bundle): { raycast(o, d, max) -> distance or -1, hit(dir) }.
+  let extra = null
   function look() {
     o.setFromMatrixPosition(camera.matrixWorld)
     if (devAim) d.copy(devAim).sub(o).normalize()
@@ -123,6 +125,15 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
       probe.kind = res.kind
       probe.res = res
       probe.t = res.t
+    }
+    if (extra) {
+      const t = extra.raycast(o, d, best)
+      if (t > 0 && t < best) {
+        best = t
+        probe.kind = 'extra'
+        probe.res = null
+        probe.t = t
+      }
     }
     const f = folks?.raycast(o, d, Math.min(best, 30))
     if (f) {
@@ -154,6 +165,10 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
       const body = train.cars[probe.ci].body.matrixWorld
       wp.copy(p3).applyMatrix4(body)
       effects.impact('glass', wp.x, wp.y, wp.z, d.x, d.y, d.z, probe.ci, p3)
+    }
+    if (probe.kind === 'extra') {
+      extra.hit(d)
+      return
     }
     if (probe.kind === 'rider' || probe.kind === 'horse') {
       riders.hit(probe.res, d, gun.stats.damage)
@@ -363,7 +378,7 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     ui.setGunButton(st.allowed || (st.userDrawn && st.armed), st.userDrawn && st.allowed)
     if (st.armed) {
       look()
-      const hot = probe.kind === 'rider' || probe.kind === 'outlaw'
+      const hot = probe.kind === 'rider' || probe.kind === 'outlaw' || probe.kind === 'extra'
       ui.target(hot, probe.no, probe.no ? 'Not at folks' : null)
       aim.setLowered(probe.no)
       ui.setSwap(gun.canSwap, gun.weapon, gun.stats.rounds)
@@ -394,6 +409,9 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     // An attack was called: the gun comes out (if it can).
     alarm() {
       if (!st.suppressed) st.userDrawn = true
+    },
+    setExtra(x) {
+      extra = x
     },
     // The lasso is the tool in hand (combat/lasso.js): the revolver stays down.
     setSuppressed(on) {

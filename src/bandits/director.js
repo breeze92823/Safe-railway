@@ -28,7 +28,9 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     calmT: -1,
     riders: 0,
     downs: 0,
+    sinceEnd: 1e9, // s since the last attack ended (Phase 15: special bandits and events keep clear of attacks)
   }
+  let guard = null // Phase 15: () => true while an event or special bandit is on: no attack starts
   const sources = new Set()
   // Phase 12: the scripted first run swaps the random attacks for one fixed attack (see setScript).
   let script = null
@@ -79,6 +81,7 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     const was = st.phase
     st.phase = 'idle'
     st.t = 0
+    st.sinceEnd = 0
     st.done++
     st.next = rr(...ATTACKS.gap)
     music.request('tension', 'warn', false)
@@ -114,6 +117,16 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     setEnabled(on) {
       enabled = on
     },
+    setGuard(fn) {
+      guard = fn
+    },
+    // Phase 15: an attack is on, an outlaw fight is on, or one is about to start.
+    get busy() {
+      return st.phase !== 'idle' || sources.size > 0 || (!script && st.done < st.planned && st.next < 8)
+    },
+    get sinceEnd() {
+      return st.sinceEnd
+    },
     update(dt) {
       if (!enabled) return // crew run: attacks come from the server
       // A new run (Phase 9: run/run.js) plans its own 1-4 attacks.
@@ -132,11 +145,12 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
       }
       if (st.calmT >= 0 && (st.calmT -= dt) < 0) passengers.setAlarm(sources.size > 0)
       st.t += dt
+      st.sinceEnd += dt
       switch (st.phase) {
         case 'idle':
           st.next -= dt
           if (!script && st.next <= 0 && (st.done < st.planned || st.signalled)) {
-            if (canStart()) {
+            if (canStart() && !(guard && guard())) {
               st.signalled = false
               warn()
             } else st.next = 2
