@@ -253,7 +253,7 @@ export const WATER = {
 export const PASSENGERS = {
   max: 48, // pooled passengers in the whole game
   startSeated: 6,
-  waiting: [4, 8], // per station
+  waiting: [4, 8], // honest passengers per station (its outlaws come on top)
   alight: [1, 4], // leaving at each stop (when that many are aboard)
   walkSpeed: [1.15, 1.45], // m/s
   turnRate: 7, // 1/s heading eases toward the way they walk
@@ -279,6 +279,85 @@ export const PASSENGERS = {
     bag: ['#6a4428', '#4a3020', '#7a5a3a', '#5a2a22', '#3a4a5a'],
     boot: ['#2a1c14', '#3a2618', '#1a1410'],
   },
+  talk: { every: [5, 14], time: [1.1, 2.6], greet: 2.6, greetGap: 9 }, // s: idle chatter now and then; full rigs greet a player who comes within greet m (then wait greetGap s)
+}
+
+// --- Characters from parts (passengers/character.js, faces.js, look.js) ---------------
+// A character is a true face (parts + marks) plus clothes; a disguise is a layer on
+// top that changes what is drawn but never the true face, which the posters show.
+// Sides are the character's own: L = their left.
+export const CHARACTER = {
+  atlas: { cols: 8, cell: 128 }, // face atlas: one cell per pooled passenger (rows = PASSENGERS.max / cols)
+  hair: [['#1a1614', 'black'], ['#2a1d14', 'dark'], ['#4a2f1c', 'brown'], ['#7a4a26', 'chestnut'], ['#a8733e', 'sandy'], ['#c9a46a', 'fair'], ['#9c4422', 'red']],
+  grey: [['#8a8580', 'grey'], ['#b0aaa2', 'grey'], ['#dcd6cc', 'white']],
+  parts: { shapes: 4, eyes: 4, brows: 5, noses: 4, mouths: 5, ears: 3 }, // variants of each face part
+  odds: { old: 0.2, bald: 0.5, receding: 0.15, scar: 0.12, goldTooth: 0.06, tattoo: 0.1, missingFinger: 0.04, limp: 0.05, stubble: 0.15, freckles: 0.12 },
+  // Real items honest passengers wear, so no item alone marks an outlaw.
+  items: { spectacles: 0.1, gloves: 0.08, cane: 0.05, eyepatch: 0.025, bandanaUp: 0.04, bandanaNeck: 0.08, preacher: 0.03, doctor: 0.03, heavyBoots: 0.08 },
+  colors: {
+    ink: '#24323e', // tattoos
+    scar: '#c0786a',
+    scarDark: '#7a3a32',
+    lips: '#9a4a40',
+    gold: '#f0c040',
+    mouth: '#3a1612',
+    glove: ['#2a221c', '#5a4430', '#d8ccb4', '#3a3434'],
+    gloveLight: ['#d8ccb4', '#c4a678', '#e8e2d4'], // an outlaw's gloves
+    frame: '#a0a4a8', // spectacles
+    patch: '#141010',
+    bandana: ['#9a2a22', '#2a4a7a', '#c8b890', '#3a3a3a'],
+    cane: '#4a2e1c',
+    preacher: '#1c1a1a',
+    collar: '#f4f0e8',
+    doctor: '#2e2e34',
+    heavyBoot: '#3a2a1a',
+    sole: '#141010',
+    paper: '#efe2c0',
+  },
+}
+
+// Disguises (look.js draws them; rig.js fakes the limp). Each keeps a tell that is
+// subtle from a few metres and readable close up.
+export const DISGUISE = {
+  kinds: ['beard', 'hat', 'dye', 'patch', 'specs', 'gloves', 'preacher', 'doctor', 'lady', 'bandana', 'cane'],
+  femaleKinds: ['dye', 'patch', 'specs', 'gloves', 'bandana', 'cane'],
+  fakeBeard: ['#1a1614', '#2a1d14', '#5a3a22'], // dark beards on fair, red or grey outlaws
+  dye: ['#1a1614', '#2a1d14', '#3a2616'], // boot-black dye over grey or red
+  beardTilt: 0.085, // rad: a fake beard sits crooked
+  beardShift: 0.012, // m off centre
+  roots: 5, // px of grey roots at the hairline (face cell of CHARACTER.atlas.cell)
+  limpSwitch: [4, 8], // strides before a faked limp switches legs
+  ladyHeight: 1.1, // a man in a dress stands this much taller
+  bootScale: 1.28, // heavy boots under a costume
+}
+
+// Outlaws (passengers.js places them; station/wanted.js draws their posters).
+export const OUTLAWS = {
+  perStation: [2, 4],
+  plain: 0.5, // chance one of them waits undisguised
+  female: 0.2,
+  lookalike: 0.45, // chance an honest passenger shares 1-2 traits with a poster
+  traits: [2, 3], // written on each poster
+  first: ['Jesse', 'Clay', 'Wade', 'Silas', 'Amos', 'Eli', 'Rufus', 'Virgil', 'Cole', 'Jeb', 'Otis', 'Hank', 'Zeke', 'Luther'],
+  firstF: ['Belle', 'Mae', 'Etta', 'Pearl', 'Josie', 'Calamity'],
+  last: ['Calhoun', 'Dawes', 'McCready', 'Slade', 'Pike', 'Thorne', 'Varner', 'Boone', 'Hatch', 'Kincaid', 'Raines', 'Tolliver', 'Crowe', 'Bassett'],
+  nick: ['Two-Bit', 'Snake-Eye', 'Doc', 'the Kid', 'Lucky', 'Mad Dog', 'Whiskey', 'Dutch', 'Rattler'],
+  nickChance: 0.4,
+  accents: ['a Texas drawl', 'an Irish brogue', 'a Missouri twang', 'a soft Southern voice'],
+  crimes: ['Train robbery', 'Bank robbery', 'Cattle rustling', 'Stagecoach hold-up', 'Horse theft', 'Safe cracking'],
+}
+
+// The Wanted board on the platform and its full-screen view (station/wanted.js).
+export const WANTED = {
+  u: -10.75, // station space: between the benches at -13 and -8.5, facing the track
+  v: 5.0,
+  width: 2.3, // m board face
+  height: 1.15,
+  y: 1.05, // m above the platform to the bottom of the face
+  range: 2.6, // m from the board face the player can read it
+  texture: { w: 1024, h: 512 },
+  poster: { w: 540, h: 756 }, // px of each cached poster canvas (the full-screen view shows these)
+  colors: { board: '#5a3c26', boardDark: '#3e2818', paper: '#ecdcb2', paperEdge: '#c9b07a', ink: '#2a1c10', pencil: 'rgba(52, 38, 26, 0.85)', red: '#8a2216' },
 }
 
 // --- Walking on the moving train (train/riding.js, train/deck.js) ------------------
@@ -382,6 +461,7 @@ export const AUDIO = {
     spout: { max: 1, cooldown: 0.3, gain: 0.7, pitch: 0.06 },
     splash: { max: 2, cooldown: 0.18, gain: 0.45, pitch: 0.12 },
     seat: { max: 1, cooldown: 0.35, gain: 0.35, pitch: 0.1 },
+    paper: { max: 1, cooldown: 0.12, gain: 0.5, pitch: 0.08, bus: 'interface' }, // Wanted posters open, close, turn
   },
   // Cab loops (gain 0 when idle): positioned at the engine.
   loops: { whistle: 0.75, safety: 0.55, squeal: 0.4, hiss: 0.35, roar: 0.45 },

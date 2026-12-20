@@ -1,9 +1,13 @@
-import { BoxGeometry, Color, CylinderGeometry, DynamicDrawUsage, InstancedMesh, MeshStandardMaterial, SphereGeometry } from 'three'
+import { BoxGeometry, Color, CylinderGeometry, DynamicDrawUsage, InstancedBufferAttribute, InstancedMesh, MeshStandardMaterial, SphereGeometry, Vector2 } from 'three'
+import { createFaceAtlas } from './faces.js'
 import { SLOTS, TYPES } from './look.js'
 
-// The whole crowd in five draw calls (plus three shadow casters): one
-// InstancedMesh per part shape, every passenger owning a fixed block of slots
-// in each (look.js SLOTS). A slot a passenger does not use, or a detail part
+// The whole crowd in five draw calls (plus three shadow casters) and two
+// materials: one InstancedMesh per part shape, every passenger owning a fixed
+// block of slots in each (look.js SLOTS). The heads use the second material,
+// which paints each passenger's face from the shared face atlas (faces.js): a
+// per-instance `faceCell` attribute picks the cell, the front of the sphere is
+// projected onto it and the painting is laid over the skin colour. A slot a passenger does not use, or a detail part
 // faded out by distance, gets a zero matrix (nothing is rasterised). Colours
 // are set once when a passenger is dressed. Matrices are written straight into
 // the instance buffers by the passengers' update.
@@ -15,8 +19,8 @@ export function createCrowd(scene, max) {
   const sets = {
     high: {
       box: new BoxGeometry(1, 1, 1),
-      head: new SphereGeometry(0.5, 14, 10),
-      ball: new SphereGeometry(0.5, 8, 5),
+      head: new SphereGeometry(0.5, 13, 9), // the face is painted, so the head needs few rings
+      ball: new SphereGeometry(0.5, 8, 4),
       cyl: new CylinderGeometry(0.42, 0.5, 1, 10),
       cone: new CylinderGeometry(0.24, 0.5, 1, 12, 1),
     },
@@ -31,9 +35,27 @@ export function createCrowd(scene, max) {
   const geos = sets.high
   let quality = 'high'
   const material = new MeshStandardMaterial({ roughness: 0.82, metalness: 0 })
+  const faces = createFaceAtlas(max)
+  const headMaterial = new MeshStandardMaterial({ roughness: 0.78, metalness: 0 })
+  const faceUniforms = { faceMap: { value: faces.texture }, cellSize: { value: new Vector2(...faces.cellSize) } }
+  headMaterial.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, faceUniforms)
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', 'attribute vec2 faceCell;\nuniform vec2 cellSize;\nvarying vec2 vFaceUv;\nvarying float vFront;\n#include <common>')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFaceUv = faceCell + (position.xy * 0.9 + 0.5) * cellSize;\nvFront = normal.z;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', 'uniform sampler2D faceMap;\nvarying vec2 vFaceUv;\nvarying float vFront;\n#include <common>')
+      .replace(
+        '#include <color_fragment>',
+        '#include <color_fragment>\n{\n  vec4 face = texture2D(faceMap, vFaceUv);\n  float m = smoothstep(0.02, 0.3, vFront);\n  diffuseColor.rgb = diffuseColor.rgb * (1.0 - face.a * m) + face.rgb * m;\n}',
+      )
+  }
+  const faceCell = new InstancedBufferAttribute(faces.cells, 2) // one head per passenger: instance i = cell i
+  sets.high.head.setAttribute('faceCell', faceCell)
+  sets.low.head.setAttribute('faceCell', faceCell)
   const meshes = {}
   for (const t of TYPES) {
-    const m = new InstancedMesh(geos[t], material, max * SLOTS[t])
+    const m = new InstancedMesh(geos[t], t === 'head' ? headMaterial : material, max * SLOTS[t])
     m.instanceMatrix.setUsage(DynamicDrawUsage)
     m.instanceMatrix.array.fill(0)
     m.setColorAt(0, new Color(1, 1, 1))
@@ -58,6 +80,12 @@ export function createCrowd(scene, max) {
   return {
     meshes,
     arrays,
+    faces,
+    // Recolours one part (dev: marking outlaws).
+    setColor(part, color) {
+      meshes[part.type].setColorAt(part.slot, col.set(color))
+      meshes[part.type].instanceColor.needsUpdate = true
+    },
     // Takes a free block for a passenger with these parts; returns its index or -1.
     alloc(parts) {
       let i = 0

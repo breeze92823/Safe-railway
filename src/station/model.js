@@ -1,4 +1,4 @@
-import { STATION } from '../config.js'
+import { STATION, WANTED } from '../config.js'
 import { mulberry32 } from '../textures.js'
 import { Kit } from './kit.js'
 
@@ -152,6 +152,22 @@ export function buildStation(towerU) {
   // Hitching rail on the sand behind the platform.
   for (const u of [P.u0 + 5, P.u0 + 8]) span(kit, u - 0.06, u + 0.06, P.v1 + 1.4, P.v1 + 1.52, -0.2, 1.05, C.leg)
   span(kit, P.u0 + 4.8, P.u0 + 8.2, P.v1 + 1.4, P.v1 + 1.52, 0.95, 1.07, C.leg)
+
+  // --- Wanted board: two posts and a dark backing facing the track (the poster face
+  // is a textured plane drawn by station/wanted.js just in front of the backing) ---
+  {
+    const W = WANTED
+    const hw = W.width / 2 + 0.12
+    const y0 = top + W.y - 0.1
+    const y1 = top + W.y + W.height + 0.12
+    for (const s of [-1, 1]) {
+      span(kit, W.u + s * hw - 0.07, W.u + s * hw + 0.07, W.v - 0.07, W.v + 0.07, top - 0.1, y1 + 0.22, C.leg)
+      solid(W.u + s * hw - 0.09, W.u + s * hw + 0.09, W.v - 0.09, W.v + 0.09, top, y1 + 0.2)
+    }
+    span(kit, W.u - hw, W.u + hw, W.v - 0.03, W.v + 0.04, y0, y1, C.roofDark) // backing
+    span(kit, W.u - hw - 0.1, W.u + hw + 0.1, W.v - 0.2, W.v + 0.06, y1 + 0.02, y1 + 0.1, C.roof) // little roof
+    span(kit, W.u - hw, W.u + hw, W.v - 0.09, W.v - 0.02, y0 - 0.06, y0, C.trim) // ledge
+  }
 
   // --- The board at the head of the platform, facing the arriving train ---
   const hU = P.u1 + 3

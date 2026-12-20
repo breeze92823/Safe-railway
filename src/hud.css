@@ -478,3 +478,162 @@
 body.in-cab .touch-cluster {
   display: none;
 }
+
+/* The Wanted board's touch button (same spot as the chain button; they never show together). */
+.climb.read {
+  background: rgba(110, 40, 26, 0.7);
+}
+.climb.read:active {
+  background: rgba(226, 176, 78, 0.85);
+}
+
+/* --- Wanted posters, full screen (station/wanted.js) --- */
+.wanted {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 8px;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) env(safe-area-inset-right, 0px) calc(env(safe-area-inset-bottom, 0px) + 10px) env(safe-area-inset-left, 0px);
+  background: radial-gradient(ellipse at center, rgba(58, 36, 20, 0.9), rgba(16, 10, 6, 0.95));
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: #f3e2b8;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.18s ease-out;
+  --poster-h: min(calc(100dvh - 150px), calc((100vw - 40px) * 1.4), 860px);
+}
+.wanted.hidden {
+  display: none;
+}
+.wanted.opening {
+  opacity: 0;
+}
+.wanted.opening .wanted-poster {
+  transform: translateY(24px) scale(0.96);
+}
+.wanted-top {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 12px;
+  padding: 0 64px;
+  font-weight: 700;
+  font-size: clamp(16px, 4.4vmin, 24px);
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.6);
+}
+.wanted-count {
+  font-weight: 500;
+  opacity: 0.75;
+  font-size: 0.8em;
+}
+.wanted-track {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  padding: 4px max(20px, calc(50vw - var(--poster-h) / 2.8));
+}
+.wanted-track::-webkit-scrollbar {
+  display: none;
+}
+.wanted-poster {
+  flex: none;
+  height: var(--poster-h);
+  width: auto;
+  aspect-ratio: 540 / 756;
+  scroll-snap-align: center;
+  border-radius: 3px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  transition: transform 0.22s ease-out;
+}
+.wanted-btn {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  padding: 0;
+  border: 2px solid rgba(243, 226, 184, 0.55);
+  border-radius: 50%;
+  background: rgba(40, 24, 14, 0.75);
+  color: #f3e2b8;
+  font: 700 30px/1 'Fredoka', system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.wanted-btn:active {
+  background: rgba(226, 176, 78, 0.9);
+  color: #2a1a10;
+}
+.wanted-close {
+  top: calc(env(safe-area-inset-top, 0px) + 8px);
+  right: calc(env(safe-area-inset-right, 0px) + 10px);
+  font-size: 22px;
+}
+.wanted-prev,
+.wanted-next {
+  top: 50%;
+  margin-top: -26px;
+}
+.wanted-prev {
+  left: calc(env(safe-area-inset-left, 0px) + 8px);
+}
+.wanted-next {
+  right: calc(env(safe-area-inset-right, 0px) + 8px);
+}
+.wanted-hint {
+  text-align: center;
+  font-size: 13px;
+  opacity: 0.7;
+}
+.wanted-hint kbd {
+  padding: 0 5px;
+  border: 1px solid rgba(243, 226, 184, 0.5);
+  border-radius: 4px;
+  font: inherit;
+}
+.touch-ui .wanted-hint {
+  display: none;
+}
+/* Short landscape phones: no title row, the posters use the full height. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .wanted {
+    --poster-h: min(calc(100dvh - 24px), 860px);
+    gap: 0;
+  }
+  .wanted-top,
+  .wanted-hint {
+    display: none;
+  }
+}
+/* Narrow portrait: the arrows sit under the poster instead of over its edges. */
+@media (orientation: portrait) and (max-width: 560px) {
+  .wanted {
+    --poster-h: min(calc(100dvh - 190px), calc((100vw - 28px) * 1.4));
+    justify-content: flex-start;
+    padding-top: calc(env(safe-area-inset-top, 0px) + 66px);
+  }
+  .wanted-prev,
+  .wanted-next {
+    top: auto;
+    margin-top: 0;
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 18px);
+  }
+  .wanted-prev {
+    left: calc(50% - 76px);
+  }
+  .wanted-next {
+    right: calc(50% - 76px);
+  }
+}

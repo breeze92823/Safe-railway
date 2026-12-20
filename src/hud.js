@@ -134,6 +134,7 @@ export function createHud(actions) {
   // --- Prompt, keys, crosshair ---
   const prompt = el('div', 'prompt hidden', root)
   const prompt2 = el('div', 'prompt second hidden', root)
+  const prompt3 = el('div', 'prompt second hidden', root)
   const keys = el(
     'div',
     'keys hidden',
@@ -161,6 +162,7 @@ export function createHud(actions) {
   // --- Touch: context button and cab panel ---
   const climb = holdButton(root, 'climb hidden', '', () => actions.board())
   const pull = holdButton(root, 'climb pull hidden', '', () => actions.pullDown(), () => actions.pullUp())
+  const read = holdButton(root, 'climb pull read hidden', '', () => actions.read())
   const panel = el('div', 'cab-panel', root)
   const throttle = slider(panel, 'throttle', 'THR', -0.35, 1, (v) => actions.throttle(v))
   const brake = slider(panel, 'brake', 'BRK', 0, 1, (v) => actions.brake(v))
@@ -172,7 +174,7 @@ export function createHud(actions) {
   holdButton(grid, 'leave', 'LEAVE', () => actions.leave())
 
   // Last-shown values, so the DOM is only touched on change.
-  const last = { pull: null, fill: -1, echo: '', echoP: -1, riding: null, prompt: null, hover: null, cross: null, ring: -2, sweet: null, door: null, valve: null, whistle: null, rows: {}, patch: null }
+  const last = { read: null, pull: null, fill: -1, echo: '', echoP: -1, riding: null, prompt: null, hover: null, cross: null, ring: -2, sweet: null, door: null, valve: null, whistle: null, rows: {}, patch: null }
 
   function setRow(k, text, low) {
     if (last.rows[k] === text) return
@@ -212,6 +214,17 @@ export function createHud(actions) {
         prompt2.innerHTML = html
         pull.textContent = label
       } else actions.pullUp()
+    },
+    // A tap-to-use context action (read the Wanted board): desktop prompt + touch button.
+    setRead(html, label = '') {
+      if (last.read === html) return
+      last.read = html
+      show(prompt3, !!html)
+      show(read, !!html)
+      if (html) {
+        prompt3.innerHTML = html
+        read.textContent = label
+      }
     },
     // zone: boiler zone or null to hide. p: pressure 0..1.
     setEcho(zone, p) {

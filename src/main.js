@@ -28,6 +28,7 @@ import { createTower } from './station/tower.js'
 import { createStationAudio } from './audio/stationAudio.js'
 import { createPassengers } from './passengers/passengers.js'
 import { createHud } from './hud.js'
+import { createWanted } from './station/wanted.js'
 import { createPerf } from './perf.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
@@ -156,6 +157,7 @@ const hud = createHud({
   valve: () => cab.toggleValve(),
   pullDown: () => tower?.pullDown(),
   pullUp: () => tower?.pullUp(),
+  read: () => wanted?.read(),
 })
 riding = createRiding({ train, terrain, scene, hud, sfx, groundAt: stations.groundAt })
 const riderAudio = createRiderAudio({ particles, train })
@@ -168,6 +170,9 @@ const quality = () => Math.max(0, Math.min(1, (particles.scale - 0.35) / 0.65)) 
 let tower = null
 tower = createTower({ scene, stations, train, riding, hud, particles, sfx: stationAudio, quality })
 const passengers = createPassengers({ scene, stations, train, riding, camera, sfx: stationAudio, hud, quality })
+// --- Wanted board (Phase 5): posters of this station's outlaws; E or READ POSTERS opens them ---
+const wanted = createWanted({ scene, stations, hud, sfx: stationAudio })
+onKey('KeyE', () => wanted.read())
 const SM = STATION.music
 let stationMusic = false
 
@@ -231,6 +236,9 @@ if (import.meta.env.DEV || DEV_MODE) {
   onKey('KeyK', () => train.engineSim.refill())
   onKey('KeyO', () => train.engineSim.setPressure(0.6))
   onKey('KeyL', () => stations.placeAhead(train.s - TRAIN.cab.z))
+  // U: paint the outlaws' coats red (to check the posters against the crowd).
+  let marked = false
+  onKey('KeyU', () => passengers.markOutlaws((marked = !marked)))
 }
 installTouch({ day: () => lighting.toggleDayNight(), respawn })
 
@@ -267,6 +275,7 @@ renderer.setAnimationLoop(() => {
   stations.update(dt, train.s, train.speed)
   tower.update(dt, night)
   passengers.update(dt)
+  wanted.update()
   player.offSurface = player.riding || stations.groundAt(player.position.x, player.position.z) < player.position.y - 0.3 ? 'sand' : 'wood'
   hud.update(dt)
 
@@ -344,5 +353,5 @@ if (import.meta.env.DEV) {
     const pitch = -Math.atan2(b.y - eye, Math.hypot(b.x - a.x, b.z - a.z)) // + looks down
     inputState.look.dy += (pitch - getPitch()) / (CAMERA.lookSensitivity * getCameraSensitivity())
   }
-  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, sim: train.sim, engineSim: train.engineSim }
+  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, sim: train.sim, engineSim: train.engineSim }
 }

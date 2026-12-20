@@ -1,9 +1,10 @@
 import { Matrix4, Vector3 } from 'three'
-import { AUDIO, PASSENGERS, STATION } from '../config.js'
+import { AUDIO, DISGUISE, OUTLAWS, PASSENGERS, STATION } from '../config.js'
 import { onRebase } from '../origin.js'
 import { player } from '../player.js'
 import { mulberry32 } from '../textures.js'
 import { createCrowd } from './crowd.js'
+import { makeOutlaw, shareTraits } from './character.js'
 import { BONE, makeLook, partsFor } from './look.js'
 import { mulAffine, newBones, newPose, partMatrix, poseBones } from './rig.js'
 
@@ -98,6 +99,11 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       lastYaw: 0,
       waitT: 0,
       asideT: 0,
+      talkT: 3 + rand() * 10,
+      talkFor: 0,
+      greetT: 0,
+      limpSide: 1, // a faked limp's current side
+      limpStrides: 6,
       squeeze: 0,
       fadeFace: 0,
       fadeMid: 0,
@@ -122,7 +128,10 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     p.parts = partsFor(look)
     p.idx = crowd.alloc(p.parts)
     if (p.idx < 0) return null
+    crowd.faces.paint(p.idx, look) // the face is painted once, into this slot's atlas cell
     p.alive = true
+    p.limpSide = look.face.limp === 'R' ? -1 : 1
+    p.limpStrides = DISGUISE.limpSwitch[0] + Math.floor(rand() * (DISGUISE.limpSwitch[1] - DISGUISE.limpSwitch[0] + 1))
     p.local = new Float32Array(p.parts.length * 16)
     p.pose = newPose()
     p.pose.shift = rand() * 6
@@ -381,17 +390,36 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     populate(st)
   })
 
+  // A station's crowd: its outlaws first (2-4, all but maybe one in disguise), then
+  // honest travellers, some of whom share a trait or two with a poster.
   function populate(st) {
-    const n = PG.waiting[0] + Math.floor(rand() * (PG.waiting[1] - PG.waiting[0] + 1))
-    for (let i = 0; i < n; i++) {
-      const p = spawn(makeLook(rand))
-      if (!p) return
+    const k = OUTLAWS.perStation[0] + Math.floor(rand() * (OUTLAWS.perStation[1] - OUTLAWS.perStation[0] + 1))
+    const kinds = DISGUISE.kinds.slice()
+    const outlaws = []
+    for (let i = 0; i < k; i++) {
+      const kind = i === 0 && rand() < OUTLAWS.plain ? 'plain' : kinds.splice(Math.floor(rand() * kinds.length), 1)[0]
+      outlaws.push(makeOutlaw(rand, kind))
+    }
+    const n = k + PG.waiting[0] + Math.floor(rand() * (PG.waiting[1] - PG.waiting[0] + 1)) // honest travellers on top of the outlaws
+    st.outlaws = []
+    // Outlaws spawn first, so a full pool never leaves a poster without its passenger;
+    // where each one waits is random (freeSpot), so they are spread through the crowd.
+    const looks = outlaws.slice()
+    for (let i = k; i < n; i++) {
+      const c = makeLook(rand)
+      looks.push(rand() < OUTLAWS.lookalike ? shareTraits(c, outlaws[Math.floor(rand() * k)], rand) : c)
+    }
+    for (const look of looks) {
+      const p = spawn(look)
+      if (!p) continue
+      if (look.outlaw) st.outlaws.push(look)
       p.space = 'st'
       p.st = st
       const s = freeSpot(p)
       if (!s) {
         kill(p)
-        return
+        if (look.outlaw) st.outlaws.pop()
+        continue
       }
       p.x = s.sit ? s.v - 0.45 : s.v
       p.z = s.u
@@ -879,10 +907,34 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     const stride = 0.62 * p.look.scale
     const before = Math.floor(pose.phase / Math.PI)
     pose.phase += (p.speed * dt * Math.PI) / stride
-    if (Math.floor(pose.phase / Math.PI) !== before && pose.walk > 0.3 && full && p.dist < PG.step.range) {
-      const metal = p.space === 'car' && Math.abs(p.z) > HALF
-      sfx.play(metal ? 'pstep_metal' : 'pstep_wood', worldPos(p, 0, w3), { gain: 0.8 })
+    if (Math.floor(pose.phase / Math.PI) !== before) {
+      if (pose.walk > 0.3 && full && p.dist < PG.step.range) {
+        const metal = p.space === 'car' && Math.abs(p.z) > HALF
+        sfx.play(metal ? 'pstep_metal' : 'pstep_wood', worldPos(p, 0, w3), { gain: p.look.items.heavyBoots ? 1.15 : 0.8 })
+      }
+      // A faked limp forgets which leg it was after a few strides.
+      if (p.look.limpSwitch && pose.walk > 0.3 && --p.limpStrides <= 0) {
+        p.limpSide = -p.limpSide
+        p.limpStrides = DISGUISE.limpSwitch[0] + Math.floor(rand() * (DISGUISE.limpSwitch[1] - DISGUISE.limpSwitch[0] + 1))
+      }
     }
+    const limpGoal = p.look.face.limp ? p.limpSide * (p.look.limpSwitch ? 1 : 0.85) : 0
+    pose.limp += (limpGoal - pose.limp) * Math.min(1, dt * 2.5)
+    // Talking: idle chatter now and then; full rigs greet a player who walks up.
+    const TK = PG.talk
+    p.talkT -= dt
+    p.greetT -= dt
+    if (p.talkFor <= 0 && p.talkT <= 0 && (p.state === 'idle' || p.state === 'seated' || p.state === 'queue')) {
+      p.talkFor = TK.time[0] + rand() * (TK.time[1] - TK.time[0])
+      p.talkT = TK.every[0] + rand() * (TK.every[1] - TK.every[0])
+    }
+    if (full && p.greetT <= 0 && p.dist < TK.greet && pose.walk < 0.3) {
+      p.talkFor = Math.max(p.talkFor, 1.3)
+      p.greetT = TK.greetGap
+    }
+    p.talkFor -= dt
+    const talking = p.talkFor > 0 ? 0.55 + 0.45 * Math.sin(pose.breath * 7.3 + p.id) * Math.sin(pose.breath * 3.1) : 0
+    pose.talk += (Math.max(0, talking) - pose.talk) * Math.min(1, dt * 14)
     // Head: look at the player when close (full rigs), else look around now and then.
     p.lookT -= dt
     if (p.lookT <= 0) {
@@ -971,8 +1023,15 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       let fade = part.lod === 2 ? p.fadeFace : part.lod === 1 ? p.fadeMid : 1
       let sy = 1
       if (part.tag === 'eye') sy = 1 - pose.blink * 0.85
+      else if (part.tag === 'mouth') {
+        // The gap opens when they talk. Closed, it is scaled away on every axis: a box
+        // flat in one axis only would get NaN normals (and bloom spreads NaN everywhere).
+        sy = Math.max(0.05, pose.talk)
+        if (pose.talk < 0.05) fade = 0
+      }
+      else if (part.tag === 'tooth') fade *= smooth((pose.talk - 0.15) / 0.3) // the gold glints only with the mouth open
       else if (part.tag === 'watch') fade *= pose.watch
-      else if (part.tag === 'bag') fade *= 1 - smooth((pose.sit - 0.35) / 0.35) // set down while sitting
+      else if (part.tag === 'bag' || part.tag === 'cane') fade *= 1 - smooth((pose.sit - 0.35) / 0.35) // set down while sitting
       const out = arr ?? crowd.arrays[part.type]
       partMatrix(p.bones[part.bone], part, fade < 0.02 ? 0 : fade, sy, out, arr ? i * 16 : part.slot * 16)
     }
@@ -1053,6 +1112,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       if (p.space === 'car') writeCar(p)
     }
     crowd.touch()
+    crowd.faces.flush()
 
     // Crowd murmur and the all-aboard bell.
     murTimer -= dt
@@ -1103,6 +1163,46 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
         p.ci = coaches[p.seat.k]
         p.y = FL
         beginSit(p, p.seat.side * SEAT_X, FL, rowZ(p.seat.row) + 0.06, Math.PI, true)
+      }
+    },
+    // Dev: the outlaws alive, with what they wear and where they are.
+    outlaws() {
+      return pool
+        .filter((p) => p.alive && p.look.outlaw)
+        .map((p) => ({ name: p.look.outlaw.name, kind: p.look.outlaw.kind, traits: p.look.outlaw.traits, state: p.state, space: p.space, u: +p.z.toFixed(1), v: +p.x.toFixed(1), station: p.st?.name }))
+    },
+    // Dev: one outlaw of every disguise (and one plain) in a row on the current platform,
+    // facing the track, u = -42 + 2.2 i at v = 3.2 (to check every tell up close).
+    showcase(seed = 7) {
+      const r = mulberry32(seed)
+      const st = stations.current
+      for (const p of pool) if (p.alive && p.space === 'st' && p.st === st) kill(p)
+      spotUsed[st.id].fill(-1)
+      const kinds = ['plain', ...DISGUISE.kinds]
+      kinds.forEach((kind, i) => {
+        const p = spawn(makeOutlaw(r, kind))
+        if (!p) return
+        p.space = 'st'
+        p.st = st
+        p.x = 3.2
+        p.z = -42 + i * 2.2
+        p.y = STP.top
+        p.yaw = -Math.PI / 2
+        p.state = 'idle'
+      })
+      return kinds.map((k, i) => `${k} u=${(-42 + i * 2.2).toFixed(1)}`)
+    },
+    // Dev: walk a station passenger (pool index) du m along the platform and back to idle.
+    walk(i, du) {
+      const p = pool[i]
+      if (p?.alive && p.space === 'st') go(p, [p.x, p.z + du], 'idle')
+    },
+    // Dev: paints the outlaws' coats red (or back), to check the posters against the crowd.
+    markOutlaws(on) {
+      for (const p of pool) {
+        if (!p.alive || !p.look.outlaw) continue
+        const torso = p.parts.find((q) => q.tag === 'torso')
+        if (torso) crowd.setColor(torso, on ? '#ff2a1a' : torso.color)
       }
     },
     // Dev: a summary of who is doing what.

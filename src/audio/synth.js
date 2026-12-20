@@ -554,6 +554,33 @@ export function rustle(sr, variant) {
   return normalize(d, 0.6)
 }
 
+// Paper (Wanted posters): a dry rustle with a few crisp crackles. Variant 0 = lift
+// (open), 1 = set down (close), 2+ = a page turn.
+export function paper(sr, variant) {
+  const rand = mulberry32(2400 + variant)
+  const dur = variant === 0 ? 0.34 : variant === 1 ? 0.26 : 0.2
+  const len = Math.floor(sr * dur)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 3200 + variant * 500, 0.7)
+  biquad(d, sr, 'highpass', 1200, 0.7)
+  // Envelope: a swell (open) or a quick slap (close), with grainy amplitude.
+  let grain = 1
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    if (i % 64 === 0) grain = 0.45 + rand() * 0.55
+    const env = variant === 1 ? Math.min(1, t / 0.008) * Math.exp(-t / 0.07) : Math.sin(Math.PI * Math.min(1, t / dur)) ** 1.5
+    d[i] *= env * grain
+  }
+  // Crackles: short bright clicks.
+  for (let k = 0; k < 7; k++) {
+    const at = Math.floor(rand() * (len - 400))
+    const amp = 0.6 + rand() * 0.8
+    for (let i = 0; i < 300; i++) d[at + i] += (rand() * 2 - 1) * amp * Math.exp(-i / 50)
+  }
+  biquad(d, sr, 'highpass', 900, 0.7)
+  return normalize(d, 0.55)
+}
+
 // Roof wind loop: rushing air with flutter and gusts (one channel; call twice for stereo).
 export function roofWindLoop(sr, variant) {
   const rand = mulberry32(2000 + variant)

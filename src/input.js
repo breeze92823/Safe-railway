@@ -64,6 +64,14 @@ export function setTouchMove(x, z) {
   recomputeMove()
 }
 
+// Lets go of every held key and the stick (a full-screen view opened: nothing keeps walking).
+export function releaseKeys() {
+  held.clear()
+  touch.x = touch.z = 0
+  touch.sprint = false
+  recomputeMove()
+}
+
 export function setTouchSprint(on) {
   touch.sprint = on
   recomputeMove()
