@@ -128,7 +128,16 @@ export function setSpeed(speed) {
 export function setFight(on) {
   fight = on
   setLayer('drums', on)
-  setLayer('brass', on)
+  setLayer('brass', on && !bossOn)
+}
+// Phase 17b: the gang boss's own theme. A heavy half-time pulse of toms, a low brass pedal and a rising four-note motif every fourth bar,
+// built from the same samples as the attack (no extra rendering), in the same key and tempo, on the bar line. The attack's brass stabs
+// step aside while it plays so the two never fight; the drums carry on under it.
+let bossOn = false
+export function setBoss(on) {
+  bossOn = on
+  setLayer('boss', on)
+  setLayer('brass', fight && !on)
 }
 
 function scheduleBeat(t) {
@@ -183,11 +192,16 @@ function canyonParts(bar, inBar, t, beatDur, layer, chord) {
 // Phase 16d: night, rain and snow thin and colour the travel layer (same tempo, key, progression): a low sustained note at night,
 // light high drops in rain, a slow high chime in snow. The layer's own level stays the player's music volume.
 let weatherNow = 0
+let tunnelNow = false
+export function setTunnel(on) {
+  tunnelNow = !!on
+}
 export function setWeather(w) {
   weatherNow = w | 0
 }
 function weatherParts(bar, inBar, t, beatDur, layer, chord) {
   const tones = chord.tones
+  if (tunnelNow && inBar === 0) note(notes.bass.get(chord.root), layer, t, 0.5) // Phase 17b: inside a tunnel a low pedal rings under the line
   if (weatherNow === 1) {
     if (inBar === 0 || inBar === 2) note(notes.pick.get(tones[(bar + inBar) % tones.length]), layer, t + beatDur * 0.5, 0.13)
   } else if (weatherNow === 2) {
@@ -199,7 +213,7 @@ function weatherParts(bar, inBar, t, beatDur, layer, chord) {
 function travelParts(bar, inBar, t, beatDur, layer) {
   const prog = MUSIC.progression
   const chord = prog[bar % prog.length]
-  if (weatherNow) weatherParts(bar, inBar, t, beatDur, layer, chord)
+  if (weatherNow || tunnelNow) weatherParts(bar, inBar, t, beatDur, layer, chord)
   if (variant !== 'desert') return canyonParts(bar, inBar, t, beatDur, layer, chord)
   const sh = notes.strum.get(chord.tones.join(','))
   // Boom-chick.
@@ -323,6 +337,25 @@ function brassParts(bar, inBar, t, beatDur, layer) {
   }
 }
 
+function bossParts(bar, inBar, t, beatDur, layer) {
+  if (!fightKit) return
+  const chord = MUSIC.progression[bar % MUSIC.progression.length]
+  const K = fightKit
+  const B = K.brass
+  const lowKey = `${chord.root + 12}:1.5`
+  note(K.tom[inBar & 1], layer, t, inBar === 0 ? 0.85 : 0.5) // a tom on every beat
+  if (inBar === 2) note(pickOf(K.kick), layer, t + beatDur * 0.5, 0.65)
+  if (inBar === 0) {
+    note(B.get(lowKey), layer, t, 0.55)
+    note(B.get(`${chord.tones[0]}:1.5`), layer, t, 0.3)
+  }
+  if (inBar === 2) note(B.get(`${chord.tones[1]}:0.5`), layer, t, 0.4)
+  if (bar % 4 === 3) {
+    const m = [chord.tones[0], chord.tones[1], chord.tones[2], chord.root + 12][inBar]
+    note(B.get(`${m}:0.5`), layer, t, 0.45) // the rising motif
+  }
+}
+
 // --- Arrival fanfare (Phase 9): a short brass figure over two bars, in on a bar line ---
 const fan = { start: -1, done: true }
 function fanfareParts(bar, inBar, t, beatDur) {
@@ -391,9 +424,11 @@ export function start() {
     addLayer('drums', MUSIC.drums.gain, drumParts)
     addLayer('brass', MUSIC.brass.gain, brassParts)
     addLayer('fanfare', MUSIC.fanfare.gain, fanfareParts)
+    addLayer('boss', MUSIC.boss.gain, bossParts)
+    if (pending.get('boss')) setLayer('boss', true)
     if (pending.get('fanfare') && !fan.done) setLayer('fanfare', true)
     if (pending.get('drums')) setLayer('drums', true)
-    if (pending.get('brass')) setLayer('brass', true)
+    if (pending.get('brass') && !bossOn) setLayer('brass', true)
   })
 }
 

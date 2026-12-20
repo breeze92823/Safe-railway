@@ -277,6 +277,7 @@ onRebase((dx, dz) => {
 // --- Audio ------------------------------------------------------------------------
 audio.install()
 music.start()
+lighting.onTunnel((k) => music.setTunnel(k > 0.5)) // Phase 17b
 const canyonAudio = createCanyonAudio()
 let canyonAudioOn = false
 let themedAudio = false
@@ -901,5 +902,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { freeCam, events, featureWorld, bossWorld, rivalWorld, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { audioStress: (o) => import('./dev/audioStress.js').then((m) => m.audioStress(o)), freeCam, events, featureWorld, bossWorld, rivalWorld, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

@@ -65,7 +65,7 @@ export function createBossWorld({ riders, director, run, hud, music, sfx, getRou
         show(true)
         stats.fights++
         hud.banner(BOSS.names[ev.gang] ?? 'A gang', `${BOSS.bosses[ev.boss] ?? 'Their boss'} is riding for the train`, 'bad', 3.2)
-        music?.request?.('brass', 'boss', true)
+        music?.setBoss?.(true)
         break
       }
       case 'bossHp':
@@ -87,7 +87,7 @@ export function createBossWorld({ riders, director, run, hud, music, sfx, getRou
         if (ev.id !== view.id) break
         view.on = false
         show(false)
-        music?.request?.('brass', 'boss', false)
+        music?.setBoss?.(false)
         const b = riders.boss
         if (ev.how === 'down') {
           stats.wins++

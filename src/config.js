@@ -1183,7 +1183,7 @@ export const AUDIO = {
     rustle: { max: 1, cooldown: 0.12, gain: 0.3, pitch: 0.1 },
     // Stations (station/, passengers/): passengers' steps never take the player's own step voices.
     pstep: { max: 2, cooldown: 0.09, gain: 0.3, pitch: 0.1 },
-    bell: { max: 1, cooldown: 2.5, gain: 0.7, pitch: 0.01 },
+    bell: { max: 1, cooldown: 2.5, gain: 0.7, pitch: 0.01, priority: 1 }, // the tunnel warning: a gameplay cue, never dropped, briefly ducks the music (Phase 17b)
     chain: { max: 1, cooldown: 0.35, gain: 0.55, pitch: 0.08 },
     spout: { max: 1, cooldown: 0.3, gain: 0.7, pitch: 0.06 },
     splash: { max: 2, cooldown: 0.18, gain: 0.45, pitch: 0.12 },
@@ -1222,11 +1222,11 @@ export const AUDIO = {
     bugle: { max: 1, cooldown: 3, gain: 0.75, pitch: 0, bus: 'interface', priority: 2 }, // bandits incoming
     // Special bandits and events (Phase 15, audio/eventAudio.js). Only `signal` (and the existing bugle) are alarms that duck; the rest are effects.
     signal: { max: 1, cooldown: 4, gain: 0.8, pitch: 0.01, bus: 'interface', priority: 2 }, // the dynamiter's whistle
-    blast: { max: 1, cooldown: 1.5, gain: 1, pitch: 0.04 },
+    blast: { max: 1, cooldown: 1.5, gain: 0.85, pitch: 0.04, priority: 1 }, // a danger cue: ducks the music, a touch under full so the limiter is not slammed (Phase 17b)
     pin: { max: 1, cooldown: 1, gain: 0.8, pitch: 0.05 },
     shed: { max: 1, cooldown: 3, gain: 0.9, pitch: 0.03 },
     lowing: { max: 2, cooldown: 0.6, gain: 0.7, pitch: 0.08 },
-    thunder: { max: 1, cooldown: 8, gain: 0.8, pitch: 0.03, bus: 'ambience' },
+    thunder: { max: 1, cooldown: 8, gain: 0.7, pitch: 0.06, bus: 'ambience' },
     shout: { max: 1, cooldown: 2, gain: 0.8, pitch: 0.05, bus: 'voice', priority: 1 }, // "Bandits!"
     // Lasso, falling, shoving (Phase 8, audio/lassoAudio.js). 3D, stereo on Low.
     whirl: { max: 1, cooldown: 0.1, gain: 0.5, pitch: 0.04 }, // one lap of the loop overhead (pitch follows the swing rate)
@@ -1276,6 +1276,7 @@ export const MUSIC = {
   station: { gain: 0.5, guitar: 0.55, harmonica: 0.32 }, // fingerpicked guitar and harmonica at a station (replaces the travel layer)
   drums: { gain: 0.55 }, // bandit attack: kick, snare and toms on the beat clock
   brass: { gain: 0.4 }, // bandit attack: brass stabs on the chord tones
+  boss: { gain: 0.5 }, // the gang boss theme (Phase 17b): toms, a low brass pedal and a rising motif, same key and tempo
   fanfare: { gain: 0.7, bars: 2 }, // arrival: brass stabs and a rising line on the next bar line, two bars (Phase 9)
   fightBpm: 112, // attack tempo floor: the fight drives the beat even if the train is slow
   // Chord progression (one chord per bar): root note (MIDI) + chord tones.

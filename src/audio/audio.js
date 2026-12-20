@@ -287,6 +287,25 @@ export function voices() {
   return { active, remote, ducks: duckCount }
 }
 
+// Dev / tests (Phase 17b): every registered sound with its caps and how many of it sound now, and the group caps.
+export function inspect() {
+  const now = ctx ? ctx.currentTime : 0
+  const out = { total: 0, sounds: [], groups: {} }
+  for (const s of slots) if (s.end > now) out.total++
+  for (const [name, snd] of sounds) {
+    let active = 0
+    for (const s of slots) if (s.name === name && s.end > now) active++
+    out.sounds.push({ name, max: snd.max, group: snd.group, active, priority: snd.priority, bus: snd.bus, cooldown: snd.cooldown, gain: snd.gain })
+    if (snd.group) {
+      const g = (out.groups[snd.group] ??= { max: 0, active: 0 })
+      g.max = Math.max(g.max, snd.max)
+    }
+  }
+  for (const s of slots) if (s.end > now && s.group) out.groups[s.group].active++
+  return out
+}
+export const isRunningNow = () => !!ctx && ctx.state === 'running'
+
 // How many of another crew member's voices are sounding now (no allocation: the AI crew's cap reads it per event).
 export function remoteCount() {
   const now = ctx ? ctx.currentTime : 0
