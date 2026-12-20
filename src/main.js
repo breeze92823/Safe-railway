@@ -1,4 +1,4 @@
-import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
+import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
 import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, STATION, TRAIN, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { inputState, install as installInput, onKey } from './input.js'
@@ -28,6 +28,9 @@ import { createTower } from './station/tower.js'
 import { createStationAudio } from './audio/stationAudio.js'
 import { createPassengers } from './passengers/passengers.js'
 import { createHud } from './hud.js'
+import './run/run.css'
+import { createRun } from './run/run.js'
+import { createCashAudio } from './audio/cashAudio.js'
 import { createWanted } from './station/wanted.js'
 import { createInspection } from './inspect/inspection.js'
 import { createInspectAudio } from './audio/inspectAudio.js'
@@ -180,18 +183,25 @@ const riderAudio = createRiderAudio({ particles, train })
 cab = createCab({ train, camera, particles, hud, sfx, platforms: stations, riding })
 onWorldTap((x, y) => cab.tap(x, y))
 
+// --- A run (Phase 9): the cash box, coal bought at stops, the loan and the tow, the payout screen ---
+let passengers = null
+const quality = () => Math.max(0, Math.min(1, (particles.scale - 0.35) / 0.65)) // 0 on Low .. 1 on High
+const cashSfx = createCashAudio()
+const run = createRun({ stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers: () => passengers })
+onKey('KeyI', () => run.buyCoal())
+onKey('Digit0', () => run.takeLoan())
+
 // --- Stations (Phase 4): water tower, passengers, station sound and music ---
 const stationAudio = createStationAudio()
-const quality = () => Math.max(0, Math.min(1, (particles.scale - 0.35) / 0.65)) // 0 on Low .. 1 on High
 let tower = null
 tower = createTower({ scene, stations, train, riding, hud, particles, sfx: stationAudio, quality })
-const passengers = createPassengers({ scene, stations, train, riding, camera, sfx: stationAudio, hud, quality })
+passengers = createPassengers({ scene, stations, train, riding, camera, sfx: stationAudio, hud, quality })
 // --- Wanted board (Phase 5): posters of this station's outlaws; E or READ POSTERS opens them ---
 const wanted = createWanted({ scene, stations, hud, sfx: stationAudio })
 // --- Inspection (Phase 6): papers, the question, hat, beard, baggage; Board / Refuse / Arrest ---
 const inspectSfx = createInspectAudio()
 const gun = createGun({ camera, scene, particles, sfx: inspectSfx }) // the one revolver (inspection and fights)
-const inspection = createInspection({ scene, camera, renderer, lighting, canvas: renderer.domElement, stations, passengers, wanted, hud, particles, quality, train, gun, sfx: inspectSfx })
+const inspection = createInspection({ scene, camera, renderer, lighting, canvas: renderer.domElement, stations, passengers, wanted, hud, particles, quality, train, gun, run, sfx: inspectSfx })
 // --- Bandits (Phase 7): riders, the chase, the fight aboard, outlaws revealing themselves ---
 const banditSfx = createBanditAudio()
 const effects = createEffects({ scene, camera, particles, train, quality, sfx: banditSfx })
@@ -200,9 +210,17 @@ let reveal = null
 const folks = { raycast: (o, d, max) => reveal?.raycast(o, d, max) ?? null, hit: (f, d) => reveal?.hit(f, d) }
 const combat = createCombat({ camera, canvas: renderer.domElement, gun, riding, train, terrain, stations, effects, sfx: banditSfx, riders, folks, inspection })
 riders.setTarget(combat)
-const director = createDirector({ riders, combat, passengers, stations, train, effects, sfx: banditSfx, hud, music })
-reveal = createReveal({ passengers, stations, train, camera, combat, sfx: { play: (n, p, o) => (banditSfx.play(n, p, o) || inspectSfx.play(n, p, o)) }, hud, particles, arrest: inspection.arrest, director })
+const director = createDirector({ riders, combat, passengers, stations, train, effects, sfx: banditSfx, hud, music, run })
+reveal = createReveal({ passengers, stations, train, camera, combat, sfx: { play: (n, p, o) => (banditSfx.play(n, p, o) || inspectSfx.play(n, p, o)) }, hud, particles, arrest: inspection.arrest, director, run })
 reveal.setEffects(effects)
+// Money from the fight (Phase 9): $15 for every bandit dropped (shot, roped or shoved off; jumpers too), once each.
+const dropAt = new Vector3()
+riders.onDown((r) => {
+  if (r.paid) return
+  r.paid = true
+  run.banditDown(dropAt.set(r.x, r.y + 1, r.z))
+})
+passengers.onBoarded((p, at) => run.fare(p, at))
 // --- Lasso, falling off and getting back on, shoving, jumpers (Phase 8) ---
 const lassoSfx = createLassoAudio()
 const anySfx = { play: (n, p, o) => lassoSfx.play(n, p, o) || banditSfx.play(n, p, o) }
@@ -211,7 +229,7 @@ let recover = null
 let shove = null
 const lassoUi = createLassoUi({ toggle: () => lasso.toggle(), swingStart: () => lasso.swingStart(), swingEnd: () => lasso.swingEnd(), shove: () => shove.shove(), mash: () => recover.mash() })
 lasso = createLasso({ scene, camera, combat, riding, train, terrain, riders, particles, sfx: anySfx, quality, hud, ui: lassoUi, inspection })
-recover = createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui: lassoUi, sfx: lassoSfx, particles, quality, combat, groundAt: stations.groundAt })
+recover = createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui: lassoUi, sfx: lassoSfx, particles, quality, combat, groundAt: stations.groundAt, run })
 const jumpers = createJumpers({ riders, train, camera, passengers, reveal, director, combat, riding, sfx: anySfx, sfxStep: sfx, particles, hud, quality })
 shove = createShove({ camera, riding, train, jumpers, combat, inspection, ui: lassoUi, sfx: lassoSfx, particles, lasso, recover })
 function respawnPlayer() {
@@ -278,8 +296,8 @@ onKey('KeyN', () => lighting.toggleDayNight())
 onKey('KeyR', () => respawnPlayer())
 onKey('KeyT', () => respawnPlayer())
 if (import.meta.env.DEV || DEV_MODE) {
-  // Dev: K refill coal and water, O pressure to the green, L next station just ahead.
-  onKey('KeyK', () => train.engineSim.refill())
+  // Dev: K buys coal from the cash box anywhere (a free refill: __game.engineSim.refill()), O pressure to the green, L next station just ahead.
+  onKey('KeyK', () => run.buyCoal(true))
   onKey('KeyO', () => train.engineSim.setPressure(0.6))
   onKey('KeyL', () => stations.placeAhead(train.s - TRAIN.cab.z))
   // U: paint the outlaws' coats red (to check the posters against the crowd).
@@ -328,6 +346,7 @@ renderer.setAnimationLoop(() => {
   inspection.update(dt)
   reveal.update(dt)
   director.update(dt)
+  run.update(realDt) // the cash box and the run's flow (not slowed by hit-stop)
   jumpers.update(dt)
   riders.update(dt)
   combat.update(dt)
@@ -418,5 +437,5 @@ if (import.meta.env.DEV) {
     const pitch = -Math.atan2(b.y - eye, Math.hypot(b.x - a.x, b.z - a.z)) // + looks down
     inputState.look.dy += (pitch - getPitch()) / (CAMERA.lookSensitivity * getCameraSensitivity())
   }
-  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

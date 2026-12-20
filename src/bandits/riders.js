@@ -141,6 +141,7 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     h.fade = 1
     h.yaw = Math.PI - place(h)
     r.alive = true
+    r.paid = false // the $15 for dropping him is paid once (Phase 9)
     r.horse = h
     r.mount = true
     r.jumper = false

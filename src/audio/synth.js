@@ -355,6 +355,52 @@ export function chime(sr) {
   return normalize(d, 0.7)
 }
 
+// --- Money (Phase 9, interface bus) --------------------------------------------------------
+// One coin tick: a bright two-partial ping with a tiny click; the variant nudges the pitch.
+export function coin(sr, v) {
+  const len = Math.floor(sr * 0.32)
+  const d = new Float32Array(len)
+  const f = 1760 * (1 + v * 0.045)
+  partial(d, sr, 0, f, 0.05, 0.5)
+  partial(d, sr, 0, f * 1.505, 0.035, 0.28)
+  partial(d, sr, 0, f * 2.76, 0.02, 0.12)
+  partial(d, sr, 0, 5200, 0.004, 0.25)
+  return normalize(d, 0.6)
+}
+// A bounty jingle: a handful of coins tumbling, rising.
+export function coins(sr) {
+  const len = Math.floor(sr * 0.9)
+  const d = new Float32Array(len)
+  const at = [0, 0.07, 0.13, 0.2, 0.26, 0.34]
+  at.forEach((t, i) => {
+    const f = 1568 * (1 + i * 0.09)
+    partial(d, sr, t, f, 0.07, 0.4)
+    partial(d, sr, t, f * 1.5, 0.05, 0.2)
+  })
+  return normalize(d, 0.65)
+}
+// Money out: a dull two-note drop (a thud and a low bell) so a loss never sounds like a gain.
+export function cashLoss(sr) {
+  const len = Math.floor(sr * 0.55)
+  const d = new Float32Array(len)
+  partial(d, sr, 0, 196, 0.1, 0.6)
+  partial(d, sr, 0.09, 147, 0.14, 0.55)
+  partial(d, sr, 0, 392, 0.04, 0.2)
+  return normalize(d, 0.6)
+}
+// The payout bell: the till rings, then a long shimmer.
+export function kaching(sr) {
+  const len = Math.floor(sr * 1.6)
+  const d = new Float32Array(len)
+  for (const [at, f] of [[0, 2093], [0.09, 2637]]) {
+    partial(d, sr, at, f, 0.25, 0.45)
+    partial(d, sr, at, f * 2.4, 0.12, 0.18)
+  }
+  partial(d, sr, 0.1, 1046.5, 0.5, 0.3)
+  partial(d, sr, 0.1, 3136, 0.45, 0.16)
+  return normalize(d, 0.7)
+}
+
 // Soft UI click.
 export function click(sr) {
   const len = Math.floor(sr * 0.05)

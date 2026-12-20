@@ -1,0 +1,185 @@
+import { ECONOMY } from '../config.js'
+
+// The cash box and the run's books (Phase 9). No drawing, no browser: plain numbers, so the
+// arithmetic can be tested alone (scripts/economy-test.mjs) and the result object saved in
+// Phase 10. Everything is whole dollars. The cash box never goes below $0.
+//
+//   float + fares + bounties + bandits - penalties - coal - water (+ tow) = cash box
+//   cash box + completion bonus - loan repaid (principal + 25%) = net crew payout
+//   net = 70% team pool + 30% personal bonuses (split by each player's tally; solo gets both)
+
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
+const KINDS = ['fares', 'bounties', 'bandits', 'wrongArrest', 'robbed', 'leftBehind', 'tow', 'coal', 'water']
+
+export function createEconomy({ cfg = ECONOMY, route = cfg.routes[0], random = Math.random, players = 1 } = {}) {
+  const ledger = {}
+  const tally = new Float64Array(Math.max(1, players)) // per-player bonus points (co-op: Phase 13/14)
+  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0 }
+  const s = { cash: 0, loan: 0, rep: 0, time: 0 }
+  const listeners = []
+  const perShovel = route.coalPerLeg / route.shovelsPerLeg
+
+  function reset() {
+    for (const k of KINDS) ledger[k] = 0
+    for (const k in counts) counts[k] = 0
+    tally.fill(0)
+    s.cash = route.float
+    s.loan = 0
+    s.rep = cfg.reputation
+    s.time = 0
+  }
+  reset()
+
+  // Tell whoever listens (the readout, the pops): kind, signed amount, who earned it.
+  function emit(kind, amount, player) {
+    for (const fn of listeners) fn(kind, amount, player)
+  }
+
+  function gain(kind, amount, player = 0) {
+    amount = Math.round(amount)
+    if (amount <= 0) return 0
+    ledger[kind] += amount
+    s.cash += amount
+    if (kind === 'bounties' || kind === 'bandits') tally[player] += amount
+    emit(kind, amount, player)
+    return amount
+  }
+  // A penalty or a bill: whatever the cash box can cover, never below $0. Returns what was taken.
+  function take(kind, amount, player = 0) {
+    amount = Math.min(s.cash, Math.max(0, Math.round(amount)))
+    if (amount <= 0) return 0
+    ledger[kind] += amount
+    s.cash -= amount
+    emit(kind, -amount, player)
+    return amount
+  }
+
+  return {
+    route,
+    ledger,
+    counts,
+    tally,
+    state: s,
+    perShovel,
+    reset,
+    onChange: (fn) => listeners.push(fn),
+    get cash() {
+      return s.cash
+    },
+    get loanOwed() {
+      return s.loan
+    },
+    get rep() {
+      return s.rep
+    },
+
+    fare: (n = 1) => (counts.fares += n, gain('fares', route.fare * n)),
+    // Arrest bounty by poster tier (0 = lowest this route pays).
+    bounty(tier = 0) {
+      counts.bounties++
+      const t = route.bountyTiers
+      return gain('bounties', t[clamp(Math.round(tier), 0, t.length - 1)])
+    },
+    banditDown(player = 0) {
+      counts.bandits++
+      return gain('bandits', cfg.banditDrop, player)
+    },
+    wrongArrest() {
+      counts.wrongArrest++
+      return take('wrongArrest', cfg.penalty.wrongArrest)
+    },
+    // An outlaw slipped through: takes a share of the cash box, up to the cap.
+    robbed() {
+      counts.robbed++
+      const [lo, hi] = cfg.penalty.robbery
+      return take('robbed', s.cash * (lo + random() * (hi - lo)))
+    },
+    leftBehind() {
+      counts.leftBehind++
+      return take('leftBehind', cfg.penalty.leftBehind)
+    },
+
+    // --- Coal and water: bought only from the cash box ---
+    coalQuote(coal, tender) {
+      const missing = Math.max(0, tender - coal)
+      const afford = Math.floor(s.cash / perShovel + 1e-9)
+      const shovels = Math.min(Math.floor(missing), afford)
+      return { missing: Math.floor(missing), shovels, cost: Math.ceil(shovels * perShovel - 1e-9), full: Math.ceil(Math.floor(missing) * perShovel - 1e-9) }
+    },
+    buyCoal(coal, tender) {
+      const q = this.coalQuote(coal, tender)
+      if (q.shovels <= 0) return 0
+      take('coal', q.cost)
+      return q.shovels
+    },
+    buyWater(missing) {
+      const cost = Math.round(cfg.waterPrice * missing)
+      if (cost <= 0) return true
+      if (s.cash < cost) return false
+      take('water', cost)
+      return true
+    },
+    // Coal on credit: one leg's worth (less what the tender can still hold), owed +25% at the payout.
+    canLoan(coal, tender) {
+      return counts.loans < cfg.loan.max && coal < cfg.loan.below && tender - coal >= 1 && s.cash < route.coalPerLeg
+    },
+    takeLoan(coal, tender) {
+      const shovels = Math.floor(Math.min(route.shovelsPerLeg, tender - coal))
+      if (shovels <= 0) return 0
+      s.loan += Math.round(shovels * perShovel)
+      counts.loans++
+      emit('loan', Math.round(shovels * perShovel), 0)
+      return shovels
+    },
+    // The rescue tow: a share of the cash box (at least the minimum, or what is there) and a reputation hit.
+    tow() {
+      counts.tows++
+      s.rep += cfg.tow.rep
+      return take('tow', Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share)))
+    },
+    towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share))),
+
+    // The books at the end of the run -> the saveable result.
+    result({ aboard = 0, time = s.time, legs = route.legs } = {}) {
+      const fullness = clamp(aboard / route.fullAt, 0, 1)
+      const share = clamp((fullness - 0.5) / 0.5, 0, 1) // 0% at half full or less, 100% when full
+      const bonus = Math.round(route.bonus * share)
+      const repay = Math.ceil(s.loan * (1 + cfg.loan.interest) - 1e-9)
+      const gross = s.cash + bonus
+      const net = Math.max(0, gross - repay)
+      const team = Math.round(net * cfg.split.team)
+      const personal = net - team
+      const total = tally.reduce((a, b) => a + b, 0)
+      const n = tally.length
+      const playersOut = []
+      let given = 0
+      for (let i = 0; i < n; i++) {
+        const last = i === n - 1
+        const share_i = total > 0 ? tally[i] / total : 1 / n
+        const personalPart = last ? personal - given : Math.round(personal * share_i)
+        given += personalPart
+        const teamPart = last ? team - Math.round(team / n) * (n - 1) : Math.round(team / n)
+        playersOut.push({ id: i, points: Math.round(tally[i]), team: teamPart, personal: personalPart, total: teamPart + personalPart })
+      }
+      return {
+        version: 1,
+        route: route.id,
+        routeName: route.name,
+        legs,
+        time: Math.round(time),
+        float: route.float,
+        ledger: { ...ledger },
+        counts: { ...counts },
+        bonus: { amount: bonus, fullness, share, aboard, fullAt: route.fullAt },
+        loan: { principal: s.loan, repay, interest: repay - s.loan },
+        cashBox: s.cash,
+        unpaidLoan: Math.max(0, repay - gross),
+        net,
+        team,
+        personal,
+        players: playersOut,
+        rep: s.rep,
+      }
+    },
+  }
+}

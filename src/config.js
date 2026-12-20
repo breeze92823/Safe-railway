@@ -140,7 +140,7 @@ export const TRAIN = {
 export const BOILER = {
   // Zones: [name, upper bound]; burst at 1.0.
   zones: { cold: 0.2, low: 0.45, green: 0.75, hot: 0.9 },
-  start: { pressure: 0.5, fire: 0.45, heat: 0.7, water: 0.85, tank: 1, coal: 140 },
+  start: { pressure: 0.5, fire: 0.45, heat: 0.7, water: 0.85, tank: 1, coal: 24 }, // coal = the tender, in shovels: Phase 9 sizes it to ~1.3 Route 1 legs (steady cruising burns ~10 shovels/km, scripts/coal-measure.mjs)
   // Fire: coal in the box (0..1) heats the boiler; heat (0..1) eases toward it.
   shovel: { coal: 0.11, cleanCoal: 0.15, delay: 1.5, catchTime: 1.2, windUp: 0.25, window: [0.55, 0.85], maxHold: 1.6, tenderUse: 1 },
   fireToHeat: 1.6, // heat target = fire * this, capped at 1
@@ -191,7 +191,7 @@ export const ENGINE = {
 // water hatch is under the tower spout and both coaches face the platform.
 export const STATION = {
   first: 650, // m ahead of the start to the first stop mark
-  spacing: 3200, // m between stations
+  spacing: 1800, // m between stations (Route 1: ECONOMY.routes[0].spacing)
   flatSearch: 1500, // m searched forward for level track
   devAhead: 320, // m ahead the dev key (L) puts the next station
   drawRange: 700, // m from the train within which a station is drawn
@@ -485,12 +485,55 @@ export const ATTACKS = {
   length: [45, 90], // s
   riders: [2, 6],
   warn: [4, 6], // s of warning (dust on the horizon, a shout, the bugle)
-  firstAfter: [40, 90], // s after a departure before one may start
+  firstAfter: [40, 90], // s after a departure before one may start (the 1-4 count is per run: RUN, run/run.js)
   stationClear: 400, // m from any station
   minSpeed: 4, // m/s: the train must be rolling
   gap: [70, 150], // s between attacks
-  run: 600, // s a "run" lasts for the 1-4 count (until runs exist: Phase 9)
   banner: 2.6, // s of "Bandits beaten!"
+}
+
+// --- Economy and runs (Phase 9: run/) -----------------------------------------------------
+// One currency: dollars, earned and spent in play. Nothing is priced in Gems/Robux or real money.
+// The cash box belongs to the train for one run (never a player's own money); money resets each
+// session until Phase 10 saves run results (run/economy.js builds the result object).
+export const ECONOMY = {
+  routes: [
+    {
+      id: 1,
+      name: 'Dust Flats',
+      fare: 15, // per passenger, paid into the cash box as they board
+      float: 20, // the cash box at the depot
+      legs: 3, // stops to reach: depot -> 1 -> 2 -> 3 (the run ends on arriving at the last)
+      coalPerLeg: 20, // $ for one leg's coal (shovelsPerLeg shovels)
+      shovelsPerLeg: 18, // a 1800 m leg at steady cruising (~10 shovels/km); the tender (BOILER.start.coal = 24) holds about 1.3 legs
+      bonus: 50, // completion bonus at full coaches
+      fullAt: 10, // passengers aboard that count as full
+      bountyTiers: [100, 150], // $ by poster tier on this route (the full range is 100-500)
+      spacing: 1800, // m between stations on this route (STATION.spacing)
+    },
+  ],
+  banditDrop: 15, // per bandit dropped (shot, roped or shoved off; jumpers too)
+  waterPrice: 0, // $ per full tank. The docs name no water price: free (the stop and the aim are its cost)
+  penalty: {
+    wrongArrest: 75,
+    robbery: [0.08, 0.2], // an outlaw who slips through takes this share of the cash box
+    leftBehind: 25, // small fine at the respawn, dollars only (never more than the cash box)
+  },
+  loan: { interest: 0.25, below: 8, max: 2 }, // coal on credit when under `below` shovels and short of cash; repaid +25% from the payout
+  tow: { stall: 90, share: 0.3, min: 50, rep: -10, warnAt: 30, speed: 13, accel: 2.2, brake: 1.9, ahead: 260 }, // s stalled; share of the cash box; reputation hit
+  reputation: 0, // starting reputation (a plain number until Phase 11)
+  split: { team: 0.7, personal: 0.3 },
+}
+export const RUN = {
+  startDelay: 0, // s
+  arriveDelay: 2.4, // s from stopping at the last station to the payout screen
+  departMin: 1.5, // m/s: the run counts as under way (and stalls count) after the first roll
+  stallSpeed: 0.3, // m/s counted as stalled
+  popCap: 8, // floating "+$15" pops at once (4 on Low)
+  tick: { min: 0.04, max: 0.12 }, // s between coin ticks as a count speeds up
+  count: { cash: 0.5, row: 0.8 }, // s a cash readout move / a payout row takes to count
+  burst: { high: 26, medium: 16, low: 8 }, // payout coins
+  vibrate: [30, 50, 30, 50, 90],
 }
 
 // An outlaw let through at a station (bandits/reveal.js).
@@ -690,6 +733,11 @@ export const AUDIO = {
     burst: { max: 1, cooldown: 1, gain: 1, pitch: 0.03, priority: 2 },
     alarm: { max: 1, cooldown: 0.9, gain: 0.8, pitch: 0, priority: 2, bus: 'interface' },
     chime: { max: 1, cooldown: 0.5, gain: 0.7, pitch: 0, bus: 'interface' },
+    // Money (audio/cashAudio.js, interface bus): the count-up tick, a bounty jingle, a loss, the payout bell.
+    coin: { max: 2, cooldown: 0.035, gain: 0.5, pitch: 0.03, bus: 'interface' },
+    coins: { max: 1, cooldown: 0.25, gain: 0.6, pitch: 0.03, bus: 'interface' },
+    cashLoss: { max: 1, cooldown: 0.2, gain: 0.7, pitch: 0.04, bus: 'interface' },
+    kaching: { max: 1, cooldown: 0.6, gain: 0.75, pitch: 0, bus: 'interface' },
     click: { max: 2, cooldown: 0.04, gain: 0.4, pitch: 0.05, bus: 'interface' },
     // Moving about (audio/riderAudio.js): one sound per surface, 3-5 variants each.
     step: { max: 3, cooldown: 0.07, gain: 0.42, pitch: 0.09 },
@@ -776,6 +824,7 @@ export const MUSIC = {
   station: { gain: 0.5, guitar: 0.55, harmonica: 0.32 }, // fingerpicked guitar and harmonica at a station (replaces the travel layer)
   drums: { gain: 0.55 }, // bandit attack: kick, snare and toms on the beat clock
   brass: { gain: 0.4 }, // bandit attack: brass stabs on the chord tones
+  fanfare: { gain: 0.7, bars: 2 }, // arrival: brass stabs and a rising line on the next bar line, two bars (Phase 9)
   fightBpm: 112, // attack tempo floor: the fight drives the beat even if the train is slow
   // Chord progression (one chord per bar): root note (MIDI) + chord tones.
   progression: [

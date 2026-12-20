@@ -7,6 +7,7 @@ import { bowed, brass, harmonica, kick, pluck, snare, strum, tom } from './synth
 // of sync and nothing restarts on events. Notes are scheduled a little ahead on
 // the audio clock (MUSIC.lookahead) from a timer, independent of frame rate.
 //
+// Phase 9 adds the arrival fanfare layer (fanfare()): brass over two bars, on a bar line.
 // Phase 7 adds the bandit attack: a drums layer (kick, snare, toms) and a brass layer
 // (stabs on the chord tones), both on the same beat clock; the fight holds the tempo
 // up (MUSIC.fightBpm) so a slow train still gets a driving beat.
@@ -278,6 +279,42 @@ function brassParts(bar, inBar, t, beatDur, layer) {
   }
 }
 
+// --- Arrival fanfare (Phase 9): a short brass figure over two bars, in on a bar line ---
+const fan = { start: -1, done: true }
+function fanfareParts(bar, inBar, t, beatDur) {
+  if (!fightKit || fan.done) return
+  if (fan.start < 0) fan.start = bar
+  const n = bar - fan.start
+  if (n >= MUSIC.fanfare.bars) {
+    fan.done = true
+    setLayer('fanfare', false)
+    return
+  }
+  const chord = MUSIC.progression[bar % MUSIC.progression.length]
+  const B = fightKit.brass
+  const layer = layers.get('fanfare')
+  if (n === 0) {
+    if (inBar === 0) for (const m of chord.tones.slice(0, 3)) note(B.get(`${m}:1.5`), layer, t, 0.42)
+    if (inBar === 2) {
+      note(B.get(`${chord.tones[1]}:0.5`), layer, t, 0.4)
+      note(B.get(`${chord.tones[2]}:0.5`), layer, t + beatDur * 0.5, 0.4)
+    }
+    if (inBar === 3) note(B.get(`${chord.root + 12}:0.5`), layer, t, 0.45)
+  } else {
+    if (inBar === 0) {
+      for (const m of chord.tones.slice(0, 3)) note(B.get(`${m}:1.5`), layer, t, 0.5)
+      note(B.get(`${chord.root + 12}:1.5`), layer, t, 0.4)
+    }
+    if (inBar === 3) note(B.get(`${chord.tones[2]}:0.5`), layer, t + beatDur * 0.5, 0.35)
+  }
+}
+// Play the arrival fanfare (on the next bar line, then it fades itself out after MUSIC.fanfare.bars).
+export function fanfare() {
+  fan.start = -1
+  fan.done = false
+  setLayer('fanfare', true)
+}
+
 function tick() {
   const ctx = audio.context()
   if (!ctx || ctx.state !== 'running') return
@@ -309,6 +346,8 @@ export function start() {
     fightKit = await renderFight(ctx)
     addLayer('drums', MUSIC.drums.gain, drumParts)
     addLayer('brass', MUSIC.brass.gain, brassParts)
+    addLayer('fanfare', MUSIC.fanfare.gain, fanfareParts)
+    if (pending.get('fanfare') && !fan.done) setLayer('fanfare', true)
     if (pending.get('drums')) setLayer('drums', true)
     if (pending.get('brass')) setLayer('brass', true)
   })

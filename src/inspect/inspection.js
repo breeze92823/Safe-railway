@@ -35,7 +35,7 @@ const KIND_TEXT = { plain: 'with no disguise', beard: 'wearing a fake beard', ha
 const RANGE = 6 // m the crosshair reaches
 const SPOT_BUSY = new Set(['approach', 'cuff', 'struggle']) // an arrest still on the spot
 
-export function createInspection({ scene, camera, renderer, lighting, canvas, stations, passengers, wanted, hud, particles, quality, train, gun, sfx: sharedSfx }) {
+export function createInspection({ scene, camera, renderer, lighting, canvas, stations, passengers, wanted, hud, particles, quality, train, gun, run, sfx: sharedSfx }) {
   const sfx = sharedSfx ?? createInspectAudio()
   const sharp = createSharpFace({ scene, renderer })
   const baggage = createBaggage({ scene, stations, sfx })
@@ -517,8 +517,12 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
           if (outlaw) {
             hud.banner('Outlaw caught!', `${p.look.outlaw.name}, wanted for ${p.look.outlaw.crime.toLowerCase()}`, 'good', 3)
             wanted.markCaught(p.look)
+            run?.bounty(p.look, headPos(p)) // the poster's bounty into the cash box (Phase 9)
             sfx.play('chime', null)
-          } else hud.banner('Wrong arrest!', `${name} was an honest traveller`, 'bad', 3)
+          } else {
+            const fine = run?.wrongArrest(headPos(p)) ?? 0
+            hud.banner('Wrong arrest!', fine ? `${name} was an honest traveller. Fined $${fine}` : `${name} was an honest traveller`, 'bad', 3)
+          }
         },
       })
     }

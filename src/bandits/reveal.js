@@ -20,7 +20,7 @@ const COACHES = [2, 3]
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 const rr = (a, b) => a + Math.random() * (b - a)
 
-export function createReveal({ passengers, stations, train, camera, combat, sfx, hud, particles, arrest, director }) {
+export function createReveal({ passengers, stations, train, camera, combat, sfx, hud, particles, arrest, director, run }) {
   const queue = [] // { p, t } waiting to reveal
   const active = [] // revealed: { p, health, phase, t, burst, fireT, shotT, flashT }
   const v3 = new Vector3()
@@ -63,10 +63,14 @@ export function createReveal({ passengers, stations, train, camera, combat, sfx,
           passengers.alight(q, (r) => {
             if (beaten) {
               arrest.arrest(r, false, voiceRate(r.look), {
-                onCuffed: () => hud.banner('Outlaw caught!', `${r.look.outlaw?.name ?? 'The outlaw'} is in irons`, 'good', 3),
+                onCuffed: () => {
+                  const n = run?.bounty(r.look, passengers.bonePos(r, BONE.head, 0, 0.1, 0, w3)) ?? 0
+                  hud.banner('Outlaw caught!', `${r.look.outlaw?.name ?? 'The outlaw'} is in irons${n ? `: $${n} bounty` : ''}`, 'good', 3)
+                },
               })
             } else {
-              hud.banner('Got away!', `${r.look.outlaw?.name ?? 'The outlaw'} jumped off and ran`, 'bad', 2.6)
+              const lost = run?.robbed(passengers.bonePos(r, BONE.head, 0, 0.1, 0, w3)) ?? 0
+              hud.banner('Got away!', `${r.look.outlaw?.name ?? 'The outlaw'} jumped off and ran${lost ? `, robbing $${lost} from the cash box` : ''}`, 'bad', 2.6)
               passengers.leave(r)
             }
           })

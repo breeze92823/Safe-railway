@@ -1,7 +1,7 @@
 import { Vector3 } from 'three'
 import { ATTACKS, COMBAT, REVEAL } from '../config.js'
 
-// The attack director (Phase 7). 1-4 bandit attacks per run (a run is ATTACKS.run
+// The attack director (Phase 7). 1-4 bandit attacks per run (a run is run/run.js
 // seconds until runs exist), each at a random time between stations: the train must be
 // rolling and well clear of any station. An attack is warned a few seconds ahead (dust
 // rising on the horizon where they come from, a passenger's shout, the bugle sting, the
@@ -15,7 +15,7 @@ import { ATTACKS, COMBAT, REVEAL } from '../config.js'
 
 const rr = (a, b) => a + Math.random() * (b - a)
 
-export function createDirector({ riders, combat, passengers, stations, train, effects, sfx, hud, music }) {
+export function createDirector({ riders, combat, passengers, stations, train, effects, sfx, hud, music, run }) {
   const st = {
     phase: 'idle', // idle | warn | attack
     t: 0,
@@ -23,7 +23,6 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     length: 0,
     planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)),
     done: 0,
-    runT: 0,
     signalled: false,
     calmT: -1,
     riders: 0,
@@ -96,7 +95,7 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
   })
 
   function canStart() {
-    return Math.abs(train.speed) > ATTACKS.minSpeed && Math.abs(stations.offset) > ATTACKS.stationClear && !stations.stopped
+    return (!run || run.active) && Math.abs(train.speed) > ATTACKS.minSpeed && Math.abs(stations.offset) > ATTACKS.stationClear && !stations.stopped
   }
 
   return {
@@ -107,9 +106,9 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
       if (st.phase === 'idle') st.next = Math.min(st.next, rr(...REVEAL.attackAfter))
     },
     update(dt) {
-      st.runT += dt
-      if (st.runT > ATTACKS.run) {
-        st.runT = 0
+      // A new run (Phase 9: run/run.js) plans its own 1-4 attacks.
+      if (run && st.runSerial !== run.serial) {
+        st.runSerial = run.serial
         st.done = 0
         st.planned = Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49))
       }

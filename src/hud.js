@@ -245,7 +245,7 @@ export function createHud(actions) {
       }
     },
     readout(coal, tank, water, platform, green) {
-      setRow('coal', `${Math.ceil(coal)}`, coal < 15)
+      setRow('coal', `${Math.ceil(coal)}`, coal < 6)
       setRow('tank', `${Math.round(tank * 100)}%`, tank < 0.15)
       setRow('water', `${Math.round(water * 100)}%`, water < 0.3)
       setRow('platform', platform === null ? '-' : platform < 0 ? `${Math.round(-platform)} m back` : `${platform < 1000 ? Math.round(platform) + ' m' : (platform / 1000).toFixed(1) + ' km'}`)

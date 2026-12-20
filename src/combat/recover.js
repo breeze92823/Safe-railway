@@ -26,7 +26,7 @@ const TAU = Math.PI * 2
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
 
-export function createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui, sfx, particles, quality, combat, groundAt }) {
+export function createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui, sfx, particles, quality, combat, groundAt, run }) {
   const st = {
     mode: 'none', // none | fall | rise | ground | drag | mash | ride | lost
     t: 0,
@@ -266,7 +266,8 @@ export function createRecover({ camera, riding, train, terrain, stations, riders
     st.mode = 'none'
     stations.setForceVisible(true)
     lasso.release(false)
-    hud.banner('Left behind', `Respawned at ${sta.name}. The train will be along`, 'bad', 3.4)
+    const fine = run?.leftBehind() ?? 0
+    hud.banner('Left behind', `Respawned at ${sta.name}. The train will be along${fine ? `. Fine: $${fine}` : ''}`, 'bad', 3.4)
     ui.setFade(false)
   }
 

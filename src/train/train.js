@@ -1,5 +1,5 @@
 import { BoxGeometry, Color, Euler, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
-import { PARTICLES, TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
+import { ECONOMY, PARTICLES, TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
 import { origin, onRebase } from '../origin.js'
 import { RAPIER, onTick } from '../physics.js'
 import * as physics from '../physics.js'
@@ -122,6 +122,20 @@ export function createTrain(scene, particles) {
   }
   state.chuffIndex = Math.floor((state.s * TRAIN.chuffsPerTurn) / (TAU * TRAIN.driverRadius))
 
+  // --- Rescue tow (Phase 9): a scripted pull to a stop mark: ease up to ECONOMY.tow.speed, brake to rest on it ---
+  const tow = { on: false, target: 0 }
+  function towAccel(dt) {
+    const T = ECONOMY.tow
+    const dist = tow.target - state.s
+    if (dist < 0.4 && state.speed < 0.2) {
+      tow.on = false
+      return -state.speed / dt
+    }
+    const want = dist <= 0.05 ? 0 : Math.min(T.speed, Math.sqrt(2 * T.brake * 0.85 * Math.max(0, dist)) + 0.3)
+    const dv = Math.max(-T.brake * 1.6 * dt, Math.min(T.accel * dt, want - state.speed))
+    return dv / dt
+  }
+
   // --- Simulation tick ---
   const q = new Quaternion()
   const euler = new Euler(0, 0, 0, 'YXZ')
@@ -130,7 +144,8 @@ export function createTrain(scene, particles) {
   function tick(dt) {
     state.simTime += dt
     // Steam engine: throttle, pressure, brake, grade -> acceleration.
-    const a = engineSim.tick(dt, state.speed, gradeAt(state.s))
+    let a = engineSim.tick(dt, state.speed, gradeAt(state.s))
+    if (tow.on) a = towAccel(dt) // the company engine pulls the train to the stop mark (Phase 9)
     state.speed = Math.max(-TRAIN.maxSpeed, Math.min(TRAIN.maxSpeed, state.speed + a * dt))
     if (Math.abs(state.speed) < 1e-4) state.speed = 0
     state.accel += (a - state.accel) * Math.min(1, dt * 2)
@@ -439,6 +454,14 @@ export function createTrain(scene, particles) {
       sampleAt(state.s, tmp2)
       const facing = Math.atan2(tmp2.x - origin.x - x, tmp2.z - origin.z - z)
       return { x, z, facing }
+    },
+    // Phase 9: tow the train until the cab-centre reference s reaches `targetS` (it stops there).
+    startTow(targetS) {
+      tow.on = true
+      tow.target = targetS
+    },
+    get towing() {
+      return tow.on
     },
     onChuff: (fn) => listeners.chuff.push(fn),
     onClack: (fn) => listeners.clack.push(fn),

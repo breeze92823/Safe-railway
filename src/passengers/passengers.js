@@ -404,7 +404,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
   // --- A stop ---
   const stop = { st: null, alighting: 0, boarding: 0, boarded: 0, told: false, timer: 0 }
   const alarm = { on: false }
-  const listeners = { leftBehind: [] }
+  const listeners = { leftBehind: [], boarded: [] }
 
   stations.onArrive((st) => {
     stop.st = st
@@ -870,6 +870,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       leaveQueue(p)
       p.boarded = true
       stop.boarded++
+      if (listeners.boarded.length) worldPos(p, 1.6, w3)
+      for (const fn of listeners.boarded) fn(p, w3) // the fare goes into the cash box (Phase 9)
       toSeat(p)
     } else {
       // On the platform (station space): into the station building.
@@ -1439,6 +1441,16 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     },
     onLeftBehind(fn) {
       listeners.leftBehind.push(fn)
+    },
+    // A passenger has climbed aboard and will take a seat: fn(p, worldPos) (Phase 9: the fare).
+    onBoarded(fn) {
+      listeners.boarded.push(fn)
+    },
+    // Passengers riding the train now (leaving ones count until they step off).
+    get aboard() {
+      let n = 0
+      for (const p of pool) if (p.alive && p.space === 'car') n++
+      return n
     },
     // Dossier for a passenger made without one (dev showcase).
     ensureDossier(p) {
