@@ -518,6 +518,80 @@ export const COMBAT = {
   calm: 4, // s after an attack before passengers sit up
 }
 
+// --- Phase 8: lasso, falling off and getting back on, shoving, jumpers -----------------
+// The lasso (combat/lasso.js). Hold to swing (the loop grows and speeds up), release to throw.
+export const LASSO = {
+  swap: { keys: ['Digit2', 'Tab'], gunKey: 'Digit1' }, // 2 / Tab: lasso (Tab swaps back); 1: revolver
+  swing: { grow: 0.8, rpsMin: 1.4, rpsMax: 4.4, accel: 3.2, radiusMin: 0.22, radiusMax: 1.05, ready: 0.3, height: 0.62 }, // s to full size; laps per second; loop radius (m); min hold to throw
+  range: 24, // m a rider or horse can be roped from
+  railRange: 54, // m the rear rail / a coach handle can be roped from (the train pulls away fast)
+  speed: 44, // m/s the loop flies
+  arc: 0.12, // arc height as a share of the distance
+  assist: { deg: 11, railDeg: 16 }, // aim-assist half angles (riders and horses; the train's grab points)
+  miss: { fall: 0.5, reel: 0.55 }, // s a missed loop falls before it is reeled in; s the reel takes
+  rope: { points: 14, lowPoints: 9, width: 0.035, slack: 1.08, gravity: -16, iterations: 4, follow: 0.85, colors: ['#b9915a', '#8f6c3c'], dot: '#ffe9a8', maxRopes: 1 }, // verlet chain (capped), tan twist
+  ring: { segments: 12, lowSegments: 8 }, // loop segments overhead
+  arcDots: 12, // dots on the aim arc while swinging
+  tug: { hitStop: 0.09, vibrate: [30, 20, 55], kick: 7, rider: { pull: 7, up: 3.4 }, horse: 0.35 }, // a catch: freeze s, buzz, view kick; yank speeds
+  hold: { horse: 4.5, lane: 5.6, slow: 16 }, // s a roped loose horse is kept beside the train; its lane (m from the line); decel when it is roped from the ground
+  drag: { closing: 15, scrape: 0.6, shake: 0.035, standoff: 2.6 }, // m/s the rope reels you in; dust; view shake; where you end up behind the platform
+  mash: { start: 0.12, gain: 0.15, decay: 0.3, time: 7, climb: 0.5 }, // fill per press, per second drain; s you hold on
+}
+
+// Falling off and getting back on (combat/recover.js).
+export const FALL = {
+  friction: 4.5, // m/s^2 a rolling player slows by
+  roll: { time: 1.7, spins: 1, drop: 0.95 }, // s the tumble view lasts, full turns, m the eye falls
+  rise: 0.7, // s getting up
+  lost: { dist: 230, time: 70, fade: 0.9 }, // m behind the train, or s since falling: left behind -> fade out, respawn at the next station
+  shake: [90, 60, 140], // vibrate
+  roofHeight: 2.6, // m: a knock-down at zero health this high on the car throws you off
+  ride: { top: 15.5, burst: 18.5, accel: 8, turn: 1.5, brake: 14, eye: 1.55, jumpRange: 4.2, jumpSpeed: 9, mount: 2.8, dismountStop: 1 }, // your horse: top speed (m/s), burst with RUN, accel, steering (rad/s), brake, eye above the saddle, jump to the steps, mount reach
+}
+
+// Ragdolls (bandits/ragdoll.js): a verlet body of 7 points, capped and simulated only near the camera.
+export const RAGDOLL = {
+  max: 2, // at once on High / Medium
+  lowMax: 1,
+  range: 70, // m from the camera: farther falls use the scripted tumble
+  gravity: -20,
+  iterations: 4,
+  damping: 0.995,
+  bounce: 0.28,
+  friction: 0.82, // ground speed kept per bounce
+  rest: 0.55, // s of stillness (speed under `still`) before it settles
+  still: 0.9, // m/s
+  max_time: 5, // s hard cap before it is forced to settle
+}
+
+// Shoving (combat/shove.js).
+export const SHOVE = {
+  key: 'KeyG',
+  reach: 1.9, // m
+  cone: 0.55, // dot product with the view
+  cooldown: 0.65, // s
+  knock: { player: 9.5, rider: 7.5, up: 2.2, time: 0.55 }, // m/s impulse; s the footing stays loose after
+  edge: 1.15, // m from a roof edge: a shove toward it tips them over
+  slowmo: { scale: 0.22, hold: 0.7, ease: 0.12 }, // the roof-edge moment
+  hitStop: 0.08,
+  vibrate: [28, 18, 40],
+}
+
+// Jumpers (bandits/jumpers.js): riders that leap onto a roof and head for a door.
+export const JUMPERS = {
+  chance: 0.34, // share of a rider pack that are jumpers (at least one in a pack of 4+)
+  max: 2, // at once
+  wait: [5, 11], // s flanking before the leap
+  leap: { time: 0.85, height: 2.6 },
+  walk: 2.7, // m/s along the roof
+  ladder: 1.5, // s down the ladder
+  door: 1.6, // s from the platform to inside
+  shove: { reach: 1.7, every: [2.2, 3.4], knock: 8.5 }, // a jumper shoves you
+  health: 2, // punches / shoves... one roof shove is enough near an edge; two elsewhere
+  stagger: 0.8, // s a shoved jumper lets you at him
+  speedLimit: 12, // m/s: no leaps above this train speed difference
+}
+
 // Bandit-side effects (combat/effects.js): pooled, with Low and High versions.
 export const EFFECTS = {
   flashes: 8, // bandit muzzle flash sprites
@@ -663,7 +737,19 @@ export const AUDIO = {
     cower: { max: 2, cooldown: 0.6, gain: 0.5, pitch: 0.12, bus: 'voice' }, // passengers yelling
     bugle: { max: 1, cooldown: 3, gain: 0.75, pitch: 0, bus: 'interface', priority: 2 }, // bandits incoming
     shout: { max: 1, cooldown: 2, gain: 0.8, pitch: 0.05, bus: 'voice', priority: 1 }, // "Bandits!"
+    // Lasso, falling, shoving (Phase 8, audio/lassoAudio.js). 3D, stereo on Low.
+    whirl: { max: 1, cooldown: 0.1, gain: 0.5, pitch: 0.04 }, // one lap of the loop overhead (pitch follows the swing rate)
+    throw: { max: 1, cooldown: 0.15, gain: 0.7, pitch: 0.06 }, // the loop let go
+    ropeCreak: { max: 2, cooldown: 0.25, gain: 0.55, pitch: 0.1 }, // rope taking weight
+    ropeSnap: { max: 1, cooldown: 0.3, gain: 0.8, pitch: 0.06, priority: 1 }, // a catch: the rope goes taut
+    ropeSlap: { max: 1, cooldown: 0.2, gain: 0.5, pitch: 0.08 }, // a miss landing slack
+    scrape: { max: 1, cooldown: 0.12, gain: 0.55, pitch: 0.08 }, // dragged through the dust (one-shots on top of the loop)
+    shove: { max: 2, cooldown: 0.12, gain: 0.8, pitch: 0.08 }, // a shove landing
+    ragThud: { max: 3, cooldown: 0.06, gain: 0.6, pitch: 0.12 }, // a ragdoll hitting the ground
+    mash: { max: 1, cooldown: 0.05, gain: 0.45, pitch: 0.1, bus: 'interface' }, // a rope-climb press
   },
+  drag: { gain: 0.6 }, // dust-scrape loop while you are towed
+  ride: { gain: 0.55 }, // wind rush loop at a gallop on your own horse
   gallop: { gain: 0.5, range: 160 }, // far-off gallop rumble loop (the 3 nearest horses get real hoofbeats)
   hoofRange: 45, // m: hoofbeats only from horses this near
   hoofVoices: 3, // horses at once that play hoofbeats

@@ -1,7 +1,8 @@
 import { Euler, Matrix4, Vector3 } from 'three'
-import { AUDIO, BANDITS, HORSE } from '../config.js'
+import { AUDIO, BANDITS, FALL, HORSE, LASSO, RAGDOLL } from '../config.js'
 import { origin, onRebase } from '../origin.js'
-import { sampleAt } from '../track.js'
+import { nearestS, sampleAt } from '../track.js'
+import { createRagdolls } from './ragdoll.js'
 import { mulberry32 } from '../textures.js'
 import { createCrowd } from '../passengers/crowd.js'
 import { BONE } from '../passengers/look.js'
@@ -44,15 +45,17 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   const rand = mulberry32(7007)
   const rr = (a, b) => a + rand() * (b - a)
   const crowd = createCrowd(scene, R.max * 2 + 2)
+  const rag = createRagdolls({ terrain, quality })
+  const ragM = new Matrix4()
   let target = null // combat/combat.js (the player's side): set with setTarget
-  const listeners = { down: [] }
+  const listeners = { down: [], jumperHit: [] }
 
   // --- Pools ---
   const horses = []
   const riders = []
   for (let i = 0; i < R.max; i++) {
-    horses.push({ id: i, alive: false, idx: -1, h: null, parts: null, pose: newHorsePose(), bones: newHorseBones(), s: 0, d: 0, vs: 0, vd: 0, x: 0, y: 0, z: 0, yaw: 0, rider: null, loose: false, t: 0, runT: 0, dist: 999, lod: 0, posed: false, frame: i % 2, prevLeg: new Float32Array(4), gait: { trot: 0, canter: 0, gallop: 0, hz: 0 }, burstT: H.burstTime, snortT: 3, imp: false, fade: 1 })
-    riders.push({ id: i, alive: false, idx: -1, look: null, parts: null, pose: newPose(), bones: newBones(), horse: null, state: 'off', t: 0, health: 0, side: 1, slot: 0, lane: 6, swapT: 0, shuffleT: 0, fireT: 0, burst: 0, shotT: 0, aimT: 0, aimAt: 0, toPlayer: false, tp: { ci: 0, x: 0, y: 0, z: 0, kind: '' }, flashT: 0, hat: null, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0, spin: 0, spinV: 0, roll: 0, rolls: 0, voice: 1, yellT: 0, tail: 0, tailV: 0, dist: 999, regroupT: 0, mount: true, sitK: 0, spinDown: 0 })
+    horses.push({ id: i, alive: false, idx: -1, h: null, parts: null, pose: newHorsePose(), bones: newHorseBones(), s: 0, d: 0, vs: 0, vd: 0, x: 0, y: 0, z: 0, yaw: 0, rider: null, loose: false, t: 0, runT: 0, dist: 999, lod: 0, posed: false, frame: i % 2, prevLeg: new Float32Array(4), gait: { trot: 0, canter: 0, gallop: 0, hz: 0 }, burstT: H.burstTime, snortT: 3, imp: false, fade: 1, wm: false, mode: '', hd: 0, sp: 0, held: '', holdT: 0, ridden: false, stray: false, input: { x: 0, z: 0, burst: false }, goal: { x: 0, z: 0 } })
+    riders.push({ id: i, alive: false, idx: -1, look: null, parts: null, pose: newPose(), bones: newBones(), horse: null, state: 'off', t: 0, health: 0, side: 1, slot: 0, lane: 6, swapT: 0, shuffleT: 0, fireT: 0, burst: 0, shotT: 0, aimT: 0, aimAt: 0, toPlayer: false, tp: { ci: 0, x: 0, y: 0, z: 0, kind: '' }, flashT: 0, hat: null, x: 0, y: 0, z: 0, yaw: 0, vx: 0, vy: 0, vz: 0, spin: 0, spinV: 0, roll: 0, rolls: 0, voice: 1, yellT: 0, tail: 0, tailV: 0, dist: 999, regroupT: 0, mount: true, sitK: 0, spinDown: 0, rag: null, jumper: false, onTrain: false, jci: 0, jx: 0, jy: 0, jz: 0, jyaw: 0, tipped: false, ragT: 0 })
   }
 
   // --- Helpers ---
@@ -119,6 +122,11 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     h.alive = true
     h.rider = r
     h.loose = false
+    h.wm = false
+    h.held = ''
+    h.ridden = false
+    h.stray = false
+    h.mode = ''
     h.s = engineS() + along
     h.d = side * out
     h.vs = Math.max(0, train.speed * 0.9)
@@ -135,6 +143,10 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     r.alive = true
     r.horse = h
     r.mount = true
+    r.jumper = false
+    r.jclose = false
+    r.onTrain = false
+    r.rag = null
     r.state = 'approach'
     r.t = 0
     r.health = R.health
@@ -159,6 +171,10 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   }
   function freeRider(r) {
     if (!r.alive) return
+    if (r.rag) {
+      rag.release(r.rag)
+      r.rag = null
+    }
     crowd.free(r.idx, r.parts)
     r.alive = false
     r.state = 'off'
@@ -170,15 +186,116 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     crowd.free(h.idx, h.parts)
     effects.impostor(h.id, false)
     h.alive = false
+    h.wm = false
+    h.ridden = false
+    h.held = ''
     if (h.rider) h.rider.horse = null
     h.rider = null
+  }
+
+  // A horse with no rider, in world mode (a stray: standing by the track, ridden, held by a rope).
+  function spawnStray(x, z, hd) {
+    const h = horses.find((q) => !q.alive)
+    if (!h) return null
+    h.h = makeHorse(rand)
+    h.parts = horseParts(h.h)
+    h.idx = crowd.alloc(h.parts)
+    if (h.idx < 0) return null
+    h.alive = true
+    h.rider = null
+    h.loose = true
+    h.wm = true
+    h.mode = 'wander'
+    h.stray = true
+    h.ridden = false
+    h.held = ''
+    h.hd = hd
+    h.sp = 0
+    h.vs = h.vd = 0
+    h.x = x
+    h.z = z
+    h.y = terrain.heightAt(x, z)
+    h.t = 0
+    h.runT = 0
+    h.pose = newHorsePose()
+    h.pose.phase = rand()
+    h.posed = false
+    h.imp = false
+    h.fade = 1
+    h.snortT = rr(2, 6)
+    h.yaw = Math.PI - hd
+    h.goal.x = x
+    h.goal.z = z
+    return h
+  }
+  // World -> track space (a horse leaving world mode keeps galloping along the line).
+  function toTrack(h) {
+    const n = nearestS(h.x + origin.x, h.z + origin.z)
+    sampleAt(n.s, S)
+    h.s = n.s
+    h.d = (h.x + origin.x - S.x) * Math.cos(S.heading) + (h.z + origin.z - S.z) * Math.sin(S.heading)
+    const fx = Math.sin(S.heading)
+    const fz = -Math.cos(S.heading)
+    const along = h.sp * (Math.sin(h.hd) * fx + -Math.cos(h.hd) * fz)
+    h.vs = Math.max(0, along)
+    h.vd = h.sp * (Math.sin(h.hd) * Math.cos(S.heading) + -Math.cos(h.hd) * Math.sin(S.heading))
+    h.wm = false
+    h.mode = ''
+  }
+  // World mode: ridden (the player's input), held (walks to the rope's end), wander (goes to a point and stands).
+  const hdTmp = { x: 0, z: 0 }
+  function worldStep(h, dt) {
+    const F = FALL.ride
+    let top = F.top
+    let want = 0 // wanted speed
+    let steer = 0
+    if (h.mode === 'ridden') {
+      const mx = h.input.x
+      const mz = h.input.z
+      const len = Math.min(1, Math.hypot(mx, mz))
+      top = h.input.burst ? F.burst : F.top
+      want = len * top
+      if (len > 0.12) {
+        // Stick relative to the view: heading toward where it points.
+        const dh = wrap(Math.atan2(h.goal.x, -h.goal.z) - h.hd)
+        steer = clamp(dh * 2.2, -1, 1)
+        if (Math.abs(dh) > 2.2) want = Math.min(want, 3) // a turn right round: slow to a walk first
+      }
+    } else if (h.mode === 'held') {
+      const dx = h.goal.x - h.x
+      const dz = h.goal.z - h.z
+      const d = Math.hypot(dx, dz)
+      h.holdT += dt
+      want = d < 2.4 ? 0 : Math.min(h.sp, d * 1.4)
+      steer = clamp(wrap(Math.atan2(dx, -dz) - h.hd) * 2.4, -1, 1)
+      if (h.holdT > 1.2) h.pose.rear = Math.max(h.pose.rear, 0.0)
+    } else {
+      // wander: head for the goal and stand there
+      const dx = h.goal.x - h.x
+      const dz = h.goal.z - h.z
+      const d = Math.hypot(dx, dz)
+      want = d < 3 ? 0 : Math.min(H.gaits.canter, 2 + d * 0.5)
+      steer = clamp(wrap(Math.atan2(dx, -dz) - h.hd) * 2.4, -1, 1)
+    }
+    const a = want > h.sp ? F.accel : h.mode === 'ridden' && want === 0 ? 3.2 : F.brake
+    h.sp += clamp(want - h.sp, -a * dt, a * dt)
+    if (h.sp < 0.03 && want === 0) h.sp = 0
+    h.hd += steer * F.turn * dt * (0.35 + 0.65 * Math.min(1, h.sp / 5))
+    hdTmp.x = Math.sin(h.hd)
+    hdTmp.z = -Math.cos(h.hd)
+    h.x += hdTmp.x * h.sp * dt
+    h.z += hdTmp.z * h.sp * dt
+    h.y = terrain.heightAt(h.x, h.z)
+    h.vs = h.sp
+    h.vd = steer * h.sp * 0.3
+    return h.hd
   }
 
   // Track-space rider stays clear of the train band (between its tail and just past the engine).
   function keepClear(h, side) {
     const inBand = h.s > tailS() - 10 && h.s < engineS() + 60
     if (!inBand) return
-    const m = laneMin(side)
+    const m = h.rider?.jclose ? side * 3.3 : laneMin(side) // a jumper closing in for the leap rides right alongside
     if (side > 0 && h.d < m) {
       h.d = m
       h.vd = Math.max(0, h.vd)
@@ -209,9 +326,9 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
         r.shuffleT -= dt
         if (r.shuffleT <= 0) {
           r.shuffleT = rr(6, 11)
-          r.slot = freeSlot(r, r.side)
+          if (!r.jclose) r.slot = freeSlot(r, r.side)
         }
-        if (r.swapT <= 0 && r.burst === 0) {
+        if (r.swapT <= 0 && r.burst === 0 && !r.jclose) {
           r.state = 'swap'
           r.t = 0
         }
@@ -276,6 +393,25 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     const side = Math.sign(h.d) || 1
     let ws = h.vs
     let wd = 0
+    if (h.held === 'train') {
+      // Roped from the train: paces alongside at the train's speed, in a lane clear of the cars.
+      h.holdT -= dt
+      ws = Math.max(0, train.speed)
+      const cs = train.cars[2].s
+      ws += clamp((cs - h.s) * 0.7, -6, 6)
+      wd = clamp((side * LASSO.hold.lane - h.d) * 0.9, -6, 6)
+      const a = H.accel * dt * 1.6
+      h.vs += clamp(ws - h.vs, -a, a)
+      h.vd += clamp(wd - h.vd, -a, a)
+      h.s += h.vs * dt
+      h.d += h.vd * dt
+      keepClear(h, side)
+      if (h.holdT <= 0) {
+        h.held = ''
+        h.runT = rr(2, 4)
+      }
+      return
+    }
     if (h.runT > 0) ws = Math.min(H.top * 0.9, Math.max(train.speed * 0.8, h.vs))
     else {
       ws = Math.max(H.gaits.trot, h.vs - dt * 2)
@@ -288,6 +424,32 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     h.d += h.vd * dt
     keepClear(h, side)
     if (Math.abs(h.d) > H.loose.fade || (h.dist > 260 && h.s < tailS() - 150)) freeHorse(h)
+  }
+  // Track space -> world mode, keeping the velocity (so the gallop goes on unbroken).
+  function toWorldMode(h) {
+    if (h.wm) return
+    sampleAt(h.s, S)
+    const sh = Math.sin(S.heading)
+    const ch = Math.cos(S.heading)
+    const vx = sh * h.vs + ch * h.vd
+    const vz = -ch * h.vs + sh * h.vd
+    h.sp = Math.hypot(vx, vz)
+    h.hd = h.sp > 0.5 ? Math.atan2(vx, -vz) : Math.PI - h.yaw
+    h.wm = true
+  }
+  // A fallen player is on the ground: the loose horses calm down and come to stand near.
+  function callBack(x, z) {
+    let n = 0
+    for (const h of horses) {
+      if (!h.alive || h.rider || h.ridden) continue
+      toWorldMode(h)
+      h.mode = 'wander'
+      h.stray = true
+      h.goal.x = x + (rand() - 0.5) * 14
+      h.goal.z = z + (rand() - 0.5) * 14
+      n++
+    }
+    return n
   }
 
   // --- Hits, falls ---
@@ -308,7 +470,11 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   }
 
   function hit(r, head, dir) {
-    if (!r.alive || !r.mount) return
+    if (!r.alive) return
+    if (!r.mount) {
+      if (r.onTrain) for (const fn of listeners.jumperHit) fn(r, head, dir)
+      return
+    }
     r.health -= head ? R.headShot : 1
     r.flashT = R.hitFlash
     r.pose.flail = 0.6 // a jolt
@@ -322,7 +488,7 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     }
   }
 
-  function fall(r, dir) {
+  function fall(r, dir, kick = null) {
     const h = r.horse
     r.mount = false
     r.state = 'tumble'
@@ -342,9 +508,17 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     r.vx = fx * h.vs * 0.55 + dir.x * 3 + Math.cos(S.heading) * h.vd * 0.5
     r.vz = fz * h.vs * 0.55 + dir.z * 3 + Math.sin(S.heading) * h.vd * 0.5
     r.vy = 4.2
+    if (kick) {
+      r.vx = fx * h.vs * 0.7 + kick.x
+      r.vz = fz * h.vs * 0.7 + kick.z
+      r.vy = kick.y
+    }
     r.yaw = r.yaw ?? 0
     r.spin = 0
     r.spinV = -rr(7, 10) // head over heels backward
+    // A real ragdoll when near the camera and the cap allows; else the scripted tumble above.
+    r.rag = h.dist < RAGDOLL.range ? rag.launch(r.x, r.y - 0.9, r.z, r.yaw, r.look.scale, r.vx, r.vy, r.vz, r.spinV * 0.55, 0.35) : null
+    r.ragT = 0
     r.rolls = Math.floor(rr(R.tumble.rolls[0], R.tumble.rolls[1] + 1))
     r.roll = 0
     h.rider = null
@@ -356,8 +530,66 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     for (const fn of listeners.down) fn(r)
   }
 
+  // A ragdoll rider: the verlet body moves him; it settles into the scripted 'down' state.
+  function ragTick(r, dt) {
+    const b = r.rag
+    r.ragT += dt
+    rag.step(b, dt)
+    rag.hips(b, v3)
+    r.x = v3.x
+    r.y = v3.y
+    r.z = v3.z
+    const hit = rag.takeImpact(b)
+    if (hit > 3) {
+      dust(v3.x, terrain.heightAt(v3.x, v3.z), v3.z, Math.min(6, 2 + Math.floor(hit / 4)))
+      sfx.play('ragThud', v3, { gain: Math.min(1, 0.25 + hit * 0.06) })
+    } else if (b.speed > 4 && Math.random() < dt * 8) dust(v3.x, terrain.heightAt(v3.x, v3.z), v3.z, 1)
+    r.pose.tick += dt
+    if (b.settled && r.state === 'tumble') {
+      r.state = 'down'
+      r.t = 0
+      r.pose.flail = 0
+      r.pose.splay = 1
+      r.pose.protest = 0.35
+      r.sitK = 0
+      r.ragFrozen = true
+    }
+    if (r.state === 'down') {
+      r.t += dt
+      // Lying where the ragdoll came to rest; when he comes round he sits up from a clean pose.
+      if (r.t > R.tumble.dazed - 0.1 && r.ragFrozen) toDown(r)
+      if (r.dist > R.tumble.despawn && !inView(r.x, r.y, r.z)) freeRider(r)
+    }
+  }
+  // Converts the settled ragdoll into the scripted lying pose (the sit-up animation owns him).
+  function toDown(r) {
+    const b = r.rag
+    rag.matrix(b, ragM)
+    const e = ragM.elements
+    const s = r.look.scale
+    const upx = e[4] / s
+    const upz = e[6] / s
+    const faceUp = e[9] > 0 // rig +z (his face) points up: on his back
+    let hx = upx
+    let hz = upz
+    if (Math.hypot(hx, hz) < 0.15) {
+      hx = -Math.sin(r.yaw)
+      hz = -Math.cos(r.yaw)
+    }
+    r.spinDown = faceUp ? -Math.PI / 2 : Math.PI / 2
+    r.yaw = faceUp ? Math.atan2(-hx, -hz) : Math.atan2(hx, hz)
+    // Feet mid-point.
+    r.x = (b.pos[15] + b.pos[18]) / 2
+    r.z = (b.pos[17] + b.pos[20]) / 2
+    r.spin = r.spinDown
+    rag.release(b)
+    r.rag = null
+    r.ragFrozen = false
+  }
+
   // Tumbling and lying in the dust (world space).
   function tumble(r, dt) {
+    if (r.rag) return ragTick(r, dt)
     r.t += dt
     const T = R.tumble
     const gy = terrain.heightAt(r.x, r.z)
@@ -491,7 +723,7 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   function fight(r, dt) {
     const p = r.pose
     const h = r.horse
-    const canShoot = r.state === 'flank' || (r.state === 'approach' && Math.abs(h.d) < 25)
+    const canShoot = !r.jclose && (r.state === 'flank' || (r.state === 'approach' && Math.abs(h.d) < 25))
     if (canShoot && r.burst === 0) {
       r.fireT -= dt
       if (r.fireT <= 0) {
@@ -607,6 +839,29 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
       r.yaw = r.horse.yaw
       return root
     }
+    if (r.rag) return rag.matrix(r.rag, root)
+    if (r.onTrain) {
+      // Jumper on the train (car space): rides the swaying body.
+      root.copy(train.cars[r.jci].body.matrixWorld)
+      tmpM.makeRotationY(r.jyaw)
+      tmpM.elements[12] = r.jx
+      tmpM.elements[13] = r.jy
+      tmpM.elements[14] = r.jz
+      root.multiply(tmpM)
+      sc.makeScale(s, s, s)
+      root.multiply(sc)
+      return root
+    }
+    if (r.state === 'leap' || r.state === 'drop') {
+      // Airborne between the saddle and the roof: upright, world space.
+      root.makeRotationFromEuler(eu.set(r.spin, r.yaw, 0, 'YXZ'))
+      sc.makeScale(s, s, s)
+      root.multiply(sc)
+      root.elements[12] = r.x
+      root.elements[13] = r.y
+      root.elements[14] = r.z
+      return root
+    }
     // Tumbling / down: about the middle of the body (spin = pitch, head over heels).
     root.makeRotationFromEuler(eu.set(r.spin, r.yaw, 0, 'YXZ'))
     sc.makeScale(s, s, s)
@@ -643,6 +898,15 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   }
 
   onRebase((dx, dz) => {
+    rag.shift(dx, dz)
+    for (const h of horses) {
+      if (h.alive && h.wm) {
+        h.x -= dx
+        h.z -= dz
+        h.goal.x -= dx
+        h.goal.z -= dz
+      }
+    }
     for (const r of riders) {
       if (!r.alive) continue
       r.x -= dx
@@ -681,10 +945,18 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
       const h = hoofRank[k]
       h.t += dt
       const r = h.rider
-      if (r) steer(r, h, dt)
-      else loose(h, dt)
-      if (!h.alive) continue
-      const hd = place(h)
+      let hd
+      if (h.wm) hd = worldStep(h, dt)
+      else {
+        if (r) steer(r, h, dt)
+        else loose(h, dt)
+        if (!h.alive) continue
+        hd = place(h)
+      }
+      if (h.wm && !h.ridden && h.dist > 420) {
+        freeHorse(h)
+        continue
+      }
       // Gait from ground speed.
       const speed = Math.hypot(h.vs, h.vd)
       gaitFor(speed, h.gait)
@@ -720,9 +992,8 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
           color = h.h.coat
         }
         // Flip so the head leads: compare the travel direction with the camera's right.
-        sampleAt(h.s, S)
-        const fx = Math.sin(S.heading)
-        const fz = -Math.cos(S.heading)
+        const fx = Math.sin(hd)
+        const fz = -Math.cos(hd)
         w3.set(h.x - cam.x, 0, h.z - cam.z)
         const flip = fx * -w3.z + fz * w3.x > 0 ? 1 : -1
         effects.impostor(h.id, true, h.x, h.y, h.z, Math.floor(fract(P.phase) * 6), flip, 1, !r, color)
@@ -780,6 +1051,17 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
           if (r.state !== 'peel' && rand() < 0.5) yell(r)
         }
         if (h.imp) continue
+      } else if (r.onTrain || r.state === 'leap') {
+        // A jumper (bandits/jumpers.js moves him): posed here, drawn in the train's frame or in the air.
+        if (r.onTrain) worldOf(r, w3)
+        else w3.set(r.x, r.y, r.z)
+        r.dist = Math.hypot(w3.x - cam.x, w3.y - cam.y, w3.z - cam.z)
+        p.tick += dt
+        p.breath += dt * 2
+        if (r.dist > lod.impostor) {
+          crowd.hide(r.parts)
+          continue
+        }
       } else {
         tumble(r, dt)
         if (!r.alive) continue
@@ -808,6 +1090,206 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     crowd.faces.flush()
   }
   const fract = (x) => x - Math.floor(x)
+
+  // --- Jumpers (bandits/jumpers.js) ---
+  function worldOf(r, out) {
+    return out.set(r.jx, r.jy, r.jz).applyMatrix4(train.cars[r.jci].body.matrixWorld)
+  }
+  // The rider leaves the saddle (the horse runs on loose) and is in the air from there.
+  function leaveSaddle(r) {
+    const h = r.horse
+    v3.setFromMatrixPosition(h.bones[HB.saddle])
+    r.x = v3.x
+    r.y = v3.y - 0.9 * r.look.scale
+    r.z = v3.z
+    r.yaw = h.yaw
+    r.mount = false
+    r.state = 'leap'
+    r.burst = 0
+    r.pose.aim = 0
+    r.pose.ride = 0
+    r.spin = 0
+    r.t = 0
+    h.rider = null
+    r.horse = null
+    h.loose = true
+    h.runT = rr(...H.loose.run)
+    h.pose.rear = 0.7
+    if (h.dist < 80) sfx.play('whinny', v3, { rate: h.h.voice })
+  }
+  function landOnTrain(r, ci, x, y, z, yaw) {
+    r.onTrain = true
+    r.jci = ci
+    r.jx = x
+    r.jy = y
+    r.jz = z
+    r.jyaw = yaw
+    r.state = 'roof'
+    r.t = 0
+  }
+  // Thrown off the train: a ragdoll in the dust at the train's speed plus the shove.
+  function tipOff(r, wvx, wvy, wvz, spin) {
+    worldOf(r, v3)
+    r.x = v3.x
+    r.y = v3.y
+    r.z = v3.z
+    r.yaw = train.cars[r.jci].yaw + r.jyaw
+    r.onTrain = false
+    r.mount = false
+    r.state = 'tumble'
+    r.t = 0
+    r.vx = wvx
+    r.vy = wvy
+    r.vz = wvz
+    r.spin = 0
+    r.spinV = spin
+    r.rolls = 2
+    r.roll = 0
+    r.pose.walk = 0
+    r.pose.flail = 1
+    r.pose.aim = 0
+    r.dist = Math.hypot(r.x - cam.x, r.y - cam.y, r.z - cam.z)
+    r.rag = r.dist < RAGDOLL.range ? rag.launch(r.x, r.y, r.z, r.yaw, r.look.scale, wvx, wvy, wvz, spin * 0.5, 0) : null
+    r.ragT = 0
+    r.flashT = R.hitFlash
+    sfx.play('bgrunt', v3, { rate: r.voice })
+    for (const fn of listeners.down) fn(r)
+  }
+
+  // --- Ropes, horses to ride ---
+  const rp = new Vector3()
+  // Best rope target along a view ray: a mounted rider or a loose horse within `range`, nearest the ray (cos of its angle > cosMin).
+  const cand = { kind: '', r: null, h: null, t: 0, cos: 0, x: 0, y: 0, z: 0 }
+  function ropeCandidate(o, d, range, cosMin, horsesToo = true) {
+    let best = cosMin
+    cand.kind = ''
+    for (const r of riders) {
+      if (!r.alive || !r.mount || r.dist > range + 8) continue
+      v3.setFromMatrixPosition(r.bones[BONE.spine])
+      const dx = v3.x - o.x
+      const dy = v3.y - o.y
+      const dz = v3.z - o.z
+      const dist = Math.hypot(dx, dy, dz)
+      if (dist > range || dist < 1) continue
+      const c = (dx * d.x + dy * d.y + dz * d.z) / dist
+      if (c > best) {
+        best = c
+        cand.kind = 'rider'
+        cand.r = r
+        cand.h = r.horse
+        cand.t = dist
+        cand.cos = c
+        cand.x = v3.x
+        cand.y = v3.y
+        cand.z = v3.z
+      }
+    }
+    if (horsesToo) {
+      for (const h of horses) {
+        if (!h.alive || h.rider || h.ridden || h.dist > range + 8) continue
+        v3.setFromMatrixPosition(h.bones[HB.body])
+        const dx = v3.x - o.x
+        const dy = v3.y - o.y
+        const dz = v3.z - o.z
+        const dist = Math.hypot(dx, dy, dz)
+        if (dist > range || dist < 1) continue
+        const c = (dx * d.x + dy * d.y + dz * d.z) / dist
+        if (c > best) {
+          best = c
+          cand.kind = 'horse'
+          cand.r = null
+          cand.h = h
+          cand.t = dist
+          cand.cos = c
+          cand.x = v3.x
+          cand.y = v3.y
+          cand.z = v3.z
+        }
+      }
+    }
+    return cand.kind ? cand : null
+  }
+  // Where the roped thing is now (follows it while the loop flies).
+  function ropePoint(kind, r, h, out) {
+    if (kind === 'rider' && r?.alive) return out.setFromMatrixPosition(r.bones[BONE.spine])
+    if (h?.alive) return out.setFromMatrixPosition(h.bones[HB.body])
+    return null
+  }
+  // A tug pulls the rider out of the saddle toward (fromX, fromZ).
+  function yank(r, fromX, fromZ) {
+    if (!r?.alive || !r.mount) return false
+    const h = r.horse
+    const dx = fromX - h.x
+    const dz = fromZ - h.z
+    const d = Math.hypot(dx, dz) || 1
+    const T = LASSO.tug.rider
+    w3.set((dx / d) * T.pull, T.up, (dz / d) * T.pull)
+    r.flashT = R.hitFlash
+    r.health = 0
+    fall(r, v3.set(dx / d, 0, dz / d), w3)
+    return true
+  }
+  // Roped loose horse: held beside the train (player aboard) or walked in to the player (on the ground).
+  function holdHorse(h, mode, gx = 0, gz = 0) {
+    if (!h?.alive || h.rider) return false
+    if (mode === 'train') {
+      if (h.wm) toTrack(h)
+      h.held = 'train'
+      h.holdT = LASSO.hold.horse
+    } else {
+      toWorldMode(h)
+      h.mode = 'held'
+      h.held = 'ground'
+      h.holdT = 0
+      h.goal.x = gx
+      h.goal.z = gz
+    }
+    return true
+  }
+  function spawnStrayNear(x, z) {
+    const a = rand() * TAU
+    const d = rr(22, 34)
+    const h = spawnStray(x + Math.cos(a) * d, z + Math.sin(a) * d, rand() * TAU)
+    if (h) {
+      h.goal.x = x + Math.cos(a) * 9
+      h.goal.z = z + Math.sin(a) * 9
+    }
+    return h
+  }
+  function mount(h) {
+    if (!h?.alive || h.rider || h.ridden) return false
+    toWorldMode(h)
+    h.ridden = true
+    h.stray = false
+    h.held = ''
+    h.mode = 'ridden'
+    h.input.x = h.input.z = 0
+    h.pose.rear = 0
+    return true
+  }
+  function dismount(h) {
+    if (!h?.alive) return
+    h.ridden = false
+    h.mode = 'wander'
+    h.goal.x = h.x + Math.sin(h.hd) * 4
+    h.goal.z = h.z - Math.cos(h.hd) * 4
+  }
+  function nearestHorse(x, z, maxD) {
+    let best = null
+    let bd = maxD
+    for (const h of horses) {
+      if (!h.alive || h.rider || h.ridden) continue
+      const d = Math.hypot(h.x - x, h.z - z)
+      if (d < bd) {
+        bd = d
+        best = h
+      }
+    }
+    return best
+  }
+  function saddlePos(h, out) {
+    return out.setFromMatrixPosition(h.bones[HB.saddle])
+  }
 
   // --- Ray test (the player's shots): nearest rider part or horse along the ray ---
   const oc = new Vector3()
@@ -892,6 +1374,29 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     setTarget(t) {
       target = t
     },
+    // Phase 8: ropes, riding, jumpers.
+    ropeCandidate,
+    ropePoint,
+    yank,
+    holdHorse,
+    callBack,
+    spawnStray: spawnStrayNear,
+    mount,
+    dismount,
+    nearestHorse,
+    saddlePos,
+    leaveSaddle,
+    landOnTrain,
+    tipOff,
+    worldOf,
+    freeRider,
+    shoveWorld: (r, out) => (r.onTrain ? worldOf(r, out) : out.set(r.x, r.y, r.z)),
+    get horseList() {
+      return horses
+    },
+    get ragdolls() {
+      return rag
+    },
     // n riders out of the desert, some on each side.
     spawn(n) {
       let made = 0
@@ -914,7 +1419,7 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     // Riders still in the saddle and fighting.
     get active() {
       let n = 0
-      for (const r of riders) if (r.alive && r.mount && r.state !== 'leave') n++
+      for (const r of riders) if (r.alive && (r.mount || r.onTrain || r.state === 'leap') && r.state !== 'leave') n++
       return n
     },
     get riding() {
@@ -938,6 +1443,9 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     },
     onDown(fn) {
       listeners.down.push(fn)
+    },
+    onJumperHit(fn) {
+      listeners.jumperHit.push(fn)
     },
     // Dev.
     get list() {

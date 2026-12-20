@@ -1195,3 +1195,111 @@ export function gallopLoop(sr) {
   biquad(d, sr, 'lowpass', 600, 0.7)
   return normalize(seamless(d, sr, 0.2), 0.7)
 }
+
+// --- Phase 8: lasso, dust drag, shoving ------------------------------------------------
+
+// One lap of the loop overhead: a short airy whum (rate is raised as the swing speeds up).
+export function lassoWhirl(sr, variant) {
+  const rand = mulberry32(7100 + variant)
+  const len = Math.floor(sr * 0.3)
+  const d = noise(len, rand)
+  const slice = 384
+  for (let s = 0; s < len; s += slice) {
+    const k = s / len
+    biquad(d.subarray(s, Math.min(len, s + slice + 48)), sr, 'bandpass', 380 + Math.sin(k * Math.PI) * 900 + variant * 90, 1.4)
+  }
+  for (let i = 0; i < len; i++) d[i] *= Math.sin((Math.PI * i) / len) ** 1.6
+  partial(d, sr, 0.02, 140 + variant * 12, 0.05, 0.25)
+  return normalize(d, 0.6)
+}
+
+// The loop let go: a rising hiss and a snap of the wrist.
+export function ropeThrow(sr, variant) {
+  const rand = mulberry32(7200 + variant)
+  const len = Math.floor(sr * 0.42)
+  const d = noise(len, rand)
+  const slice = 256
+  for (let s = 0; s < len; s += slice) {
+    const k = s / len
+    biquad(d.subarray(s, Math.min(len, s + slice + 32)), sr, 'bandpass', 700 + k * 2600 + variant * 160, 1.1)
+  }
+  for (let i = 0; i < len; i++) d[i] *= Math.min(1, i / (sr * 0.02)) * Math.exp(-i / sr / 0.14)
+  noiseHit(d, sr, 0, 0.03, 0.006, 0.7, rand)
+  return normalize(d, 0.75)
+}
+
+// A rope taking weight: stick-slip fibres creaking (shorter, higher and raspier than a door).
+export function ropeCreak(sr, variant) {
+  const rand = mulberry32(7300 + variant)
+  const dur = 0.4 + variant * 0.1
+  const len = Math.floor(sr * dur)
+  const d = new Float32Array(len)
+  let phase = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / len
+    phase += (90 + 150 * t + 40 * Math.sin(t * 17 + variant)) / sr
+    if (phase >= 1) {
+      phase -= 1
+      d[i] = 0.5 + rand() * 0.5
+    }
+  }
+  const rasp = new Float32Array(d)
+  biquad(d, sr, 'bandpass', 1500 + variant * 160, 5)
+  biquad(rasp, sr, 'bandpass', 3100 + variant * 220, 6)
+  for (let i = 0; i < len; i++) {
+    const t = i / len
+    d[i] = (d[i] + rasp[i] * 0.6) * Math.sin(Math.PI * Math.min(1, t * 1.2)) ** 0.7
+  }
+  return normalize(d, 0.55)
+}
+
+// A catch: the rope goes bar-taut (crack of the whip and a low twang).
+export function ropeSnap(sr, variant) {
+  const rand = mulberry32(7400 + variant)
+  const len = Math.floor(sr * 0.5)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.06, 0.008, 1, rand)
+  biquad(d, sr, 'highpass', 900, 0.7)
+  partial(d, sr, 0, 120 + variant * 14, 0.09, 0.9)
+  partial(d, sr, 0.004, 240 + variant * 20, 0.05, 0.4)
+  partial(d, sr, 0, 62, 0.12, 0.6)
+  return normalize(biquad(d, sr, 'lowpass', 7000, 0.7), 0.9)
+}
+
+// A missed loop landing slack in the dust: a soft slap and a hiss.
+export function ropeSlap(sr, variant) {
+  const rand = mulberry32(7500 + variant)
+  const len = Math.floor(sr * 0.3)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 1800, 0.6)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.05) * 0.5
+  partial(d, sr, 0, 90 + variant * 9, 0.05, 0.9)
+  return normalize(d, 0.6)
+}
+
+// Dragged through the dust (loop): sand hissing, grit pops, a body bumping over the ground.
+export function scrapeLoop(sr) {
+  const rand = mulberry32(7600)
+  const dur = 2
+  const len = Math.floor(sr * dur)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 1100, 0.45)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] *= 0.55 + 0.25 * Math.sin(t * 2 * Math.PI * 3.5) + 0.2 * Math.sin(t * 2 * Math.PI * 9.1 + 1)
+  }
+  for (let k = 0; k < 9; k++) partial(d, sr, rand() * (dur - 0.2), 70 + rand() * 40, 0.05, 0.8)
+  return normalize(seamless(d, sr, 0.2), 0.7)
+}
+
+// A shove landing: a cloth-and-body thump with a grunt of air.
+export function shoveHit(sr, variant) {
+  const rand = mulberry32(7700 + variant)
+  const len = Math.floor(sr * 0.32)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 700 + variant * 120, 0.8)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.045)
+  partial(d, sr, 0, 85 + variant * 8, 0.07, 1.1)
+  noiseHit(d, sr, 0.0, 0.03, 0.005, 0.5, rand)
+  return normalize(d, 0.85)
+}

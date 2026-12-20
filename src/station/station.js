@@ -96,6 +96,7 @@ export function createStations({ scene, train }) {
     return st
   })
   let current = 0
+  let forceVisible = false // a player left behind respawns at the next station: it is drawn although the train is far
   const tmp = { x: 0, z: 0, h: 0 }
 
   // First stop mark at or after `from` on level track, with the tower clear of a telegraph pole.
@@ -261,6 +262,9 @@ export function createStations({ scene, train }) {
     get stopped() {
       return state.stopped
     },
+    setForceVisible(on) {
+      forceVisible = on
+    },
     get offset() {
       return state.offset
     },
@@ -284,7 +288,7 @@ export function createStations({ scene, train }) {
     update(dt, trainS, speed) {
       // Only stations near the train are drawn (the passed one hides once it is far behind).
       for (const p of pool) {
-        const vis = p.active && Math.abs(trainS - p.s0) < STATION.drawRange
+        const vis = p.active && (Math.abs(trainS - p.s0) < STATION.drawRange || (forceVisible && p === pool[current]))
         if (vis !== p.visible) {
           p.visible = vis
           p.mesh.visible = p.signs.visible = vis

@@ -264,6 +264,11 @@ export function createReveal({ passengers, stations, train, camera, combat, sfx,
   return {
     raycast,
     hit,
+    // A jumper got in (bandits/jumpers.js): a coach fight, as with a revealed outlaw.
+    intrude(p) {
+      p.letThrough = true
+      begin(p)
+    },
     setEffects(e) {
       effects = e
     },

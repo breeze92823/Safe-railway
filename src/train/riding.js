@@ -61,7 +61,11 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     anim: { kind: '', t: 0, dur: 1, from: new Vector3(), to: new Vector3(), lift: 0, step: null },
     pending: null, // action queued from a key or button, run at the next tick
     shown: false, // first-boarding help shown
+    knockT: 0, // s of loose footing after a shove (little traction: you slide)
+    lastFall: '', // why the rider last left the train: edge | jump | knock | shove
   }
+  const fallListeners = []
+  let extraAction = null // fn() run by the context button / F off the train when no step is near (mount, mash)
   const out = { y: 0, box: null }
 
   const mA = new Matrix4()
@@ -160,7 +164,7 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     st.vx = st.vy = st.vz = 0
   }
 
-  function board(ci, step) {
+  function board(ci, step, time = RIDE.boardTime, lift = 0.45) {
     // Player's world feet -> car space (this runs inside a tick: tick poses).
     train.carMatrixOf(cars[ci], mA)
     mInv.copy(mA).invert()
@@ -173,7 +177,7 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     st.ground = null
     player.riding = true
     player.velocity.x = player.velocity.y = player.velocity.z = 0
-    startAnim('board', RIDE.boardTime, step.to.x, step.to.y, step.to.z, 0.45, step)
+    startAnim('board', time, step.to.x, step.to.y, step.to.z, lift, step)
     if (step.cab) addYaw(cars[ci].yaw - getYaw()) // look at the backhead
     lastYaw = null
     sfx.play('lever', toWorld(ci, step.x, 1.2, step.z, wp), { rate: 0.6 })
@@ -240,7 +244,27 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     const keep = train.speed * RIDE.fallKeep
     const wvx = -sy * keep + st.vx * cy + st.vz * sy
     const wvz = -cy * keep - st.vx * sy + st.vz * cy
+    const cause = st.lastFall || (st.y < RIDE.fallY ? 'jump' : 'edge')
+    st.lastFall = ''
+    const high = st.y
+    const ci = st.ci
     release(x, st.y, st.z, wvx, st.vy, wvz, false)
+    for (const fn of fallListeners) fn(cause, high, ci)
+  }
+  // Thrown off at once (zero health on a roof or platform, a shove): out through the nearer side.
+  function throwOff(side, cause = 'knock') {
+    if (st.mode === 'off' || !player.riding) return false
+    const c = car()
+    st.lastFall = cause
+    st.mode = 'walk'
+    st.grounded = false
+    st.ground = null
+    st.ladder = null
+    st.x = (side || Math.sign(st.x) || 1) * (c.def.box.hw + PLAYER_DIMS.radius + 0.25)
+    st.vx = (side || 1) * 4.5
+    st.vy = Math.max(st.vy, 3.5)
+    fallOff()
+    return true
   }
 
   onForcedLeave(() => {
@@ -299,6 +323,7 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     if (st.mode === 'off') {
       const n = nearestStep()
       if (n) board(n.ci, n.step)
+      else extraAction?.()
       return
     }
     if (st.mode === 'ladder') {
@@ -392,7 +417,7 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
 
     const roof = st.grounded && st.ground?.roof
     if (st.grounded) {
-      const ease = 1 - Math.exp(-(roof ? RIDE.roofTraction : RIDE.traction) * dt)
+      const ease = 1 - Math.exp(-(st.knockT > 0 ? 1.6 : roof ? RIDE.roofTraction : RIDE.traction) * dt)
       st.vx += (wx - st.vx) * ease
       st.vz += (wz - st.vz) * ease
       // Balance: the roof's sway pulls sideways, fading out at the edge.
@@ -593,6 +618,8 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     const action = st.pending
     st.pending = null
     if (action === 'action') runAction()
+    else if (action && action.kind === 'board') board(action.ci, action.step, action.time, action.lift)
+    if (st.knockT > 0) st.knockT = Math.max(0, st.knockT - dt)
     if (st.mode === 'off') {
       // The world controller owns the player; keep ducking in step with the keys.
       return
@@ -729,6 +756,53 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     action,
     doors,
     leave: () => (inCab() ? action() : null),
+    onFall: (fn) => fallListeners.push(fn),
+    // Is the context button / prompt already used by a step, ladder or the cab?
+    get prompting() {
+      return promptKey !== ''
+    },
+    setExtraAction: (fn) => {
+      extraAction = fn
+    },
+    // Knocked about on the train: a car-space impulse (m/s) and a hop; the footing stays loose for `time`.
+    knock(vx, vz, up, time) {
+      if (st.mode !== 'walk') return false
+      st.vx += vx
+      st.vz += vz
+      st.vy = Math.max(st.vy, up)
+      st.grounded = false
+      st.sinceGrounded = RIDE.coyoteTime + 1
+      st.knockT = time
+      st.lastFall = 'shove'
+      st.ladder = null
+      return true
+    },
+    throwOff,
+    // A scripted climb aboard from where the player is (rope, a horse): runs in the next tick.
+    boardAt(ci, step, time, lift) {
+      st.pending = { kind: 'board', ci, step, time, lift }
+    },
+    // The step of car ci nearest to a world point (render space), or null: { step, d }.
+    stepNear(ci, x, z, out = { step: null, d: 0 }) {
+      out.step = null
+      let best = 1e9
+      for (const s of deckOf(ci).steps) {
+        if (s.cab) continue
+        stepTmp.set(s.x, s.y, s.z).applyMatrix4(cars[ci].root.matrixWorld)
+        const d = Math.hypot(stepTmp.x - x, stepTmp.z - z)
+        if (d < best) {
+          best = d
+          out.step = s
+          out.d = d
+        }
+      }
+      return out
+    },
+    // The rider's footing: on a car roof, or on a coach end platform (outside the coach body).
+    get exposed() {
+      if (st.mode === 'off' || !player.riding) return false
+      return !!player.onRoof || Math.abs(st.z - car().def.box.z) > 5.9 || st.ci < 2
+    },
     get inCab() {
       return inCab()
     },

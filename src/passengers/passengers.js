@@ -1593,6 +1593,22 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       beginSit(p, p.seat.side * SEAT_X, FL, rowZ(p.seat.row) + 0.06, Math.PI, true)
       return p
     },
+    // Phase 8: an outlaw bursting in through a coach end door (a jumper who got inside): stands in
+    // the aisle there, ready for reveal.intrude() to start the coach fight.
+    spawnIntruder(ci, z, yaw) {
+      const p = spawn(makeOutlaw(rand, 'plain'))
+      if (!p) return null
+      p.space = 'car'
+      p.ci = ci
+      p.x = 0
+      p.z = z
+      p.y = FL
+      p.yaw = yaw
+      p.state = 'idle'
+      p.seat = null
+      p.letThrough = true
+      return p
+    },
     // Dev: the outlaws alive, with what they wear and where they are.
     outlaws() {
       return pool

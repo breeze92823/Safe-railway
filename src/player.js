@@ -14,6 +14,8 @@ export const player = {
   renderPosition: { x: 0, y: 0, z: 0 }, // feet, interpolated for this frame
   velocity: { x: 0, y: 0, z: 0 },
   grounded: true,
+  mounted: false, // on a horse (combat/recover.js moves the player)
+  friction: 0, // m/s^2 override for the ground slow-down (a rolling fall); 0 = the usual
   riding: false, // on the train: train/riding.js moves the player in the frame of the car underfoot
   facing: SPAWN_FACING, // yaw the body faces, radians (always the view's: first person)
   dims: { ...PLAYER_DIMS }, // height shrinks while ducking (riding.js)
@@ -55,6 +57,8 @@ export function createPlayerBody() {
 export function resetPlayer(spawn = SPAWN, facing = SPAWN_FACING) {
   if (player.riding) leaveHook?.()
   player.riding = false
+  player.mounted = false
+  player.friction = 0
   player.position.x = prev.x = player.renderPosition.x = spawn.x
   player.position.y = prev.y = player.renderPosition.y = spawn.y
   player.position.z = prev.z = player.renderPosition.z = spawn.z
@@ -80,6 +84,18 @@ export function setRidingPose(x, y, z, px, py, pz) {
   prev.x = px
   prev.y = py
   prev.z = pz
+  player.position.x = x
+  player.position.y = y
+  player.position.z = z
+  body.setNextKinematicTranslation({ x, y: y + HALF, z })
+}
+
+// Places a player that something else carries (a horse, a rope): feet at the latest tick and
+// the previous one, plus the body for queries.
+export function setCarriedPose(x, y, z) {
+  prev.x = player.position.x
+  prev.y = player.position.y
+  prev.z = player.position.z
   player.position.x = x
   player.position.y = y
   player.position.z = z
@@ -144,7 +160,7 @@ function approach2D(v, targetX, targetZ, maxDelta) {
 }
 
 function step(dt) {
-  if (player.riding) return // cab.js moves the player
+  if (player.riding || player.mounted) return // cab.js / riding.js / recover.js move the player
   prev.x = player.position.x
   prev.y = player.position.y
   prev.z = player.position.z
@@ -162,7 +178,7 @@ function step(dt) {
   const wishZ = (fwdZ * mv.z + rightZ * mv.x) * scale
   const speed = player.ducking ? PHYSICS.duckSpeed : inputState.sprint ? PHYSICS.sprintSpeed : PHYSICS.walkSpeed
 
-  const rate = !player.grounded ? PHYSICS.airAccel : len > 0.01 ? PHYSICS.accel : PHYSICS.decel
+  const rate = !player.grounded ? PHYSICS.airAccel : len > 0.01 ? PHYSICS.accel : player.friction || PHYSICS.decel
   approach2D(player.velocity, wishX * speed, wishZ * speed, rate * dt)
 
   // Jump: buffered a little before landing, and allowed a little after leaving a ledge.

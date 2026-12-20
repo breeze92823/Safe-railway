@@ -45,7 +45,9 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     fighting: false, // an attack or an outlaw fight is on (director / reveal)
     down: -1, // s knocked down, -1 = on your feet
     warnT: 0,
+    suppressed: false, // the lasso is out: the revolver stays holstered
   }
+  const drawHooks = []
 
   // --- Rays ---
   const o = new Vector3()
@@ -262,6 +264,15 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
   }
 
   function knockDown() {
+    // On a roof or a platform at zero health you are thrown off the train (never a game over:
+    // recover.js rolls you to a stop and shows the ways back).
+    if (player.riding && riding.exposed && !riding.inCab) {
+      st.health = C.getUpHealth
+      st.sinceHit = 0
+      vibrate(C.vibrate.down)
+      riding.throwOff(Math.sign(riding.x) || 1, 'knock')
+      return
+    }
     st.down = 0
     setStunned(true)
     ui.setDown(true)
@@ -287,6 +298,12 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
 
   // --- Draw / holster ---
   function toggle() {
+    if (st.suppressed) {
+      // The revolver is asked for while the lasso is out: swap.
+      st.userDrawn = true
+      for (const fn of drawHooks) fn()
+      return
+    }
     st.userDrawn = !st.userDrawn
     if (!st.userDrawn) {
       aim.setAiming(false)
@@ -330,7 +347,7 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     const atStation = stations.stopped || (Math.abs(train.speed) < 0.5 && Math.abs(stations.offset) < STATION.boardWindow + 20)
     const mode = riding.mode
     st.allowed = !inspection.engaged && st.down < 0 && (player.riding || st.fighting) && !riding.inCab && !riding.boardingCab && mode !== 'ladder' && mode !== 'climb' && (!atStation || st.fighting)
-    const want = st.allowed && st.userDrawn
+    const want = st.allowed && st.userDrawn && !st.suppressed
     gun.request('train', want)
     const armed = want && aim.drawn
     if (armed !== st.armed) {
@@ -373,7 +390,20 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     chest,
     // An attack was called: the gun comes out (if it can).
     alarm() {
-      st.userDrawn = true
+      if (!st.suppressed) st.userDrawn = true
+    },
+    // The lasso is the tool in hand (combat/lasso.js): the revolver stays down.
+    setSuppressed(on) {
+      st.suppressed = on
+      if (on) {
+        st.userDrawn = false
+        aim.setAiming(false)
+        ui.setZoom(false)
+      } else st.userDrawn = true // swapping back: the revolver comes out
+    },
+    onDraw: (fn) => drawHooks.push(fn),
+    get allowed() {
+      return st.allowed
     },
     set fighting(on) {
       st.fighting = on

@@ -38,6 +38,13 @@ import { createCombat } from './combat/combat.js'
 import { createRiders } from './bandits/riders.js'
 import { createDirector } from './bandits/director.js'
 import { createReveal } from './bandits/reveal.js'
+import { createLassoAudio } from './audio/lassoAudio.js'
+import { createLasso } from './combat/lasso.js'
+import { createLassoUi } from './combat/lassoUi.js'
+import { createRecover } from './combat/recover.js'
+import { createShove } from './combat/shove.js'
+import { createJumpers } from './bandits/jumpers.js'
+import { timescale } from './timescale.js'
 import { createPerf } from './perf.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
@@ -196,6 +203,21 @@ riders.setTarget(combat)
 const director = createDirector({ riders, combat, passengers, stations, train, effects, sfx: banditSfx, hud, music })
 reveal = createReveal({ passengers, stations, train, camera, combat, sfx: { play: (n, p, o) => (banditSfx.play(n, p, o) || inspectSfx.play(n, p, o)) }, hud, particles, arrest: inspection.arrest, director })
 reveal.setEffects(effects)
+// --- Lasso, falling off and getting back on, shoving, jumpers (Phase 8) ---
+const lassoSfx = createLassoAudio()
+const anySfx = { play: (n, p, o) => lassoSfx.play(n, p, o) || banditSfx.play(n, p, o) }
+let lasso = null
+let recover = null
+let shove = null
+const lassoUi = createLassoUi({ toggle: () => lasso.toggle(), swingStart: () => lasso.swingStart(), swingEnd: () => lasso.swingEnd(), shove: () => shove.shove(), mash: () => recover.mash() })
+lasso = createLasso({ scene, camera, combat, riding, train, terrain, riders, particles, sfx: anySfx, quality, hud, ui: lassoUi, inspection })
+recover = createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui: lassoUi, sfx: lassoSfx, particles, quality, combat, groundAt: stations.groundAt })
+const jumpers = createJumpers({ riders, train, camera, passengers, reveal, director, combat, riding, sfx: anySfx, sfxStep: sfx, particles, hud, quality })
+shove = createShove({ camera, riding, train, jumpers, combat, inspection, ui: lassoUi, sfx: lassoSfx, particles, lasso, recover })
+function respawnPlayer() {
+  recover.reset()
+  respawn()
+}
 onKey('KeyE', () => wanted.read()) // (at the inspection spot, E is Use: inspection.js takes it first)
 const SM = STATION.music
 let stationMusic = false
@@ -249,12 +271,12 @@ bloxity.subscribeAuth((s) => {
 })
 bloxity.onAvatarChanged(loadAvatar)
 bloxity.onProportionsChanged(() => applyProportions(avatar, bloxity.getProportions()))
-bloxity.onRespawnRequest(respawn)
+bloxity.onRespawnRequest(() => respawnPlayer())
 
 // --- Keys --------------------------------------------------------------------
 onKey('KeyN', () => lighting.toggleDayNight())
-onKey('KeyR', respawn)
-onKey('KeyT', respawn)
+onKey('KeyR', () => respawnPlayer())
+onKey('KeyT', () => respawnPlayer())
 if (import.meta.env.DEV || DEV_MODE) {
   // Dev: K refill coal and water, O pressure to the green, L next station just ahead.
   onKey('KeyK', () => train.engineSim.refill())
@@ -266,7 +288,7 @@ if (import.meta.env.DEV || DEV_MODE) {
   // Y: a bandit attack now (with its warning).
   onKey('KeyY', () => director.now())
 }
-installTouch({ day: () => lighting.toggleDayNight(), respawn })
+installTouch({ day: () => lighting.toggleDayNight(), respawn: () => respawnPlayer() })
 
 // Adaptive quality: sustained low frame rate steps the preset down one notch.
 const ORDER = ['Ultra', 'High', 'Medium', 'Low']
@@ -284,7 +306,8 @@ let nearTimer = 0
 const nearest = { s: 0, distance: 0 }
 
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
+  const realDt = Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
+  const dt = realDt * timescale.update(realDt) // hit-stop and slow motion scale the game's time
   const elapsed = clock.elapsedTime
   perf.begin()
 
@@ -305,8 +328,11 @@ renderer.setAnimationLoop(() => {
   inspection.update(dt)
   reveal.update(dt)
   director.update(dt)
+  jumpers.update(dt)
   riders.update(dt)
   combat.update(dt)
+  recover.update(dt)
+  shove.update(dt)
   player.offSurface = player.riding || stations.groundAt(player.position.x, player.position.z) < player.position.y - 0.3 ? 'sand' : 'wood'
   hud.update(dt)
 
@@ -316,8 +342,11 @@ renderer.setAnimationLoop(() => {
 
   updateCamera(camera, dt)
   combat.afterCamera() // knocked down: the view drops and tips
+  recover.afterCamera() // fell off: the tumble, towed through the dust
+  shove.afterCamera()
   gun.update(dt, getYaw(), Math.abs(inputState.move.x) + Math.abs(inputState.move.z) > 0.1) // the revolver in hand, and its aim zoom
   effects.update(dt)
+  lasso.update(dt) // after the camera and the revolver: the rope hangs from the view
 
   // Streaming: track pieces and terrain around the train and the player.
   nearTimer -= dt
@@ -341,6 +370,7 @@ renderer.setAnimationLoop(() => {
   terrain.setNight(night)
   world.setNight(night)
   particles.setLight(1 - night * 0.75)
+  lasso.setLight(1 - night * 0.7)
 
   audio.updateListener(camera)
   trainAudio.update()
@@ -355,7 +385,7 @@ renderer.setAnimationLoop(() => {
   }
 
   postfx.render()
-  perf.end(dt)
+  perf.end(realDt)
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
   if (shownLoading) {
@@ -388,5 +418,5 @@ if (import.meta.env.DEV) {
     const pitch = -Math.atan2(b.y - eye, Math.hypot(b.x - a.x, b.z - a.z)) // + looks down
     inputState.look.dy += (pitch - getPitch()) / (CAMERA.lookSensitivity * getCameraSensitivity())
   }
-  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, engineSim: train.engineSim }
+  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

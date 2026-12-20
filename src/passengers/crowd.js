@@ -114,13 +114,42 @@ if (vPat > 0.5) {
   }
   const arrays = Object.fromEntries(TYPES.map((t) => [t, meshes[t].instanceMatrix.array]))
   const used = new Uint8Array(max)
-  let top = 0 // highest used index + 1 (instance count)
+  // Instance slots are handed out one by one (lowest free first), not in fixed blocks per
+  // passenger, so the draw count follows the parts really in use. A passenger with 38 of
+  // 54 box slots costs 38, not 54 (the triangle counter and the vertex stage both saw the
+  // zero-size leftovers). The head is the exception: one per passenger at the passenger's index (faceCell).
+  const taken = Object.fromEntries(TYPES.map((t) => [t, new Uint8Array(max * SLOTS[t])]))
+  const lowest = Object.fromEntries(TYPES.map((t) => [t, 0])) // slots below this are all taken
+  let top = 0 // highest used index + 1 (instance count of heads)
   const col = new Color()
 
+  function takeSlot(t, i) {
+    if (t === 'head') return i
+    const a = taken[t]
+    let k = lowest[t]
+    while (a[k]) k++
+    a[k] = 1
+    lowest[t] = k + 1
+    return k
+  }
   function refreshCount() {
     top = 0
     for (let i = 0; i < max; i++) if (used[i]) top = i + 1
-    for (const t of TYPES) meshes[t].count = top * SLOTS[t]
+    for (const t of TYPES) {
+      if (t === 'head') {
+        meshes[t].count = top
+        continue
+      }
+      const a = taken[t]
+      let n = Math.min(a.length, lowest[t])
+      for (let k = a.length - 1; k >= n; k--) {
+        if (a[k]) {
+          n = k + 1
+          break
+        }
+      }
+      meshes[t].count = n
+    }
   }
 
   return {
@@ -138,14 +167,10 @@ if (vPat > 0.5) {
       while (i < max && used[i]) i++
       if (i >= max) return -1
       used[i] = 1
-      const next = { box: 0, head: 0, ball: 0, cyl: 0, cone: 0 }
-      for (const t of TYPES) {
-        const a = arrays[t]
-        for (let k = 0; k < SLOTS[t]; k++) a.set(ZERO, (i * SLOTS[t] + k) * 16)
-      }
-      for (const t of ['box', 'ball']) patterns[t].array.fill(0, i * SLOTS[t], (i + 1) * SLOTS[t])
+      arrays.head.set(ZERO, i * 16)
       for (const p of parts) {
-        p.slot = i * SLOTS[p.type] + next[p.type]++
+        p.slot = takeSlot(p.type, i)
+        arrays[p.type].set(ZERO, p.slot * 16)
         meshes[p.type].setColorAt(p.slot, col.set(p.color))
         if (patterns[p.type]) patterns[p.type].array[p.slot] = p.pat ?? 0
       }
@@ -160,7 +185,13 @@ if (vPat > 0.5) {
     },
     free(i, parts) {
       if (i < 0 || !used[i]) return
-      for (const p of parts) arrays[p.type].set(ZERO, p.slot * 16)
+      for (const p of parts) {
+        arrays[p.type].set(ZERO, p.slot * 16)
+        if (p.type !== 'head') {
+          taken[p.type][p.slot] = 0
+          if (p.slot < lowest[p.type]) lowest[p.type] = p.slot
+        }
+      }
       used[i] = 0
       for (const t of TYPES) meshes[t].instanceMatrix.needsUpdate = true
       refreshCount()

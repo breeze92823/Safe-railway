@@ -75,7 +75,7 @@ export function update(camera, dt) {
 
   followed.x = p.x
   followed.z = p.z
-  if (!initialised || teleported || player.riding) followed.y = p.y // riding: exact (riding.js smooths steps itself)
+  if (!initialised || teleported || player.riding || player.mounted) followed.y = p.y // riding: exact (riding.js smooths steps itself)
   else followed.y += (p.y - followed.y) * (1 - Math.exp(-CAMERA.stepEase * dt))
   initialised = true
 
