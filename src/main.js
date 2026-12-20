@@ -47,6 +47,8 @@ import { createStations } from './station/station.js'
 import { createTower } from './station/tower.js'
 import { createStationAudio } from './audio/stationAudio.js'
 import { createPassengers } from './passengers/passengers.js'
+import { dailyFor, dayOf } from './shared/daily.js'
+import { createLedgerBook, ledgerNews } from './ledger/ledgerBook.js'
 import { createHud } from './hud.js'
 import './run/run.css'
 import { createRun } from './run/run.js'
@@ -342,6 +344,7 @@ function saveAuth() {
 const saves = createSaves({ endpoint: saveEndpoint, auth: saveAuth })
 const saveMark = createSaveMark()
 let shop = null
+let ledgerBook = null
 let combat = null
 let tutorial = null
 let firstMap = false // the first run's route map pulls back (zoom out) once
@@ -351,6 +354,7 @@ const run = createRun({
   onPayout(r) {
     const from = saves.progress.wallet
     const wasTutorial = !!tutorial?.active
+    const before = structuredClone(saves.progress) // Phase 17a: what this run moves in the Ledger and the contracts is the difference
     const res = saves.act({ kind: 'payout', run: r, player: 0, tutorial: wasTutorial })
     // A route opened by this run: the fanfare and the banner, once, when it is certain (a guest at
     // once; signed in, once the server has confirmed the payout: it may refuse it).
@@ -362,12 +366,13 @@ const run = createRun({
     if (wasTutorial) {
       firstMap = true
       tutorial.onPayout(res.tip ?? 0)
-      return { from, to: saves.progress.wallet, first: true, ...firstRunGoals(saves.progress, r, res.tip ?? 0) }
+      return { from, to: saves.progress.wallet, first: true, news: ledgerNews(before, saves.progress), ...firstRunGoals(saves.progress, r, res.tip ?? 0) }
     }
-    return { from, to: saves.progress.wallet }
+    return { from, to: saves.progress.wallet, news: ledgerNews(before, saves.progress) }
   },
   onShop: (from) => openShop(from),
   onMap: (from) => openMap(from),
+  onLedger: () => ledgerBook?.open(),
   startRun: (go) => chooseRoute(saves.progress.routes.selected, { restart: false }).then(go),
   canStore: () => !combat?.fighting && !combat?.down,
   crew: crewNet ? { cmd: crewNet.cmd, again: crewNet.again } : null,
@@ -418,6 +423,7 @@ async function chooseRoute(id, { restart = true } = {}) {
   }
 }
 onRoute((r) => {
+  refreshDaily()
   loadout.setRoute()
   music.setRoute(r.theme) // the travel layer's canyon variant, on the next bar line
 })
@@ -441,6 +447,7 @@ const stationAudio = createStationAudio()
 let tower = null
 tower = createTower({ scene, stations, train, riding, hud, particles, sfx: stationAudio, quality })
 passengers = createPassengers({ scene, stations, train, riding, camera, sfx: stationAudio, hud, quality })
+refreshDaily()
 // --- Wanted board (Phase 5): posters of this station's outlaws; E or READ POSTERS opens them ---
 const wanted = createWanted({ scene, stations, hud, sfx: stationAudio })
 // --- Inspection (Phase 6): papers, the question, hat, beard, baggage; Board / Refuse / Arrest ---
@@ -527,13 +534,20 @@ shove.setExtra((eye, fwd, reach) => events.shoveAt(eye, fwd, reach))
 // --- Phase 10: what the player owns and wears, applied to the game; the store; the save mark ---
 const loadout = createLoadout({ gun, train, sfx })
 loadout.apply(saves.progress)
+// Phase 17a: today's wanted poster waits at its stop until it has been arrested once today (the save says when).
+function refreshDaily() {
+  const day = dayOf(saves.now())
+  passengers?.setDaily(saves.progress.ledger.dailyDay === day ? null : dailyFor(day, currentRoute().legs))
+}
 saves.onChange((p) => {
+  refreshDaily()
   loadout.apply(p)
   tryAnnounce()
   // The saved route (a sign-in, a reload) is the next run's, as long as this one has not left the depot.
   if (!choosing && run.atDepot && p.routes.selected !== currentRoute().id) chooseRoute(p.routes.selected)
   if (shop?.isOpen && run.payoutOpen) run.setWallet(p.wallet)
 })
+ledgerBook = createLedgerBook({ saves, sfx: stationAudio })
 saves.onStatus((s) => {
   saveMark.set(s)
   shop?.setStatus(s)

@@ -40,6 +40,7 @@ export function createSaves({ endpoint, auth = () => '' }) {
     user: (id) => `${K}:user:${id}`,
   }
   const st = {
+    skew: 0, // ms the server's clock is ahead of this device's
     who: { kind: 'guest', id: '' },
     base: fresh(), // last copy the authority confirmed (guest: the save itself)
     pending: [], // ops not yet confirmed by the server
@@ -141,6 +142,7 @@ export function createSaves({ endpoint, auth = () => '' }) {
       }
       st.pending = st.pending.filter((o) => !done.has(o.id))
       st.base = migrate(res.progress)
+      if (Number.isFinite(res.serverTime)) st.skew = res.serverTime - Date.now() // the server owns the date (daily poster, contracts)
       st.tries = 0
       st.retryAt = -1
       persistCache()
@@ -210,6 +212,7 @@ export function createSaves({ endpoint, auth = () => '' }) {
       if (serial !== st.serial) return
       st.lastMs = Math.round(performance.now() - t0)
       st.base = migrate(res.progress)
+      if (Number.isFinite(res.serverTime)) st.skew = res.serverTime - Date.now() // the server owns the date (daily poster, contracts)
       persistCache()
       rebuild()
       setStatus(st.pending.length ? 'saving' : 'saved')
@@ -267,6 +270,7 @@ export function createSaves({ endpoint, auth = () => '' }) {
       const res = await call('/api/railway/save', null, { timeout: SAVE.loadTimeout * 1000 })
       if (serial !== st.serial) return false
       st.base = migrate(res.progress)
+      if (Number.isFinite(res.serverTime)) st.skew = res.serverTime - Date.now() // the server owns the date (daily poster, contracts)
       persistCache()
       rebuild()
       return true
@@ -312,6 +316,8 @@ export function createSaves({ endpoint, auth = () => '' }) {
     get progress() {
       return st.view
     },
+    // The server's time (ms): the day of the daily poster and the contracts is decided from it, never from this device's clock alone.
+    now: () => Date.now() + st.skew,
     get synced() {
       return st.synced
     },

@@ -1,4 +1,6 @@
 import { ONBOARD, SAVE, SHOP } from '../config.js'
+import { ALL_MASK, applyLedger, cleanLedger, dayOf, freshLedger, pagesDone, popcount } from '../shared/daily.js'
+import { LEDGER } from '../config.js'
 import { ROUTES, repChange, routeById, tenderShovels, unlocksAfter } from '../routes.js'
 
 // The saved progress (Phase 10), schema v1. Plain data and pure functions only (no DOM, no
@@ -29,7 +31,9 @@ import { ROUTES, repChange, routeById, tenderShovels, unlocksAfter } from '../ro
 // local player until there is networking.
 
 export const ITEMS = new Map(SHOP.items.map((it) => [it.id, it]))
-const FREE = SHOP.items.filter((it) => it.price === 0).map((it) => it.id)
+const FREE = SHOP.items.filter((it) => it.price === 0 && it.page === undefined).map((it) => it.id)
+export const GUEST_LEDGER_MAX = 5 // a guest save joining an account brings at most this many Ledger kinds (never a whole page)
+const topRoute = (p) => Math.max(1, ...p.routes.unlocked)
 const int = (v, lo = 0, hi = 1e12) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : lo)
 
 export function fresh() {
@@ -41,6 +45,7 @@ export function fresh() {
     train: {},
     routes: { unlocked: [1], best: {}, selected: 1 },
     onboarding: { taught: 0, done: false, rewarded: false },
+    ledger: freshLedger(),
     rep: 0,
     runs: 0,
     bestPayout: 0,
@@ -73,6 +78,8 @@ const MIGRATIONS = {
     const played = int(p.runs) > 0 || int(p.bestPayout) > 0 || (Array.isArray(p.history) && p.history.length > 0)
     return { ...p, onboarding: played ? { taught: ONBOARD.mask, done: true, rewarded: true } : { taught: 0, done: false, rewarded: false }, version: 3 }
   },
+  // 3 -> 4: the Outlaw Ledger and the day's contracts (Phase 17a). Past arrests were never recorded by kind: the book starts empty.
+  3: (p) => ({ ...p, ledger: freshLedger(), version: 4 }),
 }
 function cleanOnboarding(o) {
   const done = o?.done === true
@@ -85,7 +92,9 @@ export function migrate(raw) {
   const out = fresh()
   out.wallet = int(p.wallet)
   const owned = new Set(FREE)
-  if (Array.isArray(p.owned)) for (const id of p.owned) if (ITEMS.has(id) && !ITEMS.get(id).train) owned.add(id)
+  out.ledger = cleanLedger(p.ledger)
+  if (Array.isArray(p.owned)) for (const id of p.owned) if (ITEMS.has(id) && !ITEMS.get(id).train && ITEMS.get(id).page === undefined) owned.add(id)
+  for (const pg of pagesDone(out.ledger.seen)) if (out.ledger.claimed & (1 << pg)) owned.add(LEDGER.pages[pg].item) // a finished page's cosmetic is the ledger's, never the owned list's
   out.owned = [...owned]
   for (const slot of Object.keys(SHOP.defaults)) {
     const id = p.equipped?.[slot]
@@ -136,7 +145,10 @@ export function summary(r) {
   const L = r.ledger ?? {}
   const ledger = {}
   for (const k of ['fares', 'bounties', 'bandits', 'wrongArrest', 'robbed', 'leftBehind', 'tow', 'coal', 'water', 'shed', 'blast', 'herd', 'limit', 'rival']) ledger[k] = int(L[k])
-  const players = Array.isArray(r.players) ? r.players.slice(0, 4).map((q) => ({ id: int(q?.id, 0, 3), team: int(q?.team), personal: int(q?.personal), total: int(q?.total) })) : []
+  const players = Array.isArray(r.players) ? r.players.slice(0, 4).map((q) => ({ id: int(q?.id, 0, 3), team: int(q?.team), personal: int(q?.personal), total: int(q?.total), ledger: int(q?.ledger, 0, ALL_MASK) })) : []
+  const C = r.counts ?? {}
+  const S = r.stats ?? {}
+  const stats = { arrests: int(S.arrests ?? C.bounties, 0, 99), wrong: int(S.wrong ?? C.wrongArrest, 0, 99), bandits: int(S.bandits ?? C.bandits, 0, 999), robbed: int(S.robbed ?? C.robbed, 0, 99), bridges: int(S.bridges ?? C.bridges, 0, 9), bridgesClean: int(S.bridgesClean ?? C.bridgesClean, 0, 9), boss: int(S.boss ?? C.boss, 0, 1) }
   return {
     version: 1,
     route: int(r.route, 1, 6),
@@ -146,6 +158,7 @@ export function summary(r) {
     time: int(r.time, 0, 36000),
     float: int(r.float),
     ledger,
+    stats,
     bonus: int(typeof r.bonus === 'object' ? r.bonus?.amount : r.bonus),
     loan: int(typeof r.loan === 'object' ? r.loan?.repay : r.loan),
     cashBox: int(r.cashBox),
@@ -171,7 +184,7 @@ export function payoutOf(run, player = 0) {
 // Apply one op to p (mutates). Returns { ok, reason?, delta? }. `cap(run)` may clamp a payout and
 // `budget(guest)` a guest save's worth in dollars (the server's plausibility caps); the client
 // passes none.
-export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
+export function apply(p, op, { cap = null, budget = null, who = 'me', now = Date.now() } = {}) {
   if (!op || typeof op.id !== 'string') return { ok: false, reason: 'bad' }
   if (p.applied.includes(op.id)) return { ok: true, reason: 'dup', delta: 0 }
   const done = (r) => {
@@ -198,12 +211,17 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     p.bestPayout = Math.max(p.bestPayout, n)
     p.routes.best[run.route] = Math.max(p.routes.best[run.route] ?? 0, n)
     p.rep = Math.max(-1e6, Math.min(1e6, p.rep + repChange(run)))
+    const topBefore = topRoute(p) // the day's contracts are set by the routes open BEFORE this run opens another
     const opened = unlocksAfter(run, p.rep).filter((id) => !p.routes.unlocked.includes(id))
     for (const id of opened) p.routes.unlocked.push(id)
     p.routes.unlocked.sort((a, b) => a - b)
+    // Phase 17a: the Ledger entries this run's arrests earned, the daily poster and the day's contracts (money and cosmetics only).
+    const led = applyLedger(p.ledger, run.players.find((q) => q.id === (op.player ?? 0))?.ledger ?? 0, run, op.player ?? 0, topBefore, dayOf(now))
+    for (const pg of led.pages) if (!p.owned.includes(LEDGER.pages[pg].item)) p.owned.push(LEDGER.pages[pg].item)
+    p.wallet += led.money
     p.history.push({ ...run, paid: n })
     if (p.history.length > SAVE.history) p.history.splice(0, p.history.length - SAVE.history)
-    return done({ ok: true, delta: n + tip, tip, unlocked: opened })
+    return done({ ok: true, delta: n + tip + led.money, tip, unlocked: opened, ledger: led })
   }
   if (op.kind === 'onboard') {
     const bits = int(op.taught, 0, ONBOARD.mask) & ONBOARD.mask
@@ -219,7 +237,7 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
   }
   if (op.kind === 'buy') {
     const it = ITEMS.get(op.item)
-    if (!it) return { ok: false, reason: 'item' }
+    if (!it || it.page !== undefined) return { ok: false, reason: 'item' } // Ledger rewards are earned, never bought
     if (owns(p, it.id)) return { ok: false, reason: 'owned' }
     if (it.id === 'tender' && ROUTES.some((r) => tenderShovels(r, true) > r.shovelsPerLeg * 1.8 + 1e-6)) return { ok: false, reason: 'cap' }
     // A train upgrade part-paid by the crew costs only what is left.
@@ -254,7 +272,7 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     let left = budget ? Math.max(0, budget(g)) : Infinity
     for (const id of g.owned) {
       const it = ITEMS.get(id)
-      if (owns(p, id) || it.price > left) continue
+      if (it.page !== undefined || owns(p, id) || it.price > left) continue // Ledger cosmetics come only from the account's own ledger
       left -= it.price
       p.owned.push(id)
     }
@@ -283,6 +301,15 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     // The guest's lessons carry over; a finished (or skipped) guest tutorial counts for the account.
     p.onboarding.taught |= g.onboarding.taught
     if (g.onboarding.done) p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true }
+    // The guest's Ledger entries (at most GUEST_LEDGER_MAX kinds, never enough for a page: a guest save cannot be checked).
+    let room = GUEST_LEDGER_MAX
+    for (let b = 0; b < 15 && room > 0; b++) {
+      const bit = 1 << b
+      if ((g.ledger.seen & bit) && !(p.ledger.seen & bit)) {
+        p.ledger.seen |= bit
+        room--
+      }
+    }
     p.migrated.push(gid)
     return done({ ok: true, delta: add })
   }

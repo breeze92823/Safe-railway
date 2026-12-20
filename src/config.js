@@ -869,6 +869,10 @@ export const SHOP = {
     { id: 'whistle-std', tab: 'cosmetics', slot: 'whistle', price: 0, name: 'Standard whistle', desc: 'Three pipes', icon: 'whistle' },
     { id: 'whistle-chime', tab: 'cosmetics', slot: 'whistle', price: 175, name: 'Deep chime', desc: 'Five low pipes', icon: 'whistle' },
     { id: 'whistle-shriek', tab: 'cosmetics', slot: 'whistle', price: 175, name: 'High shriek', desc: 'A sharp two-note scream', icon: 'whistle' },
+    // Phase 17a: earned by completing an Outlaw Ledger page (LEDGER.pages), never for sale (price 0 + `page`: not a starting item either).
+    { id: 'paint-gilt', tab: 'cosmetics', slot: 'paint', price: 0, page: 0, name: 'Gold leaf', desc: 'Ledger page 1: Faces and fakes', icon: 'paint', color: '#b8921f' },
+    { id: 'coat-marshal', tab: 'cosmetics', slot: 'coat', price: 0, page: 1, name: "Marshal's frock", desc: 'Ledger page 2: Costumes', icon: 'coat', color: '#2b2f3a' },
+    { id: 'paint-outlaw', tab: 'cosmetics', slot: 'paint', price: 0, page: 2, name: 'Outlaw black', desc: 'Ledger page 3: The gang', icon: 'paint', color: '#17161a' },
   ],
   // Later phases: shown greyed so there is a goal (never buyable here).
   later: [
@@ -923,8 +927,28 @@ export const TUTORIAL = {
   nag: { first: 14, again: 28, max: 2 }, // s a hint waits before a reminder; s between; most reminders
 }
 
+// The Outlaw Ledger, the daily wanted poster and contracts (Phase 17a; shared/daily.js, save/progress.js, backend catalog.ts
+// mirrors the money). Pages are bitmasks of shared/daily.js KINDS; a finished page pays its cosmetic (a SHOP item with that
+// `page`) and a little money. Everything is Wins/money or a cosmetic earned in play.
+export const LEDGER = {
+  pages: [
+    { name: 'Faces and fakes', bits: [0, 1, 2, 3, 4, 5], item: 'paint-gilt', bonus: 100 }, // plain, beard, hat, dye, patch, specs
+    { name: 'Costumes', bits: [6, 7, 8, 9, 10, 11], item: 'coat-marshal', bonus: 150 }, // gloves, preacher, doctor, lady, bandana, cane
+    { name: 'The gang', bits: [12, 13, 14], item: 'paint-outlaw', bonus: 250 }, // accomplice, gang boss, the daily poster
+  ],
+  daily: {
+    pay: { 1: 150, 2: 200, 3: 260, 4: 340, 5: 440, 6: 600 }, // $ the server adds the first time the day's poster is arrested
+    names: ['Black Jack Hollis', 'Lucky Mabel Crane', 'Dutch Ezekiel Marsh', 'Silent Rufus Vane', 'Calamity Etta Wray', 'Doc Virgil Shaw', 'Mad Hattie Bloom', 'Two-Gun Amos Teague'],
+    crime: 'Train robbery, murder and worse',
+    tier: 99, // the top bounty tier of the route (clamped by economy.bounty and the room)
+  },
+  contracts: 3,
+  kindNames: ['No disguise', 'Fake beard', 'Hat on a bald head', 'Dyed hair', 'Eyepatch', 'Spectacles', 'Gloves', 'Preacher', 'Doctor', 'Lady', 'Bandana', 'Cane', 'Accomplice', 'Gang boss', "Today's poster"],
+  hint: ['Waits in plain sight', 'Check the eyebrows', 'Ask for the hat', 'Grey roots', 'Wrong eye', 'Scar under the frame', 'A finger or a tattoo', 'Heavy boots, gold tooth', 'Heavy boots, gold tooth', 'Too tall, gold tooth', 'The voice gives it away', 'The limp switches legs', 'Arrive in twos', 'Routes 5 and 6', 'A new one each day'],
+}
+
 export const SAVE = {
-  version: 3,
+  version: 4,
   url: import.meta.env.VITE_SAVE_URL || (import.meta.env.DEV ? 'http://localhost:2567' : ''), // '' = the Bloxity server endpoint
   key: 'ifr-save-v1', // localStorage prefix
   history: 10, // run results kept

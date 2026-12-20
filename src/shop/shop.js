@@ -363,6 +363,9 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
           label = 'Equip'
           cls = 'equip'
         }
+      } else if (it.page !== undefined) {
+        label = 'Ledger page' // earned in the Outlaw Ledger, never bought (Phase 17a)
+        cls = 'short'
       } else if (row.armedT > 0) {
         label = `Tap again: ${money(it.price)}`
         cls = 'confirm'
@@ -417,7 +420,7 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
       }
       return
     }
-    if (p.wallet < (it.train && chip ? 1 : it.price)) {
+    if (it.page !== undefined || p.wallet < (it.train && chip ? 1 : it.price)) {
       sfx.no()
       row.btn.classList.remove('shake')
       void row.btn.offsetWidth

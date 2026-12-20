@@ -79,7 +79,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   let movedSince = false
   let stillFor = 0
   let nameIndex = 0
-  const man = { index: -1, tiers: null, regular: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 } // the stop's outlaws (reported once, then counted)
+  const man = { index: -1, tiers: null, regular: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 } // the stop's outlaws (reported once, then counted)
   const names = route.stations
   // Tunnels and the bridge limit (Phase 16b): the same spans every client derives from its zone start.
   const feat = applyRun(featuresFor(route, routeStartS + THEMES.start), route, serial)
@@ -102,7 +102,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       nameIndex++
     }
     st.stopped = st.arrived = false
-    if (!keep) Object.assign(man, { index: st.index, tiers: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 })
+    if (!keep) Object.assign(man, { index: st.index, tiers: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 })
   }
   place(startS === TRAIN.startS ? startS + STATION.first : startS - TRAIN.cab.z + STATION.first)
 
@@ -513,6 +513,20 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
         man.tiers = tiers
         man.helpers = helpers
         man.regular = regular
+        // Outlaw Ledger kinds (Phase 17a): what each reported outlaw is, as bits of shared/daily.js KINDS (0-11 a disguise, 14 the day's
+        // poster, at most one a stop). An arrest names one of these; each can be arrested once, so a client can never name a kind the
+        // stop did not report, nor the same one twice. The server checks the rest (the run's arrest count, the day) at the payout.
+        let poster = 0
+        man.bits = []
+        if (Array.isArray(m.kinds)) {
+          for (let i = 0; i < m.kinds.length && i < tiers.length; i++) {
+            const b = typeof m.kinds[i] === 'number' ? Math.floor(m.kinds[i]) : -1
+            if (b === 14 && !poster) {
+              poster++
+              man.bits.push(14)
+            } else if (b >= 0 && b <= 11) man.bits.push(b)
+          }
+        }
         return true
       }
       case 'arrest': {
@@ -532,7 +546,19 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
             tier = man.regular[man.arrested - man.helperArrested]
             man.arrested++
           }
-          const amount = economy.bounty(tier, payee(seat))
+          // Ledger bit: an accomplice is always 12; otherwise the kind the client names, if the stop reported it and it is still unarrested.
+          let bit = -1
+          if (m.helper === true) bit = 12
+          else if (man.bits) {
+            const k = typeof m.kind === 'number' ? Math.floor(m.kind) : -1
+            const at = k >= 0 ? man.bits.indexOf(k) : -1
+            if (at >= 0) {
+              man.bits.splice(at, 1)
+              bit = k
+              if (k === 14) tier = route.bountyTiers.length - 1 // the day's poster pays the top tier
+            }
+          }
+          const amount = economy.bounty(tier, payee(seat), bit)
           emit('bounty', { seat, amount })
           return true
         }

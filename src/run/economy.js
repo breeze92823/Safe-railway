@@ -15,7 +15,8 @@ const KINDS = ['fares', 'bounties', 'bandits', 'wrongArrest', 'robbed', 'leftBeh
 export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
   const ledger = {}
   const tally = new Float64Array(Math.max(1, players)) // per-player bonus points (co-op: Phase 13/14)
-  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0, rival: 0 }
+  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0, rival: 0, bridges: 0, bridgesClean: 0, boss: 0 }
+  const marks = new Int32Array(Math.max(1, players)) // per-player Outlaw Ledger bits earned this run (shared/daily.js KINDS; the server checks the claim)
   const s = { cash: 0, loan: 0, rep: 0, time: 0 }
   const listeners = []
   let perShovel = route.coalPerLeg / route.shovelsPerLeg
@@ -24,6 +25,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     for (const k of KINDS) ledger[k] = 0
     for (const k in counts) counts[k] = 0
     tally.fill(0)
+    marks.fill(0)
     s.cash = route.float
     s.loan = 0
     s.rep = cfg.reputation
@@ -68,6 +70,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     ledger,
     counts,
     tally,
+    marks,
     state: s,
     get perShovel() {
       return perShovel
@@ -85,9 +88,19 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     },
 
     fare: (n = 1) => (counts.fares += n, gain('fares', route.fare * n)),
+    // Phase 17a: a Ledger entry earned by `player` (bit of shared/daily.js KINDS).
+    mark(player, bit) {
+      if (player >= 0 && player < marks.length && bit >= 0 && bit < 15) marks[player] |= 1 << bit
+    },
+    // Phase 17a: one crossing of the limited bridge ended (clean = no fine).
+    bridge(clean) {
+      counts.bridges++
+      if (clean) counts.bridgesClean++
+    },
     // Arrest bounty by poster tier (0 = lowest this route pays).
-    bounty(tier = 0, player = 0) {
+    bounty(tier = 0, player = 0, bit = -1) {
       counts.bounties++
+      if (bit >= 0) this.mark(player, bit)
       const t = route.bountyTiers
       return gain('bounties', t[clamp(Math.round(tier), 0, t.length - 1)], player)
     },
@@ -191,7 +204,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
         given += personalPart
         const teamPart = last ? team - givenTeam : Math.round(team * (wts[i] / wsum))
         givenTeam += teamPart
-        playersOut.push({ id: ids[i], points: Math.round(tally[ids[i]]), team: teamPart, personal: personalPart, total: teamPart + personalPart })
+        playersOut.push({ id: ids[i], points: Math.round(tally[ids[i]]), team: teamPart, personal: personalPart, total: teamPart + personalPart, ledger: marks[ids[i]] | 0 })
       }
       return {
         version: 1,

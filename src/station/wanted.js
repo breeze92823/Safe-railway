@@ -81,6 +81,21 @@ export function paintPoster(canvas, c) {
   g.fillStyle = C.red
   fit(g, `FOR ${c.outlaw.crime.toUpperCase()}`, 700, 24, 400)
   g.fillText(`FOR ${c.outlaw.crime.toUpperCase()}`, 240, 146)
+  if (c.outlaw.daily) {
+    // The day's poster (Phase 17a): a gold ribbon across the top corner and a bigger reward line.
+    g.save()
+    g.translate(60, 60)
+    g.rotate(-0.55)
+    g.fillStyle = '#b8921f'
+    g.fillRect(-70, -17, 140, 34)
+    g.fillStyle = '#2a1c10'
+    fit(g, "TODAY'S POSTER", 800, 17, 128)
+    g.textBaseline = 'middle'
+    g.fillText("TODAY'S POSTER", 0, 1)
+    g.restore()
+    g.textBaseline = 'alphabetic'
+    g.textAlign = 'center'
+  }
 
   // The sketch, framed.
   const fx = 70

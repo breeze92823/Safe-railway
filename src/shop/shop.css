@@ -339,12 +339,13 @@
 }
 .run-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr 2fr; /* SHOP, MAP (Phase 11), RUN AGAIN */
+  grid-template-columns: 1fr 1fr 1fr 1.6fr; /* SHOP, MAP (Phase 11), LEDGER (Phase 17a), RUN AGAIN */
   gap: 8px;
 }
 .run-actions .run-btn.big {
   min-width: 0;
-  padding: 8px 4px;
+  padding: 8px 2px;
+  font-size: clamp(12px, 3.4vw, 16px);
 }
 .run-actions .run-btn.big.shopb {
   background: linear-gradient(#d9d3c6, #a79d89);

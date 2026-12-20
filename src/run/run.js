@@ -1,6 +1,7 @@
 import { Vector3 } from 'three'
 import { BOILER, ECONOMY, OUTLAWS, RUN, STATION, TRAIN } from '../config.js'
 import { currentRoute } from '../routes.js'
+import { bitOfOutlaw } from '../shared/daily.js'
 import { createEconomy } from './economy.js'
 import { settleAi } from '../shared/crewAi.js'
 import { createRunUi } from './runUi.js'
@@ -15,7 +16,7 @@ import { createRunUi } from './runUi.js'
 
 // Phase 10: onPayout(result) puts the player's share in their wallet and returns { from, to } for
 // the payout screen; onShop(from) opens the depot store; canStore() says if it may open now.
-export function createRun({ onMap = () => {}, startRun = null, stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers, onPayout = null, onShop = () => {}, canStore = () => true, crew = null }) {
+export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = null, stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers, onPayout = null, onShop = () => {}, canStore = () => true, crew = null }) {
   // crew (Phase 13c): { cmd(msg), again() }. The cash box, the books, the stops and the payout belong to
   // the SERVER in a crew run: this object then only shows what the room says and sends the buttons.
   const economy = createEconomy({ players: 4 }) // seat 0 = the player; 1-2 = the AI crew of a solo run (shared/crewAi.js); 3 = unused here
@@ -50,6 +51,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     onLoan: () => takeLoan(),
     onShop: (from) => onShop(from),
     onMap: (from) => onMap(from),
+    onLedger: (from) => onLedger(from),
   })
   economy.onChange(() => ui.setCash(economy.cash))
 
@@ -68,10 +70,11 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
   const bountyListeners = []
   const resultHooks = [] // Phase 16d: fn(economy) just before the books are closed (a gold shipment's cargo)
   function bounty(look, at, seat = 0) {
-    if (crew) return void crew.cmd(look?.outlaw?.helper ? { c: 'arrest', ok: true, helper: true } : { c: 'arrest', ok: true }) // the room decides the amount
+    const bit = bitOfOutlaw(look?.outlaw) // the Outlaw Ledger entry this arrest fills (-1: none)
+    if (crew) return void crew.cmd(look?.outlaw?.helper ? { c: 'arrest', ok: true, helper: true } : bit >= 0 ? { c: 'arrest', ok: true, kind: bit } : { c: 'arrest', ok: true }) // the room decides the amount
     const crime = look?.outlaw?.crime
     const i = Math.max(0, OUTLAWS.crimes.indexOf(crime))
-    const n = economy.bounty(Math.floor(i / 3), seat)
+    const n = economy.bounty(look?.outlaw?.daily ? 99 : Math.floor(i / 3), seat, bit) // the day's poster pays the route's top tier
     pop(n, at)
     cashSfx.jingle()
     for (const fn of bountyListeners) fn(look, n)
@@ -336,6 +339,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     update,
     crewSync,
     crewPayout,
+    setNews: (n) => ui.setNews(n),
     crewRestart,
     fare,
     bounty,

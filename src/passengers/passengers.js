@@ -1,5 +1,5 @@
 import { Euler, Matrix4, Vector3 } from 'three'
-import { AUDIO, CHARACTER, DISGUISE, INSPECTION, OUTLAWS, PASSENGERS, STATION } from '../config.js'
+import { AUDIO, CHARACTER, DISGUISE, INSPECTION, LEDGER, OUTLAWS, PASSENGERS, STATION } from '../config.js'
 import { currentRoute } from '../routes.js'
 import { onRebase } from '../origin.js'
 import { player } from '../player.js'
@@ -491,6 +491,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
   // honest passengers who board freely (no papers). `scripted(st)` returns { waiting } or null.
   let scripted = null
   let crowdSeed = 0
+  let dailyNow = null // Phase 17a: { stop, kind, seed, name } or null (set by main from the server day)
   function populate(st) {
     const R = crowdSeed ? mulberry32(crowdSeed) : rand // crew run: one seed per stop, so everyone sees (and is judged on) the same crowd
     crowdSeed = 0
@@ -503,6 +504,16 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       let o = makeOutlaw(R, kind)
       for (let tries = 0; sc && !o.face.scar && tries < 40; tries++) o = makeOutlaw(R, kind) // the big scar everyone can see
       outlaws.push(o)
+    }
+    // Phase 17a: the day's wanted poster waits at its stop (the same outlaw for everyone: seeded by the server day). It replaces the
+    // first outlaw, so the crowd's random stream and size stay the same on every screen.
+    if (!sc && dailyNow && st.nameIndex === dailyNow.stop && k > 0) {
+      const o = makeOutlaw(mulberry32(dailyNow.seed), dailyNow.kind)
+      o.outlaw.daily = true
+      o.outlaw.name = LEDGER.daily.names[dailyNow.name % LEDGER.daily.names.length]
+      o.outlaw.crime = LEDGER.daily.crime
+      o.noPapers = false
+      outlaws[0] = o
     }
     // Phase 16b: on Routes 3-6 one of a stop's outlaws can be an accomplice (the last one, never the lesson's): a helper whose poster
     // says so, who pays the lowest bounty and stays quiet until the next bandit attack (bandits/reveal.js).
@@ -1610,6 +1621,10 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       }
     },
     // Phase 12: the scripted first run (onboarding/): fn(st) -> { waiting } for the stations it scripts.
+    // Phase 17a: today's wanted poster ({ stop, kind, seed, name } from shared/daily.js dailyFor) or null.
+    setDaily(d) {
+      dailyNow = d
+    },
     setScript(fn) {
       scripted = fn
     },

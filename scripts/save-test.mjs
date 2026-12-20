@@ -1,6 +1,12 @@
 // Run: npx esbuild scripts/save-test.mjs --bundle --platform=node --format=esm --define:import.meta.env.VITE_DEV_MODE='"false"' --define:import.meta.env.DEV=false --define:import.meta.env.VITE_SAVE_URL='""' --outfile=%TEMP%/save.mjs && node %TEMP%/save.mjs
 // The client's save rules (src/save/progress.js); the backend mirrors them (test/Railway.test.ts).
-import { apply, fresh, migrate, payoutOf } from '../src/save/progress.js'
+import { apply as applyRaw, fresh, migrate, payoutOf } from '../src/save/progress.js'
+import { LEDGER } from '../src/config.js'
+import { DAY_MS, contractsFor, dailyFor, dayOf } from '../src/shared/daily.js'
+const DAY = 20800 // a fixed UTC day for every op below
+const apply = (p, o, x) => applyRaw(p, o, { now: DAY * DAY_MS + 5000, ...x })
+const CONTRACTS_ON = LEDGER.contracts
+LEDGER.contracts = 0 // the older checks below are about money and unlocks: no contract pays into them
 let fails = 0
 const eq = (a, b, m) => { if (a !== b) { fails++; console.log('FAIL', m, a, '!=', b) } else console.log('ok  ', m, a) }
 const run = (net) => { const team = Math.round(net * 0.7); return { version: 1, route: 1, legs: 3, time: 500, net, team, personal: net - team, players: [{ id: 0, team, personal: net - team, total: net }], ledger: {}, bonus: { amount: 0 }, loan: { repay: 0 }, rep: -10 } }
@@ -40,13 +46,13 @@ let t = fresh(); apply(t, op({ kind: 'payout', run: r1(9, { counts: { tows: 1 },
 // v1 -> v2
 const v1 = { version: 1, wallet: 120, owned: ['revolver', 'rifle'], equipped: { gun: 'rifle' }, train: {}, rep: 5, runs: 3, bestPayout: 400, history: [{ route: 1, net: 250, paid: 250 }], applied: [], migrated: [] }
 const mm = migrate(v1)
-eq(mm.version, 3, 'v1 loads as current (v3)'); eq(mm.routes.unlocked.join(), '1,2', 'a v1 save that finished a run has Route 2'); eq(mm.routes.best[1], 400, 'best rebuilt'); eq(mm.wallet, 120, 'wallet kept'); eq(mm.equipped.gun, 'rifle', 'items kept')
+eq(mm.version, 4, 'v1 loads as current (v4)'); eq(mm.routes.unlocked.join(), '1,2', 'a v1 save that finished a run has Route 2'); eq(mm.routes.best[1], 400, 'best rebuilt'); eq(mm.wallet, 120, 'wallet kept'); eq(mm.equipped.gun, 'rifle', 'items kept')
 eq(migrate({ version: 1, wallet: 5 }).routes.unlocked.join(), '1', 'a v1 save with no runs stays on Route 1')
 eq(migrate({ routes: { unlocked: [1, 9, 2], selected: 2, best: { 7: 5 } }, version: 2 }).routes.unlocked.join(), '1,2', 'unknown routes dropped')
 // --- Phase 12: schema v3 (onboarding) ---
 const v2old = { version: 2, wallet: 80, owned: ['revolver'], equipped: {}, train: {}, routes: { unlocked: [1, 2], best: { 1: 300 }, selected: 1 }, rep: 5, runs: 2, bestPayout: 300, history: [{ route: 1, net: 250, paid: 250 }], applied: [], migrated: [] }
 const m3 = migrate(v2old)
-eq(m3.version, 3, 'v2 loads as v3'); eq(m3.onboarding.done, true, 'a v2 save with runs skips the tutorial'); eq(m3.onboarding.rewarded, true, '...and has no tip to claim'); eq(m3.wallet, 80, 'v2 wallet kept')
+eq(m3.version, 4, 'v2 loads as v4'); eq(m3.onboarding.done, true, 'a v2 save with runs skips the tutorial'); eq(m3.onboarding.rewarded, true, '...and has no tip to claim'); eq(m3.wallet, 80, 'v2 wallet kept')
 const v2new = migrate({ version: 2, wallet: 0 }); eq(v2new.onboarding.done, false, 'a v2 save with no runs still gets the tutorial')
 eq(migrate({ version: 3, onboarding: { taught: 9999, done: 'yes' } }).onboarding.taught, 63, 'taught bits bounded'); eq(migrate({ version: 3, onboarding: { done: 'yes' } }).onboarding.done, false, 'only a real true counts as done')
 let n = fresh()
@@ -59,4 +65,61 @@ let sk = fresh(); apply(sk, op({ kind: 'skip' })); eq(sk.onboarding.done, true, 
 let pl = fresh(); eq(apply(pl, op({ kind: 'payout', run: r1(7) })).tip, 0, 'a payout without the tutorial flag gets no tip'); eq(pl.onboarding.done, true, 'but any payout ends onboarding')
 let r2t = fresh(); r2t.routes.unlocked.push(2); eq(apply(r2t, op({ kind: 'payout', run: { ...r1(9), route: 2 }, tutorial: true })).tip, 0, 'the tip is Route 1 only')
 const ga = fresh(); const gg = fresh(); gg.onboarding = { taught: 15, done: true, rewarded: true }; apply(ga, op({ kind: 'migrate', guestId: 'g-9', guest: gg })); eq(ga.onboarding.done, true, 'a guest who finished joins the account as done')
+
+// --- Phase 17a: the Outlaw Ledger, the daily poster, contracts ---
+LEDGER.contracts = CONTRACTS_ON
+const lrun = (route, o = {}) => {
+  const r = r1(9, { route, time: 600, ...o })
+  r.stats = { arrests: 0, wrong: 0, bandits: 0, robbed: 0, bridges: 0, bridgesClean: 0, boss: 0, ...(o.stats ?? {}) }
+  r.players = [{ id: 0, team: r.team, personal: r.personal, total: r.net, ledger: o.mask ?? 0 }]
+  return r
+}
+const bit = (...b) => b.reduce((a, x) => a | (1 << x), 0)
+let L = fresh()
+eq(L.ledger.seen, 0, 'a new save has an empty ledger')
+let lr = apply(L, op({ kind: 'payout', run: lrun(1, { net: 10, team: 7, personal: 3, mask: bit(1, 2), stats: { arrests: 2 } }) }))
+eq(L.ledger.seen, bit(1, 2), 'two arrests fill two ledger entries'); eq(lr.ledger.kinds.join(), '1,2', 'the payout names the new entries')
+lr = apply(L, op({ kind: 'payout', run: lrun(1, { mask: bit(1, 2, 3, 4, 5), stats: { arrests: 1 } }) }))
+eq(L.ledger.seen, bit(1, 2, 3), 'a forged mask adds no more kinds than the run had arrests')
+L = fresh()
+lr = apply(L, op({ kind: 'payout', run: lrun(1, { mask: bit(1, 12), stats: { arrests: 5 } }) }))
+eq(L.ledger.seen, bit(1), 'an accomplice entry is refused on Route 1')
+lr = apply(L, op({ kind: 'payout', run: lrun(4, { mask: bit(13), stats: { arrests: 5 } }) })); eq(L.ledger.seen & bit(13), 0, 'a boss entry is refused below Route 5 and with no boss kill')
+L.routes.unlocked = [1, 2, 3, 4, 5]; L.rep = 99
+lr = apply(L, op({ kind: 'payout', run: lrun(5, { mask: bit(13, 12), stats: { arrests: 1, boss: 1 } }) })); eq(L.ledger.seen & bit(13), bit(13), 'a boss kill on Route 5 fills the boss entry')
+// A page: all six of page 0 = the cosmetic and the money, once
+L = fresh()
+const before = L.wallet
+lr = apply(L, op({ kind: 'payout', run: lrun(1, { net: 10, team: 7, personal: 3, mask: bit(0, 1, 2, 3, 4, 5), stats: { arrests: 6 } }) }))
+eq(lr.ledger.pages.join(), '0', 'six kinds finish page 1'); eq(L.owned.includes('paint-gilt'), true, 'the page pays its cosmetic'); eq(L.wallet - before, 10 + LEDGER.pages[0].bonus + lr.ledger.contracts.reduce((a, c) => a + c.paidNow, 0), 'and a little money')
+lr = apply(L, op({ kind: 'payout', run: lrun(1, { net: 10, team: 7, personal: 3, mask: bit(0, 1), stats: { arrests: 2 } }) })); eq(lr.ledger.pages.length, 0, 'a page pays once')
+eq(apply(L, op({ kind: 'buy', item: 'coat-marshal' })).reason, 'item', 'a Ledger cosmetic cannot be bought')
+eq(migrate({ ...L, owned: [...L.owned, 'coat-marshal'] }).owned.includes('coat-marshal'), false, 'nor listed into a save by hand')
+eq(migrate(L).owned.includes('paint-gilt'), true, 'the finished page keeps its cosmetic through a reload')
+// The daily poster pays once a day; the day comes from the clock
+L = fresh(); L.routes.unlocked = [1, 2]
+lr = apply(L, op({ kind: 'payout', run: lrun(2, { mask: bit(14), stats: { arrests: 1 } }) }), { now: 20800 * DAY_MS + 9 }); eq(lr.ledger.daily, LEDGER.daily.pay[2], 'the daily poster pays its money')
+lr = apply(L, op({ kind: 'payout', run: lrun(2, { mask: bit(14), stats: { arrests: 1 } }) }), { now: 20800 * DAY_MS + 99999 }); eq(lr.ledger.daily, 0, 'but only once the same day')
+lr = apply(L, op({ kind: 'payout', run: lrun(2, { mask: bit(14), stats: { arrests: 1 } }) }), { now: 20801 * DAY_MS + 3 }); eq(lr.ledger.daily, LEDGER.daily.pay[2], 'a new UTC day, a new poster')
+eq(JSON.stringify(dailyFor(20800, 3)), JSON.stringify(dailyFor(20800, 3)), 'the poster is the same for everyone'); eq(dailyFor(20800, 3).stop < 2, true, 'it waits at a stop with a crowd')
+eq(dailyFor(20800, 3).kind !== dailyFor(20801, 3).kind || dailyFor(20800, 3).seed !== dailyFor(20801, 3).seed, true, 'and changes with the day')
+// Contracts: three, the same for the same day, progress sums over the day, each pays once
+const cs = contractsFor(DAY, 1) // a fresh save opens its day at top 1
+eq(cs.length, 3, 'three contracts a day'); eq(JSON.stringify(cs), JSON.stringify(contractsFor(DAY, 1)), 'same for everyone'); eq(contractsFor(DAY, 1).every((c) => c.id !== 'bridge'), true, 'no bridge contract before Route 3')
+let C = fresh()
+const first = cs[0]
+const stats = { arrest: { arrests: 3 }, bandits: { bandits: 6 }, aboard: { bridgesClean: 0 }, clean: {}, earn: {}, bridge: {} }
+const lc = (o, runNo = 0) => lrun(1, { net: 1000, team: 700, personal: 300, bonus: { amount: 0, aboard: 20 }, tows: 0, stats: o, time: 600 + runNo })
+let paid = 0
+for (let k = 0; k < 4; k++) { const r = apply(C, op({ kind: 'payout', run: lc({ arrests: 3, bandits: 6, wrong: 0 }, k) })); paid += r.ledger.contracts.reduce((a, c) => a + c.paidNow, 0) }
+eq(C.ledger.paid, 7, 'four good runs finish all three contracts'); eq(paid, cs.reduce((a, c) => a + c.pay, 0), 'and each pays exactly once')
+let W = fresh(); const rw = apply(W, op({ kind: 'payout', run: lc({ arrests: 3, wrong: 1 }, 0) })); eq(rw.ledger.contracts.find((c, i) => cs[i].id === 'arrest')?.have ?? 0, 0, 'wrong arrests count for nothing toward the no-wrongful-arrest contract')
+const nextDay = apply(C, op({ kind: 'payout', run: lc({ arrests: 3, bandits: 6 }, 9) }), { now: 20801 * DAY_MS + 5 }); eq(C.ledger.day, 20801, 'a new day resets the contracts'); eq(nextDay.ledger.contracts.every((c) => c.have <= c.n), true, 'progress never passes the goal')
+// guests: a hand-edited guest ledger brings at most 5 kinds, never a page, no money
+const acct2 = fresh(); const gl = fresh(); gl.ledger.seen = 0x7fff; gl.ledger.claimed = 7; gl.owned.push('paint-gilt'); const w0 = acct2.wallet
+apply(acct2, op({ kind: 'migrate', guestId: 'g-L', guest: gl })); eq(acct2.owned.includes('paint-gilt'), false, 'a guest cannot bring a Ledger cosmetic'); eq(acct2.ledger.seen === 0x1f, true, 'a guest brings at most five entries'); eq(acct2.ledger.claimed, 0, 'and no claimed pages'); eq(acct2.wallet, w0, 'and no money')
+// v3 -> v4
+const v3 = migrate({ version: 3, wallet: 50, runs: 2, history: [], routes: { unlocked: [1, 2], best: {}, selected: 1 }, onboarding: { taught: 63, done: true, rewarded: true } })
+eq(v3.version, 4, 'v3 loads as v4'); eq(v3.ledger.seen, 0, 'with an empty ledger'); eq(v3.wallet, 50, 'and the wallet kept')
+
 console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0)

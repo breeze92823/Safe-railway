@@ -50,6 +50,8 @@ export function createBoss({ route, rand = Math.random, host, enabled = true }) 
     if (how === 'down') {
       amount = B.bounty[rid] ?? 0
       host.economy.saved(amount, host.payee(seat))
+      host.economy.counts.boss++
+      host.economy.mark?.(host.payee(seat), 13) // the Outlaw Ledger's gang boss entry (Phase 17a)
     } else {
       amount = host.economy.fine('robbed', Math.min(B.robCap, Math.round(host.economy.cash * rr(...B.robShare))))
     }

@@ -103,6 +103,7 @@ export function createLimits({ features, host }) {
           st.inside = false
           st.done = true
           const amount = st.over > 0.05 ? host.economy.fine('limit', Math.min(F.limit.cap, Math.round(st.over * F.limit.perSec))) : 0
+          host.economy.bridge?.(!amount)
           host.emit('limit', { id: st.id, over: Math.round(st.over * 10) / 10, amount, speed: lim.speed })
         }
       }

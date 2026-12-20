@@ -1,3 +1,5 @@
+import { bitOfOutlaw } from '../shared/daily.js'
+import { ledgerNews } from '../ledger/ledgerBook.js'
 import { Vector3 } from 'three'
 import { OUTLAWS, SHOP, TRAIN } from '../config.js'
 import { paidOf } from '../save/progress.js'
@@ -52,7 +54,8 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
   stations.onPlace((st) => {
     if (!net.connected || !st.outlaws) return
     const tiers = st.outlaws.map((o) => (o.outlaw?.helper ? 10 : 0) + Math.floor(Math.max(0, OUTLAWS.crimes.indexOf(o.outlaw?.crime)) / 3)) // +10 marks an accomplice (Phase 16b)
-    net.cmd({ c: 'manifest', tiers })
+    const kinds = st.outlaws.map((o) => bitOfOutlaw(o.outlaw)) // the Outlaw Ledger kind of each (Phase 17a)
+    net.cmd({ c: 'manifest', tiers: tiers.map((t, i) => (st.outlaws[i].outlaw?.daily ? 9 : t)), kinds })
   })
   net.on('restart', () => {
     stations.crewReset()
@@ -63,8 +66,10 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
   net.on('payout', async (m) => {
     const mine = m.paid?.[net.seat]
     const from = saves.progress.wallet
+    const before = structuredClone(saves.progress)
     run.crewPayout(m.result, { from, to: mine?.ok && Number.isFinite(mine.wallet) ? mine.wallet : from })
     const ok = await saves.refresh()
+    if (ok) run.setNews(ledgerNews(before, saves.progress)) // the room paid the Ledger and contracts; the refreshed save says what moved
     if (ok && mine?.unlocked?.length) announce(mine.unlocked[0])
   })
   net.on('roster', () => {})

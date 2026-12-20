@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { AI, RUN } from '../config.js'
+import { AI, LEDGER, RUN } from '../config.js'
 
 // The run's screens (Phase 9). Everything is built once; afterwards only text that changed is
 // written (textContent, never innerHTML), numbers are animated on single nodes (no layout reads,
@@ -24,7 +24,7 @@ function el(tag, cls, parent, text) {
   return e
 }
 
-export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBuyCoal, onLoan, onShop, onMap = () => {} }) {
+export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBuyCoal, onLoan, onShop, onMap = () => {}, onLedger = () => {} }) {
   const host = document.querySelector('.hud') ?? document.body
   const root = el('div', 'run-ui', host)
 
@@ -61,6 +61,9 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const mapChip = el('button', 'run-btn loan run-mapchip hidden', root, 'ROUTE MAP [M]')
   mapChip.type = 'button'
   press(mapChip, () => onMap('depot'))
+  const ledgerChip = el('button', 'run-btn loan run-mapchip run-ledgerchip hidden', root, 'LEDGER') // Phase 17a
+  ledgerChip.type = 'button'
+  press(ledgerChip, () => onLedger('depot'))
 
   // --- Pops ---
   const pops = []
@@ -106,10 +109,14 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const walletRow = el('div', 'run-wallet', card)
   el('span', '', walletRow, 'Your wallet')
   const walletVal = el('b', '', walletRow, '$0')
+  const newsBox = el('div', 'run-news hidden', card) // Phase 17a: ledger entries, pages, the daily poster and contracts this run moved
   const nextBox = el('div', 'run-next hidden', card) // the first run: the tip and three reasons to ride again (Phase 12)
   const actions = el('div', 'run-actions', card)
   const shopBtn = el('button', 'run-btn big shopb', actions, 'SHOP')
   const mapPay = el('button', 'run-btn big shopb', actions, 'MAP') // Phase 11: the route map
+  const ledgerPay = el('button', 'run-btn big shopb', actions, 'LEDGER') // Phase 17a
+  ledgerPay.type = 'button'
+  press(ledgerPay, () => onLedger('payout'))
   const again = el('button', 'run-btn big', actions, 'RUN AGAIN')
   again.type = shopBtn.type = mapPay.type = 'button'
   press(again, () => onRestart())
@@ -186,7 +193,23 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     for (const g of w.goals ?? []) h += `<div class="rn-goal"><b>${esc(g.title)}</b><span>${esc(g.sub)}</span><i style="--p:${Math.round(Math.max(0, Math.min(1, g.pct)) * 100)}%"></i></div>`
     return h
   }
+  // What this run moved in the Outlaw Ledger and the day's contracts (ledger/ledgerBook.js ledgerNews). Safe to call again once a signed-in
+  // save has confirmed (a crew payout), and with null to clear it.
+  function setNews(n) {
+    if (!n?.any) {
+      newsBox.classList.add('hidden')
+      return
+    }
+    let h = ''
+    for (const k of n.kinds) h += `<span class="nw"><b>New in the Ledger:</b> ${esc(LEDGER.kindNames[k])}</span>`
+    for (const pg of n.pages) h += `<span class="nw ok"><b>Page complete:</b> ${esc(LEDGER.pages[pg].name)}. A new cosmetic and ${money(LEDGER.pages[pg].bonus)}</span>`
+    if (n.daily) h += `<span class="nw ok"><b>Today's poster caught!</b> A bonus on top of the bounty</span>`
+    for (const c of n.contracts) if (c.have > 0 || c.now) h += `<span class="nw ${c.now ? 'ok' : ''}">${c.now ? `<b>Contract done +${money(c.pay)}:</b> ` : 'Contract: '}${esc(c.text)} (${Math.min(c.have, c.n)}/${c.n})</span>`
+    newsBox.innerHTML = h
+    newsBox.classList.remove('hidden')
+  }
   function showPayout(r, wallet = null) {
+    setNews(wallet?.news ?? null)
     st.result = r
     st.walletFrom = wallet ? wallet.from : 0
     st.walletTo = wallet ? wallet.to : 0
@@ -197,6 +220,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     walletRow.classList.toggle('hidden', !wallet)
     shopBtn.classList.remove('on')
     mapPay.classList.remove('on')
+    ledgerPay.classList.remove('on')
     st.first = !!wallet?.first
     nextBox.classList.add('hidden')
     if (st.first) nextBox.innerHTML = nextHtml(wallet)
@@ -279,6 +303,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     again.classList.add('on')
     shopBtn.classList.add('on')
     mapPay.classList.add('on')
+    ledgerPay.classList.add('on')
     if (st.first) {
       nextBox.classList.remove('hidden')
       shopBtn.classList.add('hint-glow')
@@ -408,7 +433,11 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
       note.classList.toggle('hidden', !text)
     },
     setShop,
-    setMapChip: (on) => mapChip.classList.toggle('hidden', !on),
+    setMapChip: (on) => {
+      mapChip.classList.toggle('hidden', !on)
+      ledgerChip.classList.toggle('hidden', !on)
+    },
+    setNews,
     // The run-again button names the next route.
     setAgain: (text) => {
       if (again.textContent !== text) again.textContent = text
