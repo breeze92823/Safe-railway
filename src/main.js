@@ -27,6 +27,7 @@ import { createSoloAi } from './crewai/soloAi.js'
 import { createAiWorld } from './crewai/aiWorld.js'
 import { createJobChip } from './crewai/jobChip.js'
 import './net/crew.css'
+import './hub/backToHub.js' // a small HUB pill back to Junction Town (hub.html)
 import { createRemoteEngine } from './net/remoteEngine.js'
 import { createRemotes } from './net/remotes.js'
 import { wireCrew } from './net/crewGame.js'

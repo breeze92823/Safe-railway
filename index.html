@@ -2,6 +2,20 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // The hub (hub.html) is the landing page. The game opens directly for a crew (?crew=), a friend invite (?roomId=),
+      // a solo run from the hub (?play=1), dev (?nohub=1), or when this tab is already in a run (a reload stays in it).
+      ;(function () {
+        var q = new URLSearchParams(location.search)
+        var inGame = false
+        try { inGame = !!sessionStorage.getItem('ifr-in-game') } catch (e) {}
+        if (q.has('crew') || q.has('roomId') || q.has('play') || q.has('nohub') || inGame) {
+          try { sessionStorage.setItem('ifr-in-game', '1') } catch (e) {}
+          return
+        }
+        location.replace('./hub.html' + location.search)
+      })()
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="theme-color" content="#3b2a20" />
     <title>Iron Frontier Railway</title>
