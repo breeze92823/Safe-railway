@@ -530,6 +530,7 @@ export function createTrain(scene, particles, opts = {}) {
     onClack: (fn) => listeners.clack.push(fn),
     setNight(t) {
       materials.glass.emissiveIntensity = t * 1.8
+      materials.glass.opacity = 0.14 + t * 0.4 // lit windows at night
       materials.lamp.emissiveIntensity = 1.2 + t * 4
     },
   }

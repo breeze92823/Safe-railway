@@ -8,14 +8,16 @@ import {
   Matrix4,
   Mesh,
   MeshStandardMaterial,
+  IcosahedronGeometry,
   Quaternion,
   SphereGeometry,
+  TorusGeometry,
   Vector2,
   Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { TRAIN, TRACK } from '../config.js'
-import { mulberry32 } from '../textures.js'
+import { mulberry32, toTexture } from '../textures.js'
 import { Deck } from './deck.js'
 
 // Procedural models for the 4-4-0 engine, tender and coaches. Every car is
@@ -42,9 +44,34 @@ export function createMaterials() {
     roof: m(C.roof, { roughness: 0.85 }),
     coal: m(C.coal, { roughness: 0.9, flatShading: true }),
     // Windows and lamp glow at night (train.setNight drives emissiveIntensity).
-    glass: m(C.glass, { roughness: 0.15, metalness: 0.3, emissive: new Color('#ffb35c'), emissiveIntensity: 0 }),
+    // Phase 17: real glass. It was an opaque dark box, so the outside looked black from the cab and every coach. Now clear and
+    // faint (train.setNight raises the opacity and the amber glow at night), never writing depth so passengers and scenery show through.
+    glass: m(C.glass, { roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.14, depthWrite: false, emissive: new Color('#ffb35c'), emissiveIntensity: 0 }),
+    // Side mirrors: polished metal that picks up the scene's environment map (a free reflection, no render target).
+    mirror: m('#dbe9f3', { roughness: 0.04, metalness: 1, envMapIntensity: 1.6 }),
     lamp: m(C.lamp, { emissive: new Color(C.lamp), emissiveIntensity: 1.2 }),
+    // Phase 17: the cab's diamond-plate floor and the cream gauge faces (the reference cab: dark metal, brass fittings).
+    plate: m('#8a8f96', { roughness: 0.55, metalness: 0.5, map: plateTexture() }),
+    cream: m('#e9e2cf', { roughness: 0.5 }),
   }
+}
+
+// A small tiling diamond-plate pattern (64 px, drawn once).
+function plateTexture() {
+  const c = document.createElement('canvas')
+  c.width = c.height = 64
+  const g = c.getContext('2d')
+  g.fillStyle = '#3c4046'
+  g.fillRect(0, 0, 64, 64)
+  g.fillStyle = '#6d737b'
+  for (const [x, y, a] of [[16, 16, 0.78], [48, 48, 0.78], [48, 16, -0.78], [16, 48, -0.78]]) {
+    g.save()
+    g.translate(x, y)
+    g.rotate(a)
+    g.fillRect(-11, -2.4, 22, 4.8)
+    g.restore()
+  }
+  return toTexture(c, { repeat: 1, srgb: true, anisotropy: 4 })
 }
 
 // Collects transformed primitives per material, then merges them.
@@ -113,6 +140,59 @@ function ladderMesh(b, x, face, e, y0, y1) {
   for (let y = y0 + 0.3; y <= top + 1e-3; y += 0.3) b.box('iron', 0.4, 0.035, 0.035, x, y, zc)
 }
 
+// Phase 17: the driver's cab dressed like the reference (dark charcoal metal, a rounded backhead with a brass pipe arc over its top, twin
+// gauges on a bracket, brass hand-wheels and levers, window frames, a coal bin, diamond-plate floor). Everything is static and merged into the
+// engine's existing meshes (iron / black / brass / coal) plus the cab-only plate and cream materials: about 70 boxes and a few small
+// curves, no new draw calls beyond the two materials. The moving parts (needle, throttle, door, valves) stay in cab.js.
+function wheel(b, x, y, z, r = 0.075) {
+  b.add('brass', new TorusGeometry(r, 0.012, 5, 12), x, y, z)
+  b.box('brass', r * 2, 0.014, 0.014, x, y, z)
+  b.box('brass', 0.014, r * 2, 0.014, x, y, z)
+  b.cyl('brass', 0.02, 0.05, x, y, z - 0.02, 'z', 6)
+}
+function cabDetail(b, { floor, cabZ, cabD, bh, boilerY }) {
+  const zf = bh + 0.02
+  // Rounded backhead: a dark disc with a raised panel and seams, and a copper pipe arcing over the top (the reference's centrepiece).
+  b.add('iron', new CylinderGeometry(0.97, 0.97, 0.1, 28).rotateX(Math.PI / 2), 0, boilerY + 0.08, bh - 0.02)
+  b.add('iron', new CylinderGeometry(0.86, 0.9, 0.06, 28).rotateX(Math.PI / 2), 0, boilerY + 0.08, bh + 0.03)
+  b.box('iron', 0.03, 1.6, 0.03, 0, boilerY + 0.08, zf + 0.03) // the vertical seam
+  b.add('brass', new TorusGeometry(0.93, 0.024, 6, 24, Math.PI), 0, boilerY + 0.08, zf + 0.04)
+  // Twin gauges on a bracket above the door: the live one (cab.js) sits at TRAIN.cab.gauge; this is its twin.
+  const gy = floor + 1.52
+  b.box('iron', 0.74, 0.07, 0.08, 0.27, gy - 0.26, zf + 0.04) // bracket
+  b.cyl('brass', 0.2, 0.05, 0.06, gy, zf + 0.04, 'z', 20) // twin rim (x = live x - 0.42)
+  b.cyl('cream', 0.165, 0.02, 0.06, gy, zf + 0.075, 'z', 20)
+  b.box('black', 0.012, 0.13, 0.01, 0.06, gy + 0.03, zf + 0.09, 0, 0, 0.9) // its needle
+  for (const x of [0.06, 0.48]) b.add('brass', new TorusGeometry(0.06, 0.014, 5, 10, Math.PI), x, gy - 0.3, zf + 0.04, 0, 0, Math.PI) // U-pipes
+  // Hand-wheels (steam valves) and levers either side of the door.
+  wheel(b, -0.7, floor + 1.15, zf + 0.06)
+  wheel(b, 0.72, floor + 0.62, zf + 0.06)
+  wheel(b, -0.55, floor + 0.35, zf + 0.06, 0.06)
+  for (const s of [-1, 1]) {
+    b.box('brass', 0.055, 0.95, 0.045, s * 0.98, floor + 1.05, zf + 0.12, 0, 0, s * 0.06) // tall brass lever
+    b.box('iron', 0.1, 0.1, 0.1, s * 0.98, floor + 0.55, zf + 0.1)
+    b.box('black', 0.13, 0.28, 0.06, s * 0.98, floor + 0.34, zf + 0.1) // ratchet quadrant
+  }
+  // Windows framed in dark metal: the side frames and a central pillar behind the engineer, like the reference.
+  for (const s of [-1, 1]) {
+    const x = s * 1.33
+    b.box('black', 0.06, 0.1, cabD - 0.4, x, floor + 1.77, cabZ) // top rail
+    b.box('black', 0.06, 0.78, 0.12, x, floor + 1.3, cabZ - cabD / 2 + 0.42) // front frame post
+    b.box('black', 0.06, 0.78, 0.12, x, floor + 1.3, cabZ + cabD / 2 - 0.46) // rear frame post
+    b.box('iron', 0.04, 0.86, cabD - 0.2, x, floor + 0.43, cabZ) // wall lining under the window
+    b.box('black', 0.2, 0.05, cabD - 0.3, s * 1.23, floor + 0.9, cabZ) // an elbow rest along the sill
+  }
+  b.box('iron', 0.1, 1.6, 0.14, 0, floor + 1.45, cabZ + cabD / 2 - 0.08) // central rear pillar
+  // The coal bin on the left with a pile of lumps (fixed positions: no randomness at run time).
+  const bx = -1.08
+  const bz = cabZ + 0.55
+  b.box('iron', 0.46, 0.34, 1.1, bx, floor + 0.23, bz)
+  const lumps = [[0, 0, 0.14], [0.1, 0.05, 0.12], [-0.08, 0.3, 0.13], [0.05, 0.36, 0.11], [-0.04, -0.3, 0.12], [0.08, -0.38, 0.13], [-0.06, 0.62 - 0.2, 0.1], [0.1, -0.12, 0.1]]
+  for (const [dx, dz, r] of lumps) b.add('coal', new IcosahedronGeometry(r, 0), bx + dx, floor + 0.44 + r * 0.2, bz + dz)
+  // Roof chain: the whistle cord's brass D-handle hangs from a bracket (the cord itself is the moving part).
+  b.box('iron', 0.5, 0.05, 0.06, 0.32, floor + 2.05, 2.95)
+}
+
 // --- Engine (4-4-0) ---------------------------------------------------------------------
 export function buildEngine(materials) {
   const b = new Builder()
@@ -174,7 +254,7 @@ export function buildEngine(materials) {
   const cabD = K.depth
   const floor = K.floor
   b.box('black', 1.5, 1.1, 1.2, 0, 1.4, 1.8)
-  b.box('wood', 2.8, 0.12, cabD, 0, floor, cabZ) // floor
+  b.box('plate', 2.8, 0.12, cabD, 0, floor, cabZ) // floor (diamond plate, Phase 17)
   // Backhead: boiler end plate filling the front of the cab, door frame and fire-hole ring.
   const bh = K.backhead
   b.box('iron', 1.9, 1.95, 0.12, 0, floor + 0.98, bh - 0.06)
@@ -195,24 +275,30 @@ export function buildEngine(materials) {
   // Front wall around the boiler with two windows (lower panel, posts, header).
   const fw = cabZ - cabD / 2
   for (const s of [-1, 1]) b.box('red', 0.45, 0.9, 0.12, s * 1.17, floor + 0.45, fw)
-  b.box('red', 2.8, 0.4, 0.12, 0, floor + 1.85, fw)
-  for (const x of [-1.3, 1.3]) b.box('red', 0.3, 0.6, 0.12, x, floor + 1.25, fw)
-  for (const x of [-0.95, 0.95]) b.box('glass', 0.4, 0.55, 0.04, x, floor + 1.25, fw)
+  // Phase 17: the front opens up so the track ahead can be seen past the boiler: the posts are gone, the header sits above eye height
+  // and each front window is wide and tall (it was 0.4 x 0.55 behind a post and a header that sat right at eye level).
+  b.box('red', 2.8, 0.3, 0.12, 0, floor + 2.0, fw)
+  for (const sx of [-1, 1]) b.box('glass', 0.62, 0.95, 0.04, sx * 1.07, floor + 1.375, fw)
   // Side walls with a window each.
   for (const s of [-1, 1]) {
     const x = s * 1.4
-    b.box('red', 0.12, 1.0, cabD, x, floor + 0.5, cabZ)
+    b.box('red', 0.12, 0.85, cabD, x, floor + 0.425, cabZ) // lower panel (lowered in Phase 17: a bigger window to look out of)
     b.box('red', 0.12, 0.35, cabD, x, floor + 1.9, cabZ)
-    b.box('red', 0.12, 0.65, 0.35, x, floor + 1.35, cabZ - cabD / 2 + 0.18)
-    b.box('red', 0.12, 0.65, 0.45, x, floor + 1.35, cabZ + cabD / 2 - 0.22)
-    b.box('glass', 0.03, 0.62, cabD - 0.82, x, floor + 1.35, cabZ - 0.07)
-    b.box('trim', 0.14, 0.06, cabD, x, floor + 1.02, cabZ)
-    b.box('trim', 0.14, 0.06, cabD, x, floor + 1.7, cabZ)
+    b.box('red', 0.12, 0.88, 0.35, x, floor + 1.29, cabZ - cabD / 2 + 0.18)
+    b.box('red', 0.12, 0.88, 0.45, x, floor + 1.29, cabZ + cabD / 2 - 0.22)
+    if (s < 0) b.box('glass', 0.03, 0.86, cabD - 0.82, x, floor + 1.29, cabZ - 0.07) // the driver's (right-hand) window is left OPEN
+    // Side mirror on an arm at the front edge of the window: frame, arm and a polished face turned a little toward the driver.
+    b.box('black', 0.34, 0.03, 0.03, s * 1.57, floor + 1.55, cabZ - cabD / 2 + 0.22)
+    b.box('black', 0.05, 0.3, 0.2, s * 1.76, floor + 1.55, cabZ - cabD / 2 + 0.22, 0, -s * 0.5, 0)
+    b.box('mirror', 0.02, 0.25, 0.15, s * 1.735, floor + 1.55, cabZ - cabD / 2 + 0.235, 0, -s * 0.5, 0)
+    b.box('trim', 0.14, 0.06, cabD, x, floor + 0.87, cabZ)
+    b.box('trim', 0.14, 0.06, cabD, x, floor + 1.73, cabZ)
     // Cab steps and grab rail.
     b.box('black', 0.4, 0.05, 0.4, s * 1.45, 0.75, K.step.z)
     b.box('black', 0.4, 0.05, 0.4, s * 1.45, 1.2, K.step.z)
     b.cyl('brass', 0.03, 1.2, s * 1.48, floor + 0.7, cabZ + cabD / 2 + 0.05, 'y', 6)
   }
+  cabDetail(b, { floor, cabZ, cabD, bh, boilerY })
   // Roof with overhang and a vent.
   b.box('roof', 3.1, 0.12, cabD + 0.5, 0, floor + 2.12, cabZ)
   b.box('roof', 2.6, 0.1, cabD + 0.3, 0, floor + 2.22, cabZ)

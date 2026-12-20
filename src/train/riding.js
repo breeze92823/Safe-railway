@@ -58,7 +58,7 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     lh: 0, // height climbed on the ladder (feet above its foot)
     rung: 0,
     autoGrab: 0,
-    eyeLag: 0, // m the eye still has to catch up after a step (frame-eased)
+    eyeLag: 0, lean: 0, // m the eye still has to catch up after a step (frame-eased)
     anim: { kind: '', t: 0, dur: 1, from: new Vector3(), to: new Vector3(), lift: 0, step: null },
     pending: null, // action queued from a key or button, run at the next tick
     shown: false, // first-boarding help shown
@@ -724,6 +724,12 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
         const ph = st.lh / L.rung
         feel.bobY = -F.ladderBob * (1 - Math.cos(ph * TAU)) * 0.5
         feel.bobX = F.ladderBob * 0.4 * Math.sin(ph * Math.PI)
+      } else {
+        // Phase 17: standing at a cab window the view leans out toward it (up to 0.4 m past the wall line, eased) so the track
+        // ahead is seen past the boiler. Visual only: the body and its collisions stay inside.
+        const want = inCab() && Math.abs(st.x) > 0.85 ? Math.sign(st.x) * Math.min(0.4, (Math.abs(st.x) - 0.85) * 1.6) : 0
+        st.lean += (want - st.lean) * (1 - Math.exp(-8 * dt))
+        feel.bobX = st.lean
       }
       placeHands(dt, c)
     } else {
@@ -731,6 +737,8 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
       viewCar = -1
       feel.roll = 0
       feel.offsetY = 0
+      st.lean = 0
+      feel.bobX = 0
       hands.visible = false
     }
     doors.update(dt, riding ? st.ci : -1, st.x, st.y, st.z)
