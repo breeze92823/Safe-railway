@@ -695,8 +695,29 @@ export const WEAPONS = {
 }
 
 // Saving (save/). Schema v1; save/progress.js migrate() upgrades older saves.
+// Onboarding (Phase 12: onboarding/): the saved lessons, Old Gus's tip, the scripted first run.
+// The backend mirrors `tip` and `mask` (Safe-railway-backend/src/railway/catalog.ts ONBOARD).
+export const ONBOARD = {
+  tip: 100, // $ (Wins/money only): paid once, with the first run's payout
+  bits: { coal: 1, throttle: 2, brake: 4, stop: 8, arrest: 16, lasso: 32 }, // lessons seen (saved as a bitmask)
+  mask: 63,
+}
+
+// The scripted first run (onboarding/tutorial.js). Route 1's own numbers (ECONOMY.routes[0]) are not
+// touched: only the second leg's length, the attack and the poster are scripted, and only while the
+// tutorial is active.
+export const TUTORIAL = {
+  spacing: 800, // m of the second leg (Route 1 proper: 1100); the first leg is STATION.first (650)
+  start: { pressure: 0.38, fire: 0.06, heat: 0.15 }, // the needle starts low and stays low until the player shovels: the gauge glows, Gus says so at once
+  waiting: 6, // honest passengers at Dry Creek (they board without papers); with the outlaw that is 6 aboard
+  attack: { after: 230, riders: 3, give: 40 }, // m after leaving Dry Creek the 3 riders come; s of attack before Gus lends a hand
+  damage: 0.4, // rider damage scale while the tutorial is active (1 = normal)
+  caption: { char: 0.045, min: 2.2, gap: 0.35, linger: 0.9, blip: [0.21, 0.27], maxQueue: 4 }, // s per character, shortest line, gap between lines, how long a caption stays after the voice stops, blip interval
+  nag: { first: 14, again: 28, max: 2 }, // s a hint waits before a reminder; s between; most reminders
+}
+
 export const SAVE = {
-  version: 2,
+  version: 3,
   url: import.meta.env.VITE_SAVE_URL || (import.meta.env.DEV ? 'http://localhost:2567' : ''), // '' = the Bloxity server endpoint
   key: 'ifr-save-v1', // localStorage prefix
   history: 10, // run results kept
@@ -944,6 +965,7 @@ export const AUDIO = {
     tick: { max: 1, cooldown: 0.5, gain: 0.35, pitch: 0.02, bus: 'interface' },
     scuffle: { max: 2, cooldown: 0.12, gain: 0.55, pitch: 0.12 },
     voice: { max: 1, cooldown: 0.15, gain: 0.7, pitch: 0.06, bus: 'voice', priority: 1 }, // answers: syllable babble
+    gus: { max: 1, cooldown: 0.07, gain: 0.8, pitch: 0.08, bus: 'voice', priority: 1 }, // Old Gus's mumble: one blip a couple of syllables, re-ducks the music for as long as he talks (Phase 12)
     gunshot: { max: 4, cooldown: 0.08, gain: 0.95, pitch: 0.05, group: 'gun', rank: 1, echo: 1 }, // at most 4 at once (quality bar); yours outrank the bandits' in the group
     ricochet: { max: 2, cooldown: 0.1, gain: 0.5, pitch: 0.12 },
     thwack: { max: 2, cooldown: 0.1, gain: 0.7, pitch: 0.1 },

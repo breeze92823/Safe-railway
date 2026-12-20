@@ -40,6 +40,10 @@ import { createRun } from './run/run.js'
 import { createCashAudio } from './audio/cashAudio.js'
 import './shop/shop.css'
 import './routes/routeMap.css'
+import './onboarding/onboarding.css'
+import { createGus } from './onboarding/gus.js'
+import { createTutorial } from './onboarding/tutorial.js'
+import { firstRunGoals } from './onboarding/goals.js'
 import { createRouteMap } from './routes/routeMap.js'
 import { createSaves } from './save/sync.js'
 import { createSaveMark } from './save/mark.js'
@@ -235,18 +239,26 @@ const saves = createSaves({ endpoint: saveEndpoint })
 const saveMark = createSaveMark()
 let shop = null
 let combat = null
+let tutorial = null
+let firstMap = false // the first run's route map pulls back (zoom out) once
 const run = createRun({
   stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers: () => passengers,
   // The player's share of the payout goes into their wallet (solo: team pool + personal bonus).
   onPayout(r) {
     const from = saves.progress.wallet
-    const res = saves.act({ kind: 'payout', run: r, player: 0 })
+    const wasTutorial = !!tutorial?.active
+    const res = saves.act({ kind: 'payout', run: r, player: 0, tutorial: wasTutorial })
     // A route opened by this run: the fanfare and the banner, once, when it is certain (a guest at
     // once; signed in, once the server has confirmed the payout: it may refuse it).
     if (res.unlocked?.length) {
       pendingUnlock = res.unlocked[0]
       routeWorld.prefetch(routeById(pendingUnlock).theme) // load its world while the payout is read
       tryAnnounce(1400)
+    }
+    if (wasTutorial) {
+      firstMap = true
+      tutorial.onPayout(res.tip ?? 0)
+      return { from, to: saves.progress.wallet, first: true, ...firstRunGoals(saves.progress, r, res.tip ?? 0) }
     }
     return { from, to: saves.progress.wallet }
   },
@@ -282,7 +294,8 @@ const mayPick = () => !choosing && (run.payoutOpen || run.atDepot)
 function openMap(from) {
   if (combat?.fighting || combat?.down) return hud.banner('Not now', 'The map is shut while bandits are about', 'bad', 1.8)
   if (shop?.isOpen && from !== 'store') shop.close()
-  routeMap.open()
+  routeMap.open(firstMap && from === 'payout' ? { zoom: true } : null)
+  if (from === 'payout') firstMap = false
 }
 async function chooseRoute(id, { restart = true } = {}) {
   if (choosing) return false
@@ -357,6 +370,8 @@ let shove = null
 const lassoUi = createLassoUi({ toggle: () => lasso.toggle(), swingStart: () => lasso.swingStart(), swingEnd: () => lasso.swingEnd(), shove: () => shove.shove(), mash: () => recover.mash() })
 lasso = createLasso({ scene, camera, combat, riding, train, terrain, riders, particles, sfx: anySfx, quality, hud, ui: lassoUi, inspection })
 recover = createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui: lassoUi, sfx: lassoSfx, particles, quality, combat, groundAt: stations.groundAt, run })
+const gus = createGus()
+tutorial = createTutorial({ train, cab, riding, stations, passengers, inspection, director, riders, combat, lasso, run, saves, hud, gus, player })
 const jumpers = createJumpers({ riders, train, camera, passengers, reveal, director, combat, riding, sfx: anySfx, sfxStep: sfx, particles, hud, quality })
 shove = createShove({ camera, riding, train, jumpers, combat, inspection, ui: lassoUi, sfx: lassoSfx, particles, lasso, recover })
 // --- Phase 10: what the player owns and wears, applied to the game; the store; the save mark ---
@@ -549,6 +564,7 @@ function frame(stepDt) {
   reveal.update(dt)
   director.update(dt)
   run.update(realDt) // the cash box and the run's flow (not slowed by hit-stop)
+  tutorial.update(dt, realDt) // Old Gus: captions, hints, the scripted first run
   saves.update() // a due save goes out (async: never waits on the network)
   saveMark.update()
   shop.update(realDt)
@@ -685,5 +701,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

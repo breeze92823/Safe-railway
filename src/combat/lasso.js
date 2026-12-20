@@ -209,7 +209,9 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
   }
 
   // --- Allowed? ---
+  let locked = false // Phase 12: the tutorial hands the lasso over at the first attack
   function allowed() {
+    if (locked) return false
     if (inspection.engaged || combat.down || riding.inCab || riding.boardingCab) return false
     if (player.mounted || recoverBlocks()) return false
     const mode = riding.mode
@@ -741,6 +743,13 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
     },
     setBlocker(fn) {
       recoverBlocks = fn
+    },
+    setLocked(v) {
+      locked = !!v
+      if (locked && st.selected) setSelected(false)
+    },
+    get locked() {
+      return locked
     },
     get selected() {
       return st.selected

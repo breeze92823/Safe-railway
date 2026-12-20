@@ -52,6 +52,7 @@ export function createSaves({ endpoint }) {
     loaded: false,
     lastMs: 0, // how long the last save round trip took
     serial: 0, // bumped on every identity switch (stale answers are dropped)
+    synced: false, // the identity's save is known (a guest at once; signed in once the server answered, or the cache stands in offline)
   }
   const listeners = { change: [], status: [], reject: [] }
   const emit = (name, ...a) => {
@@ -165,16 +166,19 @@ export function createSaves({ endpoint }) {
   // --- Identity ---
   async function useGuest() {
     st.serial++
+    st.synced = false
     st.who = { kind: 'guest', id: '' }
     st.base = guestSave()
     st.pending = []
     persistGuest()
     setStatus('local')
+    st.synced = true
     rebuild()
   }
 
   async function useUser(id) {
     st.serial++
+    st.synced = false
     const serial = st.serial
     st.who = { kind: 'user', id }
     const cached = readJson(keys.user(id))
@@ -191,6 +195,8 @@ export function createSaves({ endpoint }) {
     }
     if (!endpoint()) {
       setStatus('offline')
+      st.synced = true // the cached copy stands in
+      rebuild()
       return
     }
     setStatus('saving')
@@ -204,8 +210,12 @@ export function createSaves({ endpoint }) {
       rebuild()
       setStatus(st.pending.length ? 'saving' : 'saved')
       if (st.pending.length) st.flushAt = now()
+      st.synced = true
+      rebuild()
     } catch {
       if (serial !== st.serial) return
+      st.synced = true
+      rebuild()
       setStatus('offline') // the cached copy stands in; the queue goes out once the server is back
       st.retryAt = now() + SAVE.backoff[0]
     }
@@ -280,6 +290,9 @@ export function createSaves({ endpoint }) {
     flushNow: () => flush(),
     get progress() {
       return st.view
+    },
+    get synced() {
+      return st.synced
     },
     get status() {
       return st.status

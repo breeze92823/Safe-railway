@@ -942,6 +942,8 @@ export function voice(sr, seed, kind = 'talk') {
     cower: { dur: 0.7, f0: 210, syl: [0.3, 0.68], gap: 0, glide: -0.25, breath: 0.35 },
     shout: { dur: 0.8, f0: 140, syl: [0.2, 0.38], gap: 0.02, glide: 0.35, breath: 0.2 },
     hit: { dur: 0.35, f0: 120, syl: [0.3, 0.33], gap: 0, glide: -0.55, breath: 0.5 },
+    // Phase 12: Old Gus, a low gravelly mumble: one blip is two quick syllables.
+    gus: { dur: 0.2, f0: 92, syl: [0.075, 0.1], gap: 0, glide: -0.12, breath: 0.7 },
   }[kind]
   const len = Math.floor(sr * P.dur)
   const out = new Float32Array(len)

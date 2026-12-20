@@ -339,3 +339,16 @@
 @media (prefers-reduced-motion: reduce) {
   .run-pop, .run-coin { animation-duration: 0.01s; }
 }
+
+/* Phase 12: the first run's tip and three reasons to ride again (runUi nextHtml). */
+.run-next { margin: 6px 0; font-size: 13px; }
+.run-next.hidden { display: none; }
+.run-next .rn-tip { color: #ffe9a8; font-weight: 600; margin-bottom: 4px; }
+.run-next .rn-goal { position: relative; display: grid; gap: 1px; padding: 5px 8px 9px; margin-bottom: 4px; border-radius: 8px; background: rgba(0, 0, 0, 0.28); }
+.run-next .rn-goal b { color: #e2b04e; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; }
+.run-next .rn-goal span { font-size: 13px; line-height: 1.2; }
+.run-next .rn-goal i { position: absolute; left: 8px; right: 8px; bottom: 3px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.run-next .rn-goal i::after { content: ''; position: absolute; inset: 0; width: var(--p); background: #8ac24a; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .run-next { grid-column: 2; grid-row: 8; font-size: 12px; }
+}

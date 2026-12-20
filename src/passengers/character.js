@@ -452,5 +452,39 @@ export function makeSheriff(rand) {
   return finish(c)
 }
 
+// Old Gus (Phase 12): the fireman. Fixed look (a made one, never random): grey beard, soot-dark cap,
+// red shirt under a leather vest, stocky and short. One pooled passenger slot like the sheriff.
+export function makeGus(rand) {
+  const c = makeCharacter(rand, { female: false, old: true })
+  c.items = {}
+  c.scale = PASSENGERS.height[0]
+  c.build = 1.18
+  c.headScale = 1.06
+  c.skin = '#d9a77c'
+  c.shirt = '#b8322a'
+  c.shirtPattern = 2
+  c.vest = true
+  c.vestColor = '#4a3326'
+  c.neckerchief = '#d8c8a0'
+  c.coat = '#4a3426'
+  c.trousers = '#2c2a2e'
+  c.boot = '#2a1f18'
+  c.hat = 'cap'
+  c.hatColor = '#34302c'
+  c.tails = false
+  c.bag = 'none'
+  c.watch = false
+  c.female = false
+  c.face.facial = 'beard'
+  c.face.hair = '#c9c4ba'
+  c.face.scar = null
+  c.face.tattoo = null
+  c.face.goldTooth = false
+  c.face.missingFinger = null
+  c.face.limp = null
+  c.gus = true
+  return finish(c)
+}
+
 // Honest passenger look for the station (optionally sharing traits with one outlaw).
 export const describe = (c) => (c.outlaw ? `${c.outlaw.name} (${c.outlaw.kind})` : 'honest')

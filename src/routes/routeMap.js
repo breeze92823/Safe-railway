@@ -126,14 +126,20 @@ export function createRouteMap({ saves, onPick, canPick, prefetch = () => {}, sf
     get isOpen() {
       return !root.classList.contains('hidden')
     },
-    open() {
+    // zoom: the first run's map pulls back from Route 1 to show the whole line (CSS only).
+    open(opts = null) {
       refresh()
-      root.classList.remove('hidden')
+      root.classList.remove('hidden', 'zoom')
+      if (opts?.zoom) {
+        void root.offsetWidth
+        root.classList.add('zoom')
+      }
       // Start loading the other unlocked routes' worlds while the player reads the map.
       for (const x of rows) if (x.real && saves.progress.routes.unlocked.includes(x.real.id)) prefetch(x.real)
     },
     close() {
       root.classList.add('hidden')
+      root.classList.remove('zoom')
     },
     refresh,
   }

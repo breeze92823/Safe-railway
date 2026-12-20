@@ -40,7 +40,23 @@ let t = fresh(); apply(t, op({ kind: 'payout', run: r1(9, { counts: { tows: 1 },
 // v1 -> v2
 const v1 = { version: 1, wallet: 120, owned: ['revolver', 'rifle'], equipped: { gun: 'rifle' }, train: {}, rep: 5, runs: 3, bestPayout: 400, history: [{ route: 1, net: 250, paid: 250 }], applied: [], migrated: [] }
 const mm = migrate(v1)
-eq(mm.version, 2, 'v1 loads as v2'); eq(mm.routes.unlocked.join(), '1,2', 'a v1 save that finished a run has Route 2'); eq(mm.routes.best[1], 400, 'best rebuilt'); eq(mm.wallet, 120, 'wallet kept'); eq(mm.equipped.gun, 'rifle', 'items kept')
+eq(mm.version, 3, 'v1 loads as current (v3)'); eq(mm.routes.unlocked.join(), '1,2', 'a v1 save that finished a run has Route 2'); eq(mm.routes.best[1], 400, 'best rebuilt'); eq(mm.wallet, 120, 'wallet kept'); eq(mm.equipped.gun, 'rifle', 'items kept')
 eq(migrate({ version: 1, wallet: 5 }).routes.unlocked.join(), '1', 'a v1 save with no runs stays on Route 1')
 eq(migrate({ routes: { unlocked: [1, 9, 2], selected: 2, best: { 7: 5 } }, version: 2 }).routes.unlocked.join(), '1,2', 'unknown routes dropped')
+// --- Phase 12: schema v3 (onboarding) ---
+const v2old = { version: 2, wallet: 80, owned: ['revolver'], equipped: {}, train: {}, routes: { unlocked: [1, 2], best: { 1: 300 }, selected: 1 }, rep: 5, runs: 2, bestPayout: 300, history: [{ route: 1, net: 250, paid: 250 }], applied: [], migrated: [] }
+const m3 = migrate(v2old)
+eq(m3.version, 3, 'v2 loads as v3'); eq(m3.onboarding.done, true, 'a v2 save with runs skips the tutorial'); eq(m3.onboarding.rewarded, true, '...and has no tip to claim'); eq(m3.wallet, 80, 'v2 wallet kept')
+const v2new = migrate({ version: 2, wallet: 0 }); eq(v2new.onboarding.done, false, 'a v2 save with no runs still gets the tutorial')
+eq(migrate({ version: 3, onboarding: { taught: 9999, done: 'yes' } }).onboarding.taught, 63, 'taught bits bounded'); eq(migrate({ version: 3, onboarding: { done: 'yes' } }).onboarding.done, false, 'only a real true counts as done')
+let n = fresh()
+eq(apply(n, op({ kind: 'onboard', taught: 3 })).ok, true, 'lessons saved'); eq(n.onboarding.taught, 3, 'bits ORed'); apply(n, op({ kind: 'onboard', taught: 4 })); eq(n.onboarding.taught, 7, 'bits only ever added')
+eq(apply(n, op({ kind: 'onboard', taught: 0 })).reason, 'same', 'zero changes nothing'); eq(n.onboarding.taught, 7, 'no op lowers a lesson')
+eq(apply(n, op({ kind: 'reset' })).reason, 'kind', 'there is no reset op')
+const tr = apply(n, op({ kind: 'payout', run: r1(7), tutorial: true })); eq(tr.tip, 100, 'the first tutorial payout carries the tip'); eq(n.wallet, 400, 'wallet = payout + tip'); eq(n.onboarding.done && n.onboarding.rewarded, true, 'onboarding done')
+const tr2 = apply(n, op({ kind: 'payout', run: r1(7), tutorial: true })); eq(tr2.tip, 0, 'the tip is never paid twice'); eq(n.wallet, 700, 'second payout is plain')
+let sk = fresh(); apply(sk, op({ kind: 'skip' })); eq(sk.onboarding.done, true, 'skip finishes onboarding'); eq(apply(sk, op({ kind: 'payout', run: r1(7), tutorial: true })).tip, 0, 'a skipper forfeits the tip')
+let pl = fresh(); eq(apply(pl, op({ kind: 'payout', run: r1(7) })).tip, 0, 'a payout without the tutorial flag gets no tip'); eq(pl.onboarding.done, true, 'but any payout ends onboarding')
+let r2t = fresh(); r2t.routes.unlocked.push(2); eq(apply(r2t, op({ kind: 'payout', run: { ...r1(9), route: 2 }, tutorial: true })).tip, 0, 'the tip is Route 1 only')
+const ga = fresh(); const gg = fresh(); gg.onboarding = { taught: 15, done: true, rewarded: true }; apply(ga, op({ kind: 'migrate', guestId: 'g-9', guest: gg })); eq(ga.onboarding.done, true, 'a guest who finished joins the account as done')
 console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0)

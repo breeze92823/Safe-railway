@@ -1,4 +1,4 @@
-import { SAVE, SHOP } from '../config.js'
+import { ONBOARD, SAVE, SHOP } from '../config.js'
 import { ROUTES, repChange, routeById, tenderShovels, unlocksAfter } from '../routes.js'
 
 // The saved progress (Phase 10), schema v1. Plain data and pure functions only (no DOM, no
@@ -18,6 +18,12 @@ import { ROUTES, repChange, routeById, tenderShovels, unlocksAfter } from '../ro
 // route that is not unlocked is refused, and the unlock itself is decided here (never sent by the
 // client). v1 saves migrate in place (see MIGRATIONS).
 //
+// Schema v3 (Phase 12) adds `onboarding: { taught, done, rewarded }`: `taught` is a bitmask of the
+// lessons seen (ONBOARD.bits; only ever ORed), `done` = the first run is over (or skipped), `rewarded`
+// = Old Gus's tip is paid or forfeited. Ops: `onboard { taught }` (bits only, gives nothing) and `skip`
+// (done, tip forfeited). The tip is paid only inside a `payout` op that carries `tutorial: true`, once,
+// while the saved onboarding is not done; no op can ever lower a flag (so nothing "resets" it).
+//
 // Train upgrades belong to the train: `train[id] = { paid: { [who]: dollars } }`, so co-op can
 // later split one upgrade between the crew (Phase 13). Solo pays it all; 'me' stands for the
 // local player until there is networking.
@@ -34,6 +40,7 @@ export function fresh() {
     equipped: { ...SHOP.defaults },
     train: {},
     routes: { unlocked: [1], best: {}, selected: 1 },
+    onboarding: { taught: 0, done: false, rewarded: false },
     rep: 0,
     runs: 0,
     bestPayout: 0,
@@ -61,6 +68,15 @@ const MIGRATIONS = {
     if (int(p.runs) > 0 || best[1] > 0) unlocked.push(2)
     return { ...p, routes: { unlocked, best, selected: 1 }, version: 2 }
   },
+  // 2 -> 3: onboarding. A save that has finished any run skips the tutorial for good.
+  2: (p) => {
+    const played = int(p.runs) > 0 || int(p.bestPayout) > 0 || (Array.isArray(p.history) && p.history.length > 0)
+    return { ...p, onboarding: played ? { taught: ONBOARD.mask, done: true, rewarded: true } : { taught: 0, done: false, rewarded: false }, version: 3 }
+  },
+}
+function cleanOnboarding(o) {
+  const done = o?.done === true
+  return { taught: int(o?.taught, 0, ONBOARD.mask) & ONBOARD.mask, done, rewarded: done || o?.rewarded === true }
 }
 export function migrate(raw) {
   let p = raw && typeof raw === 'object' ? { ...raw } : {}
@@ -84,6 +100,7 @@ export function migrate(raw) {
     }
   }
   out.routes = cleanRoutes(p.routes)
+  out.onboarding = cleanOnboarding(p.onboarding)
   out.rep = int(p.rep ?? 0, -1e6, 1e6)
   out.runs = int(p.runs)
   out.bestPayout = int(p.bestPayout)
@@ -168,7 +185,13 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     const run = summary(op.run)
     if (!p.routes.unlocked.includes(run.route)) return { ok: false, reason: 'locked' }
     if (cap) n = Math.min(n, cap(op.run))
-    p.wallet += n
+    // Old Gus's tip: the first Route 1 run of an account that has not finished or skipped the tutorial.
+    let tip = 0
+    if (op.tutorial === true && run.route === 1 && !p.onboarding.done && !p.onboarding.rewarded) tip = ONBOARD.tip
+    p.onboarding.done = true
+    p.onboarding.rewarded = true
+    p.onboarding.taught = ONBOARD.mask
+    p.wallet += n + tip
     p.runs++
     p.bestPayout = Math.max(p.bestPayout, n)
     p.routes.best[run.route] = Math.max(p.routes.best[run.route] ?? 0, n)
@@ -178,7 +201,19 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     p.routes.unlocked.sort((a, b) => a - b)
     p.history.push({ ...run, paid: n })
     if (p.history.length > SAVE.history) p.history.splice(0, p.history.length - SAVE.history)
-    return done({ ok: true, delta: n, unlocked: opened })
+    return done({ ok: true, delta: n + tip, tip, unlocked: opened })
+  }
+  if (op.kind === 'onboard') {
+    const bits = int(op.taught, 0, ONBOARD.mask) & ONBOARD.mask
+    if (p.onboarding.done || (p.onboarding.taught | bits) === p.onboarding.taught) return { ok: true, reason: 'same', delta: 0 }
+    p.onboarding.taught |= bits
+    return done({ ok: true, delta: 0 })
+  }
+  if (op.kind === 'skip') {
+    if (p.onboarding.done) return { ok: true, reason: 'same', delta: 0 }
+    p.onboarding.done = true
+    p.onboarding.rewarded = true
+    return done({ ok: true, delta: 0 })
   }
   if (op.kind === 'buy') {
     const it = ITEMS.get(op.item)
@@ -239,6 +274,9 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     for (const id of Object.keys(g.routes.best)) p.routes.best[id] = Math.max(p.routes.best[id] ?? 0, g.routes.best[id])
     p.history = p.history.concat(g.history).sort((a, b) => a.at - b.at).slice(-SAVE.history)
     if (!p.runs || p.history.length === 0) p.rep = p.rep || g.rep
+    // The guest's lessons carry over; a finished (or skipped) guest tutorial counts for the account.
+    p.onboarding.taught |= g.onboarding.taught
+    if (g.onboarding.done) p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true }
     p.migrated.push(gid)
     return done({ ok: true, delta: add })
   }

@@ -209,13 +209,14 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     const dist = Math.hypot(chestP.x - x, chestP.z - z)
     return dist < range && cover(x, z) >= A.window
   }
+  let damageScale = 1 // Phase 12: the scripted first run softens the riders' shots (1 everywhere else)
   // A shot at you from the muzzle; out: where it landed (you, or a near miss).
   function takeShot(muzzle, dist, out, accuracy = null) {
     chest(out)
     const base = accuracy ?? cover(muzzle.x, muzzle.z)
     const k = base * Math.pow(0.5, dist / A.far)
     if (st.down < 0 && Math.random() < k) {
-      damage(BANDITS.damage[0] + Math.random() * (BANDITS.damage[1] - BANDITS.damage[0]), muzzle)
+      damage((BANDITS.damage[0] + Math.random() * (BANDITS.damage[1] - BANDITS.damage[0])) * damageScale, muzzle)
       return true
     }
     // A miss: into the car beside you (glass or panels), or the dust; a whizz past the ear.
@@ -430,6 +431,12 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
       return player.ducking
     },
     toast: (t, s) => ui.toast(t, s),
+    set damageScale(v) {
+      damageScale = v
+    },
+    get damageScale() {
+      return damageScale
+    },
     // Dev.
     dev: {
       fire,

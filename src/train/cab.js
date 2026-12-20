@@ -490,6 +490,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
   let night = 0
   let textTimer = 0
   let gaugeLabel = ''
+  let hintGlow = 0
 
   // Shovel blade path (car space): rest against the left wall -> coal -> fire door.
   const rest = v3(-1.22, F + 0.02, 4.25)
@@ -566,9 +567,16 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
       if (!riding.inCab) return
       act(pick((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1), false)
     },
+    // Phase 12: the gauge glows (0..1) when the tutorial wants the player to look at it. Brightens the
+    // unlit dial face warm (no extra mesh, no allocation).
+    setHint(v) {
+      hintGlow = v
+      this.setNight(night)
+    },
     setNight(t) {
       night = t
-      parts.dialMat.color.setScalar(1 - t * 0.35)
+      const k = 1 - t * 0.35
+      parts.dialMat.color.setRGB(k * (1 + hintGlow * 1.1), k * (1 + hintGlow * 0.7), k * (1 + hintGlow * 0.15))
     },
     update(dt) {
       time += dt

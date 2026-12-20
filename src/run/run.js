@@ -60,12 +60,14 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     const n = economy.fare()
     if (n) pop(n, at)
   }
+  const bountyListeners = []
   function bounty(look, at) {
     const crime = look?.outlaw?.crime
     const i = Math.max(0, OUTLAWS.crimes.indexOf(crime))
     const n = economy.bounty(Math.floor(i / 3))
     pop(n, at)
     cashSfx.jingle()
+    for (const fn of bountyListeners) fn(look, n)
     return n
   }
   function banditDown(at) {
@@ -264,6 +266,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     update,
     fare,
     bounty,
+    onBounty: (fn) => bountyListeners.push(fn),
     banditDown,
     wrongArrest,
     robbed,
@@ -283,6 +286,15 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     },
     get serial() {
       return s.serial
+    },
+    get legsDone() {
+      return s.legsDone
+    },
+    get legs() {
+      return R.legs
+    },
+    get phase() {
+      return s.state
     },
     // At a platform with the run under way (the depot store may open).
     get atStop() {

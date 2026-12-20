@@ -106,6 +106,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const walletRow = el('div', 'run-wallet', card)
   el('span', '', walletRow, 'Your wallet')
   const walletVal = el('b', '', walletRow, '$0')
+  const nextBox = el('div', 'run-next hidden', card) // the first run: the tip and three reasons to ride again (Phase 12)
   const actions = el('div', 'run-actions', card)
   const shopBtn = el('button', 'run-btn big shopb', actions, 'SHOP')
   const mapPay = el('button', 'run-btn big shopb', actions, 'MAP') // Phase 11: the route map
@@ -178,6 +179,13 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     }
   }
 
+  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])
+  function nextHtml(w) {
+    let h = ''
+    if (w.tip > 0) h += `<div class="rn-tip">Old Gus's tip: +${money(w.tip)}, already in your wallet${w.afford ? `. Enough for: ${esc(w.afford)}` : ''}</div>`
+    for (const g of w.goals ?? []) h += `<div class="rn-goal"><b>${esc(g.title)}</b><span>${esc(g.sub)}</span><i style="--p:${Math.round(Math.max(0, Math.min(1, g.pct)) * 100)}%"></i></div>`
+    return h
+  }
   function showPayout(r, wallet = null) {
     st.result = r
     st.walletFrom = wallet ? wallet.from : 0
@@ -189,6 +197,11 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     walletRow.classList.toggle('hidden', !wallet)
     shopBtn.classList.remove('on')
     mapPay.classList.remove('on')
+    st.first = !!wallet?.first
+    nextBox.classList.add('hidden')
+    if (st.first) nextBox.innerHTML = nextHtml(wallet)
+    shopBtn.classList.remove('hint-glow')
+    mapPay.classList.remove('hint-glow')
     st.payout = true
     const L = r.ledger
     const pen = L.wrongArrest + L.robbed + L.leftBehind + L.tow
@@ -255,6 +268,11 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     again.classList.add('on')
     shopBtn.classList.add('on')
     mapPay.classList.add('on')
+    if (st.first) {
+      nextBox.classList.remove('hidden')
+      shopBtn.classList.add('hint-glow')
+      mapPay.classList.add('hint-glow')
+    }
     walletRow.classList.add('on')
     if (st.walletT < 0) st.walletT = 0 // the wallet counts up after the net
     hint.classList.add('hidden')

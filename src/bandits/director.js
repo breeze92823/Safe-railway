@@ -29,6 +29,9 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     downs: 0,
   }
   const sources = new Set()
+  // Phase 12: the scripted first run swaps the random attacks for one fixed attack (see setScript).
+  let script = null
+  const listeners = { warn: [], end: [] }
   const v3 = new Vector3()
 
   function request(source, on) {
@@ -47,15 +50,16 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
   }
 
   // The gang coming: dust on the horizon, the shout, the bugle, the gun out.
-  function warn() {
+  function warn(count = 0) {
     st.phase = 'warn'
     st.t = 0
     st.length = rr(...ATTACKS.warn)
-    st.riders = riders.spawn(Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)))
+    st.riders = riders.spawn(count || Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)))
     st.downs = 0
     if (riders.centre(v3)) {
       for (let i = 0; i < 4; i++) effects.cloud(v3.x + (Math.random() - 0.5) * 30, v3.y, v3.z + (Math.random() - 0.5) * 30, 16 + Math.random() * 10, st.length + 4, 0, 0)
     }
+    for (const fn of listeners.warn) fn(st.riders)
     sfx.play('bugle', null)
     setTimeout(() => sfx.play('shout', null, { rate: 0.95 + Math.random() * 0.2 }), 600)
     hud.banner('Bandits!', 'Riders coming in fast', 'bad', 2.4)
@@ -66,7 +70,7 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
   function start() {
     st.phase = 'attack'
     st.t = 0
-    st.length = rr(...ATTACKS.length)
+    st.length = script?.fired ? script.length : rr(...ATTACKS.length)
     music.request('tension', 'warn', false)
   }
   function end(beaten) {
@@ -78,6 +82,7 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     st.next = rr(...ATTACKS.gap)
     music.request('tension', 'warn', false)
     riders.retreat()
+    for (const fn of listeners.end) fn(beaten)
     request('attack', false)
     if (was === 'attack' || beaten) hud.banner('Bandits beaten!', beaten ? 'Every last one in the dust' : 'They turned tail and rode off', 'good', ATTACKS.banner)
   }
@@ -110,14 +115,22 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
       if (run && st.runSerial !== run.serial) {
         st.runSerial = run.serial
         st.done = 0
-        st.planned = Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49))
+        st.planned = script ? 0 : Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49))
+      }
+      if (script && script.armed && !script.fired && st.phase === 'idle' && !stations.stopped) {
+        // The one fixed attack: `after` m of running from the stop, then `riders` riders come.
+        script.run += Math.max(0, train.speed) * dt
+        if (script.run >= script.after && train.speed > ATTACKS.minSpeed) {
+          script.fired = true
+          warn(script.riders)
+        }
       }
       if (st.calmT >= 0 && (st.calmT -= dt) < 0) passengers.setAlarm(sources.size > 0)
       st.t += dt
       switch (st.phase) {
         case 'idle':
           st.next -= dt
-          if (st.next <= 0 && (st.done < st.planned || st.signalled)) {
+          if (!script && st.next <= 0 && (st.done < st.planned || st.signalled)) {
             if (canStart()) {
               st.signalled = false
               warn()
@@ -140,6 +153,22 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
       return `${st.riders} riders`
     },
     stop: () => end(false),
+    // Phase 12: { riders, after (m of running), length (s) } -> random attacks off, one fixed attack
+    // once armed; null restores the normal director. onWarn(fn(riders)) / onEnd(fn(beaten)).
+    setScript(opts) {
+      script = opts ? { riders: opts.riders, after: opts.after, length: opts.length ?? 70, run: 0, armed: false, fired: false } : null
+      if (script) st.planned = 0
+    },
+    armScript(on = true) {
+      if (!script) return
+      script.armed = on
+      if (on) script.run = 0
+    },
+    get scripted() {
+      return script
+    },
+    onWarn: (fn) => listeners.warn.push(fn),
+    onEnd: (fn) => listeners.end.push(fn),
     get state() {
       return { phase: st.phase, t: +st.t.toFixed(1), next: +st.next.toFixed(1), done: st.done, planned: st.planned, riders: riders.list, fight: [...sources] }
     },

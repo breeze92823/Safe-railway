@@ -4,7 +4,7 @@ import { onRebase } from '../origin.js'
 import { player } from '../player.js'
 import { mulberry32 } from '../textures.js'
 import { createCrowd } from './crowd.js'
-import { makeOutlaw, makeSheriff, shareTraits } from './character.js'
+import { makeGus, makeOutlaw, makeSheriff, shareTraits } from './character.js'
 import { lineStops, makeDossier } from '../inspect/dossier.js'
 import { BONE, makeLook, partsFor } from './look.js'
 import { mulAffine, newBones, newPose, partMatrix, poseBones } from './rig.js'
@@ -193,6 +193,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     p.sheriff = !!look.sheriff
     p.noYield = false
     p.free = false
+    p.gus = false
     p.ticketOut = 0
     p.hatOff = null
     p.cowerWant = 0
@@ -485,15 +486,21 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
 
   // A station's crowd: its outlaws first (2-4, all but maybe one in disguise), then
   // honest travellers, some of whom share a trait or two with a poster.
+  // Phase 12: the scripted first run asks for one obvious outlaw (a big scar, no disguise) and a few
+  // honest passengers who board freely (no papers). `scripted(st)` returns { waiting } or null.
+  let scripted = null
   function populate(st) {
-    const k = OUTLAWS.perStation[0] + Math.floor(rand() * (OUTLAWS.perStation[1] - OUTLAWS.perStation[0] + 1))
+    const sc = scripted ? scripted(st) : null
+    const k = sc ? 1 : OUTLAWS.perStation[0] + Math.floor(rand() * (OUTLAWS.perStation[1] - OUTLAWS.perStation[0] + 1))
     const kinds = DISGUISE.kinds.slice()
     const outlaws = []
     for (let i = 0; i < k; i++) {
-      const kind = i === 0 && rand() < OUTLAWS.plain ? 'plain' : kinds.splice(Math.floor(rand() * kinds.length), 1)[0]
-      outlaws.push(makeOutlaw(rand, kind))
+      const kind = sc ? 'plain' : i === 0 && rand() < OUTLAWS.plain ? 'plain' : kinds.splice(Math.floor(rand() * kinds.length), 1)[0]
+      let o = makeOutlaw(rand, kind)
+      for (let tries = 0; sc && !o.face.scar && tries < 40; tries++) o = makeOutlaw(rand, kind) // the big scar everyone can see
+      outlaws.push(o)
     }
-    const n = k + PG.waiting[0] + Math.floor(rand() * (PG.waiting[1] - PG.waiting[0] + 1)) // honest travellers on top of the outlaws
+    const n = k + (sc ? sc.waiting : PG.waiting[0] + Math.floor(rand() * (PG.waiting[1] - PG.waiting[0] + 1))) // honest travellers on top of the outlaws
     st.outlaws = []
     // The sheriff first (always there), by the inspection table.
     st.sheriff = null
@@ -514,7 +521,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     const looks = outlaws.slice()
     for (let i = k; i < n; i++) {
       const c = makeLook(rand)
-      looks.push(rand() < OUTLAWS.lookalike ? shareTraits(c, outlaws[Math.floor(rand() * k)], rand) : c)
+      if (sc) c.noPapers = true // boards without papers
+      looks.push(!sc && rand() < OUTLAWS.lookalike ? shareTraits(c, outlaws[Math.floor(rand() * k)], rand) : c)
     }
     // Papers, answer, bag and nerves (may hand an outlaw a bag, so before dressing).
     for (const look of looks) look.dossier = makeDossier(rand, look, line)
@@ -956,7 +964,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
         p.delay -= dt
         // To the inspection line at once (it is away from the doors, so no need to wait for
         // the passengers getting off).
-        if (p.delay <= 0 && stations.stopped) {
+        if (p.delay <= 0 && stations.stopped && p.look.noPapers) toQueue(p) // the scripted first run: no papers
+        else if (p.delay <= 0 && stations.stopped) {
           if (p.pose.sit > 0.5) beginStand(p, p.x - 0.42, p.z, -Math.PI / 2, 'iqueue')
           else toIQ(p)
         }
@@ -1449,7 +1458,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     // Passengers riding the train now (leaving ones count until they step off).
     get aboard() {
       let n = 0
-      for (const p of pool) if (p.alive && p.space === 'car') n++
+      for (const p of pool) if (p.alive && p.space === 'car' && !p.gus) n++
       return n
     },
     // Dossier for a passenger made without one (dev showcase).
@@ -1588,6 +1597,29 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
         p.y = FL
         beginSit(p, p.seat.side * SEAT_X, FL, rowZ(p.seat.row) + 0.06, Math.PI, true)
       }
+    },
+    // Phase 12: the scripted first run (onboarding/): fn(st) -> { waiting } for the stations it scripts.
+    setScript(fn) {
+      scripted = fn
+    },
+    // Phase 12: Old Gus, the fireman, in the engine cab (car space of car 0). Scripted forever:
+    // tick(p, dt) poses him. Returns the passenger or null (no free slot).
+    spawnGus(x, y, z, yaw, tick) {
+      const p = spawn(makeGus(rand))
+      if (!p) return null
+      p.gus = true
+      p.space = 'car'
+      p.ci = 0
+      p.x = x
+      p.y = y
+      p.z = z
+      p.yaw = yaw
+      p.script = tick
+      p.state = 'script'
+      return p
+    },
+    despawn(p) {
+      kill(p)
     },
     // Dev: seat a disguised outlaw in coach 1 (to test a reveal). Returns them.
     devSeatOutlaw(kind = 'beard') {

@@ -222,12 +222,13 @@ export function createStations({ scene, train }) {
   const result = { kind: '', distance: 0, offset: 0 }
   const state = { stopped: false, arrived: false, offset: 0 }
 
+  let spacingOverride = null // Phase 12: the scripted first run shortens its second leg
   function advance(fromS) {
     const old = pool[current]
     current = 1 - current
     state.stopped = false
     state.arrived = false
-    place(pool[current], Math.max(fromS + 400, old.s0 + currentRoute().spacing))
+    place(pool[current], Math.max(fromS + 400, old.s0 + (spacingOverride ? spacingOverride(currentRoute().spacing) : currentRoute().spacing)))
   }
 
   place(pool[0], TRAIN.startS + STATION.first)
@@ -291,6 +292,10 @@ export function createStations({ scene, train }) {
     placeAhead(cabS, ahead = STATION.devAhead, keep = false) {
       state.stopped = state.arrived = false
       place(pool[current], cabS + ahead, keep)
+    },
+    // fn(spacing) -> spacing for the next leg, or null: the scripted first run (onboarding/).
+    setSpacing(fn) {
+      spacingOverride = fn
     },
     // A new run: the route's first station name comes next.
     startRun() {
