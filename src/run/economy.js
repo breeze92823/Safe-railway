@@ -86,10 +86,14 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
 
     fare: (n = 1) => (counts.fares += n, gain('fares', route.fare * n)),
     // Arrest bounty by poster tier (0 = lowest this route pays).
-    bounty(tier = 0) {
+    bounty(tier = 0, player = 0) {
       counts.bounties++
       const t = route.bountyTiers
-      return gain('bounties', t[clamp(Math.round(tier), 0, t.length - 1)])
+      return gain('bounties', t[clamp(Math.round(tier), 0, t.length - 1)], player)
+    },
+    // Personal-bonus points that are not money (Smooth Stop, green time, clean shovels, rescues).
+    credit(player, points) {
+      if (points > 0 && player >= 0 && player < tally.length) tally[player] += points
     },
     banditDown(player = 0) {
       counts.bandits++
@@ -152,7 +156,8 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
 
     // The books at the end of the run -> the saveable result.
     // seatIds: the seats the payout is split between (co-op: those who rode; default every tally slot).
-    result({ aboard = 0, time = s.time, legs = route.legs, seatIds = null } = {}) {
+    // weights: each seat's share of the TEAM pool (default equal): a player who joined at a later stop earns less of it.
+    result({ aboard = 0, time = s.time, legs = route.legs, seatIds = null, weights = null } = {}) {
       const fullness = clamp(aboard / route.fullAt, 0, 1)
       const share = clamp((fullness - 0.5) / 0.5, 0, 1) // 0% at half full or less, 100% when full
       const bonus = Math.round(route.bonus * share)
@@ -166,12 +171,17 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
       const n = ids.length
       const playersOut = []
       let given = 0
+      let givenTeam = 0
+      const wts = ids.map((_, i) => Math.max(0, weights?.[i] ?? 1))
+      const wsum = wts.reduce((a, b) => a + b, 0) || n
+      if (!(wts.reduce((a, b) => a + b, 0) > 0)) wts.fill(1)
       for (let i = 0; i < n; i++) {
         const last = i === n - 1
         const share_i = total > 0 ? tally[ids[i]] / total : 1 / n
         const personalPart = last ? personal - given : Math.round(personal * share_i)
         given += personalPart
-        const teamPart = last ? team - Math.round(team / n) * (n - 1) : Math.round(team / n)
+        const teamPart = last ? team - givenTeam : Math.round(team * (wts[i] / wsum))
+        givenTeam += teamPart
         playersOut.push({ id: ids[i], points: Math.round(tally[ids[i]]), team: teamPart, personal: personalPart, total: teamPart + personalPart })
       }
       return {

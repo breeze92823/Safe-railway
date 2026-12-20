@@ -104,6 +104,7 @@ function flashTexture() {
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
 
 export function createAim({ camera, scene, particles, sfx }) {
+  const fireListeners = []
   if (!camera.parent) scene.add(camera) // the view model rides on the camera
   const geos = revolver()
   const mat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.55 })
@@ -246,6 +247,8 @@ export function createAim({ camera, scene, particles, sfx }) {
       return st.drawn > 0.5
     },
     reload,
+    // Phase 13d: fn(weapon) on every shot that leaves the gun (the crew room relays it to the others' speakers).
+    onFire: (fn) => fireListeners.push(fn),
     // Pull the trigger. Returns false if the gun does not fire (lowered, empty, busy).
     fire() {
       if (st.drawn < 0.9 || st.reload >= 0 || st.swapT >= 0 || st.cool > 0) return false
@@ -272,6 +275,7 @@ export function createAim({ camera, scene, particles, sfx }) {
       const s = 0.8 + Math.random() * 0.5
       flash.scale.set(s, s, s)
       sfx.play(W.sound, null)
+      for (const fn of fireListeners) fn(st.weapon)
       // Sparks and smoke at the muzzle (world space).
       flash.getWorldPosition(muzzle)
       camera.getWorldDirection(dir)

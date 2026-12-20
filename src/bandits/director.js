@@ -16,6 +16,7 @@ import { ATTACKS, COMBAT, REVEAL } from '../config.js'
 const rr = (a, b) => a + Math.random() * (b - a)
 
 export function createDirector({ riders, combat, passengers, stations, train, effects, sfx, hud, music, run }) {
+  let enabled = true
   const st = {
     phase: 'idle', // idle | warn | attack
     t: 0,
@@ -110,7 +111,11 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
       st.signalled = true
       if (st.phase === 'idle') st.next = Math.min(st.next, rr(...REVEAL.attackAfter))
     },
+    setEnabled(on) {
+      enabled = on
+    },
     update(dt) {
+      if (!enabled) return // crew run: attacks come from the server
       // A new run (Phase 9: run/run.js) plans its own 1-4 attacks.
       if (run && st.runSerial !== run.serial) {
         st.runSerial = run.serial

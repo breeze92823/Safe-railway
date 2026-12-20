@@ -2,6 +2,7 @@ import { Vector3 } from 'three'
 import { BOILER, ECONOMY, OUTLAWS, RUN, STATION, TRAIN } from '../config.js'
 import { currentRoute } from '../routes.js'
 import { createEconomy } from './economy.js'
+import { settleAi } from '../shared/crewAi.js'
 import { createRunUi } from './runUi.js'
 
 // A run (Phase 9): the current route (routes.js) from the depot, route.legs stops, ending on
@@ -14,8 +15,11 @@ import { createRunUi } from './runUi.js'
 
 // Phase 10: onPayout(result) puts the player's share in their wallet and returns { from, to } for
 // the payout screen; onShop(from) opens the depot store; canStore() says if it may open now.
-export function createRun({ onMap = () => {}, startRun = null, stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers, onPayout = null, onShop = () => {}, canStore = () => true }) {
-  const economy = createEconomy()
+export function createRun({ onMap = () => {}, startRun = null, stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers, onPayout = null, onShop = () => {}, canStore = () => true, crew = null }) {
+  // crew (Phase 13c): { cmd(msg), again() }. The cash box, the books, the stops and the payout belong to
+  // the SERVER in a crew run: this object then only shows what the room says and sends the buttons.
+  const economy = createEconomy({ players: 4 }) // seat 0 = the player; 1-2 = the AI crew of a solo run (shared/crewAi.js); 3 = unused here
+  let aiSeats = [] // AI crew seats of this run (Phase 14): their books are computed like a human's, their pay is settled by settleAi
   // The current run's route (it can change between runs, see restart)
   const R = {
     get legs() {
@@ -41,7 +45,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     camera,
     quality,
     cashSfx,
-    onRestart: () => (startRun ? startRun(() => restart()) : restart()),
+    onRestart: () => (crew ? crew.again() : startRun ? startRun(() => restart()) : restart()),
     onBuyCoal: () => buyCoal(),
     onLoan: () => takeLoan(),
     onShop: (from) => onShop(from),
@@ -57,23 +61,28 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
 
   // --- Money events from the rest of the game ---
   function fare(p, at) {
+    if (crew) return
     const n = economy.fare()
     if (n) pop(n, at)
   }
   const bountyListeners = []
-  function bounty(look, at) {
+  function bounty(look, at, seat = 0) {
+    if (crew) return void crew.cmd({ c: 'arrest', ok: true }) // the room decides the amount
     const crime = look?.outlaw?.crime
     const i = Math.max(0, OUTLAWS.crimes.indexOf(crime))
-    const n = economy.bounty(Math.floor(i / 3))
+    const n = economy.bounty(Math.floor(i / 3), seat)
     pop(n, at)
     cashSfx.jingle()
     for (const fn of bountyListeners) fn(look, n)
     return n
   }
-  function banditDown(at) {
-    pop(economy.banditDown(), at)
+  function banditDown(at, seat = 0) {
+    if (crew) return void crew.cmd({ c: 'down' })
+    pop(economy.banditDown(seat), at)
   }
-  function wrongArrest(at) {
+  function wrongArrest(at, seat = 0) {
+    void seat
+    if (crew) return void crew.cmd({ c: 'arrest', ok: false })
     const n = economy.wrongArrest()
     if (n) {
       pop(-n, at)
@@ -82,6 +91,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     return n
   }
   function robbed(at) {
+    if (crew) return 0
     const n = economy.robbed()
     if (n) {
       pop(-n, at)
@@ -90,6 +100,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     return n
   }
   function leftBehind() {
+    if (crew) return 0
     const n = economy.leftBehind()
     if (n) {
       pop(-n, null)
@@ -102,6 +113,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
   const atStop = () => s.state === 'running' && stations.stopped && s.legsDone < R.legs
   // anywhere = the dev key (K): buy from the cash box away from a platform too (still charged).
   function buyCoal(anywhere = false) {
+    if (crew) return atStop() ? void crew.cmd({ c: 'buyCoal' }) : undefined
     if (!(atStop() || (anywhere && s.state === 'running'))) return
     const q = economy.coalQuote(sim.coal, maxCoal)
     if (q.missing <= 0) return hud.banner('Tender full', 'No coal needed', 'good', 1.6)
@@ -115,6 +127,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     s.last.coal = -1
   }
   function takeLoan() {
+    if (crew) return atStop() ? void crew.cmd({ c: 'loan' }) : undefined
     if (!atStop() || !economy.canLoan(sim.coal, maxCoal)) return
     const n = economy.takeLoan(sim.coal, maxCoal)
     if (n <= 0) return
@@ -156,7 +169,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
 
   // --- Run flow ---
   stations.onArrive((st) => {
-    if (s.state !== 'running') return
+    if (crew || s.state !== 'running') return
     s.legsDone++
     s.stall = 0
     s.departed = true
@@ -177,7 +190,9 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
   function finish() {
     s.state = 'payout'
     ui.setNote('')
-    const r = economy.result({ aboard: s.aboard, time: s.time, legs: R.legs })
+    const ids = [0, ...aiSeats]
+    const r = economy.result({ aboard: s.aboard, time: s.time, legs: R.legs, seatIds: ids })
+    if (aiSeats.length) settleAi(r, aiSeats) // an AI seat's pay never reaches the wallet: half comes back to the player, the rest is wages
     r.at = Date.now()
     const wallet = onPayout ? onPayout(r) : null
     ui.showPayout(r, wallet)
@@ -206,6 +221,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
 
   function update(dt) {
     ui.update(dt)
+    if (crew) return crewUpdate()
     if (s.state === 'arrived') {
       s.arriveT += dt
       if (s.arriveT > RUN.arriveDelay) finish()
@@ -261,9 +277,62 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     }
   }
 
+  // --- Crew run: mirror the room's run (snapshot `run`), show its payout ---
+  const cs = { cash: -1, shopKey: '' }
+  function crewUpdate() {
+    if (s.state !== 'running') return
+    ui.setLeg(`Stop ${Math.min(s.legsDone + 1, R.legs)} of ${R.legs}`)
+    const stopped = atStop()
+    const coalInt = Math.floor(sim.coal)
+    const store = stopped && canStore()
+    const key = `${stopped}|${coalInt}|${cs.cash}|${store}`
+    if (key === cs.shopKey) return
+    cs.shopKey = key
+    if (!stopped) return ui.setShop(false, '', '', false, '')
+    const q = economy.coalQuote(sim.coal, maxCoal)
+    const loan = economy.canLoan(sim.coal, maxCoal)
+    ui.setShop(true, `Tender ${coalInt} of ${maxCoal}. Water is free at the tower`, q.missing <= 0 ? 'TENDER FULL' : q.shovels <= 0 ? 'NO CASH FOR COAL' : `BUY COAL $${q.cost} [I]`, q.shovels > 0, loan ? 'COMPANY LOAN: one leg, repay +25% [0]' : '', store)
+  }
+  // The room's numbers: cash box, leg, the run's state (not the payout: that is crewPayout).
+  function crewSync(r) {
+    if (!crew) return
+    if (r.cash !== cs.cash) {
+      cs.cash = r.cash
+      economy.state.cash = r.cash // the quote buttons read the mirrored cash box
+      ui.setCash(r.cash)
+    }
+    s.legsDone = r.leg
+    if (r.leg > 0) s.departed = true
+    if (r.state === 'arrived' && s.state === 'running') {
+      s.state = 'arrived'
+      music.fanfare()
+      ui.setShop(false, '', '', false, '')
+    }
+  }
+  function crewPayout(result, wallet) {
+    s.state = 'payout'
+    ui.setNote('')
+    ui.showPayout(result, wallet)
+  }
+  function crewRestart() {
+    ui.hidePayout()
+    s.state = 'running'
+    s.serial++
+    s.legsDone = 0
+    s.time = 0
+    s.departed = false
+    s.stall = 0
+    cs.cash = -1
+    cs.shopKey = ''
+    hud.banner('New run', `${R.name}: ${R.legs - 1} ${R.legs === 2 ? 'stop' : 'stops'} and the end of the line`, 'good', 2.6)
+  }
+
   return {
     economy,
     update,
+    crewSync,
+    crewPayout,
+    crewRestart,
     fare,
     bounty,
     onBounty: (fn) => bountyListeners.push(fn),
@@ -273,6 +342,29 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
     leftBehind,
     buyCoal: (anywhere) => buyCoal(anywhere === true),
     takeLoan,
+    // AI crew (Phase 14): purchases made BY an AI seat (no banners; the cash box pays as for a human).
+    aiBuyCoal() {
+      if (!atStop()) return false
+      const n = economy.buyCoal(sim.coal, maxCoal)
+      if (n <= 0) return false
+      sim.coal = Math.min(maxCoal, sim.coal + n)
+      sfx.play('coalHit', null)
+      cashSfx.loss()
+      s.last.coal = -1
+      return true
+    },
+    aiLoan() {
+      if (!atStop() || !economy.canLoan(sim.coal, maxCoal)) return false
+      const n = economy.takeLoan(sim.coal, maxCoal)
+      if (n <= 0) return false
+      sim.coal = Math.min(maxCoal, sim.coal + n)
+      s.last.coal = -1
+      return true
+    },
+    get maxCoal() {
+      return maxCoal
+    },
+    setAiSeats: (ids) => (aiSeats = ids.slice()),
     restart,
     fade: (on) => ui.fade(on),
     hidePayout: () => ui.hidePayout(),

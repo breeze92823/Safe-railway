@@ -1290,3 +1290,47 @@ export function coerceSetting(key, raw) {
   const n = Number(value)
   return clamp(Number.isFinite(n) ? n : Number(spec.def), spec.min, spec.max)
 }
+
+// --- Phase 13d: the crew (co-op) rules the server applies (shared/crewSim.js) --------------------------
+export const CREW = {
+  // Soft claims on a shared job (nobody is locked out for good: a claim lapses `ttl` s after its last use).
+  claims: { patch: 3, inspect: 20, rider: 1 },
+  // Personal-bonus points (they only split the 30% personal pool, they are not extra money). Outlaws
+  // caught and bandits dropped already count their bounty / drop value (economy.js).
+  tally: { smooth: 30, greenEvery: 10, green: 6, cleanShovel: 4, rescue: 40 },
+  controlWindow: 8, // s after touching an engine control that a seat counts as the one driving
+  outlawsMax: 4, // the most outlaws a stop can hold (OUTLAWS.perStation): a manifest above this is refused
+  wrongMax: 3, // wrong arrests the room accepts per stop
+  robbedMax: 2, // escaped outlaws that rob the cash box per stop
+  attackExclude: 140, // m either side of the canyon bridge where the room starts no attack
+  hold: 60, // s a dropped player's seat is kept
+  rescue: { after: 1.5, again: 20, gap: 4 }, // s a faller must lie before a rope counts; s before the same seat can be 'rescued' again; s between one rescuer's ropes
+}
+
+// --- AI crew (Phase 14: shared/crewAi.js, shared/aiBody.js) ----------------------------------------
+// Empty seats are played by AI crew: solo two, duo one, trio none. The AI only ever acts through
+// `command(seat, msg)` (the room's, or the solo adapter's), so every claim, cap and cooldown a human meets
+// applies to it. Skill is tunable and never perfect: each level has a mistake rate and a reaction time.
+export const AI = {
+  thinkHz: 4, // decisions per second (the walker moves every frame / sim tick; thinking is cheap and rare)
+  level: 'steady', // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
+  levels: {
+    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55 },
+    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8 },
+    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9 },
+  },
+  hitsPerDown: 2, // hits that drop one rider
+  brakePlan: 0.55, // m/s^2 the AI plans its stop with (as the dev autopilot)
+  lease: 6, // s a human who touched a job's controls still counts as holding that job
+  hold: 5, // s an AI keeps a job before another one may take it
+  idleBack: 8, // s a job that no human holds must wait before an AI takes it back
+  dwell: { min: 12, max: 45 }, // s at a platform: the AI engineer leaves after min once the station job is done, after max whatever
+  pay: { returnShare: 0.5 }, // share of an AI seat's computed pay that goes back to the humans; the rest is wages (never paid to an account)
+  sound: { max: 2, every: 0.15 }, // AI-sourced voices alive at once; s between two sounds of one kind
+  body: { speed: 2.5, ladder: 1.6 }, // m/s walking along the car-space path, climbing
+  personas: [
+    { name: 'Dusty', tint: '#c9a27a' },
+    { name: 'Mabel', tint: '#b97a8a' },
+    { name: 'Hank', tint: '#7a9ab9' },
+  ],
+}

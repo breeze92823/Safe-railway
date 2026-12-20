@@ -44,6 +44,8 @@ class PlayerAnimator {
     this.idleTime = 0
     this.airTime = 0
     this.bank = 0
+    this.actTime = 0
+    this.actBlend = 0
   }
 
   dispose() {
@@ -59,6 +61,7 @@ class PlayerAnimator {
     this.resolveState(dt, input)
     this.writePose(dt, input)
     this.blend(dt)
+    if (input.act !== undefined) this.actOverlay(dt, input.act)
     this.rig.applyPose(this.output)
     this.applyVisual(dt, input)
   }
@@ -124,6 +127,46 @@ class PlayerAnimator {
         t.bobY = ANIM.landing.bobY * depth
         break
       }
+    }
+  }
+
+  // A job gesture over the locomotion pose (the AI crew's shovelling, hammering, aiming, pointing, roping): arms and a lean, added to
+  // the output after the blend so a walk or an idle underneath is untouched. Eased in and out; nothing is allocated.
+  actOverlay(dt, act) {
+    this.actTime += dt
+    this.actBlend += ((act ? 1 : 0) - this.actBlend) * (1 - Math.exp(-12 * dt))
+    const k = this.actBlend
+    if (k < 0.01) return
+    const o = this.output
+    const w = this.actTime
+    switch (act) {
+      case 1: // shovel: both arms forward and down, a rhythmic lean
+        o.add('ArmL1', -0.9 * k, 0, 0)
+        o.add('ArmR1', -0.9 * k, 0, 0)
+        o.add('ArmL2', -0.5 * k, 0, 0)
+        o.add('ArmR2', -0.5 * k, 0, 0)
+        o.add('Spine1', (0.25 + 0.2 * Math.sin(w * 7)) * k, 0, 0)
+        break
+      case 2: // a lever or valve: the right arm reaches out
+        o.add('ArmR1', -1.25 * k, 0, 0)
+        o.add('ArmR2', -0.3 * k, 0, 0)
+        break
+      case 3: // hammer: the right arm up and down
+        o.add('ArmR1', (-1.5 + 0.5 * Math.sin(w * 15)) * k, 0, 0)
+        o.add('ArmR2', -0.5 * k, 0, 0)
+        o.add('Spine1', 0.2 * k, 0, 0)
+        break
+      case 4: // aim: one arm out straight, a little recoil
+        o.add('ArmR1', (-1.5 + 0.08 * Math.sin(w * 20)) * k, 0, 0)
+        o.add('ArmL1', -0.35 * k, 0, 0)
+        break
+      case 5: // point: the right arm out to the side
+        o.add('ArmR1', -1.2 * k, 0, 0.35 * k)
+        break
+      case 6: // rope: an arm swinging overhead
+        o.add('ArmR1', (-2.4 + 0.5 * Math.sin(w * 6)) * k, 0, 0)
+        o.add('ArmR2', -0.4 * k, 0, 0)
+        break
     }
   }
 

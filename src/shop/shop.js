@@ -209,7 +209,8 @@ function paintIcon(c, kind, color) {
   g.restore()
 }
 
-export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null }) {
+// chip (crew run, Phase 13d): (itemId) => Promise<{ ok }>: a train upgrade is paid in part by whoever taps it.
+export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null, chip = null }) {
   const root = el('div', 'shop hidden', document.body)
   root.setAttribute('role', 'dialog')
   root.setAttribute('aria-label', 'Depot store')
@@ -416,7 +417,7 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
       }
       return
     }
-    if (p.wallet < it.price) {
+    if (p.wallet < (it.train && chip ? 1 : it.price)) {
       sfx.no()
       row.btn.classList.remove('shake')
       void row.btn.offsetWidth
@@ -432,6 +433,17 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
       return
     }
     row.armedT = 0
+    if (it.train && chip) {
+      chip(it.id).then((r) => {
+        if (!r.ok) sfx.no()
+        else {
+          sfx.till()
+          burstFrom(row.btn)
+        }
+        refresh()
+      })
+      return
+    }
     const r = saves.act({ kind: 'buy', item: it.id })
     if (!r.ok) {
       sfx.no()

@@ -1,0 +1,232 @@
+import { Vector3 } from 'three'
+import { OUTLAWS, SHOP, TRAIN } from '../config.js'
+import { paidOf } from '../save/progress.js'
+import { origin } from '../origin.js'
+import { currentRoute } from '../routes.js'
+import { createRemoteSounds } from './remoteSounds.js'
+
+// Crew mode glue (Phase 13c): joins the network layer to the game that already exists. It
+//   - turns the room's snapshots into the run's HUD (cash box, leg, the stop marks) and the payout screen,
+//   - puts the player on the train when they arrive, sends their pose (10/s) and look,
+//   - plays what the others do (shovel, door, valve, hammer) through the audio manager as `remote`
+//     sounds: positioned in 3D, capped with everything else, never ducking the music,
+//   - shows the room's news (a stop, a rescue tow, the end of the line).
+// Everything that matters (money, the train, the stops) is the room's; this only draws and sends.
+
+
+export function wireCrew({ net, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, switchRoute, announce, passengers, director, gun, teleportTo, lasso, recover, aiWorld = null, onJob = () => {} }) {
+  const cars = train.cars
+  const tmp = new Vector3()
+  const pose = { flags: 0, car: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0 }
+  let placed = false
+  let joined = false
+  let atDepot = true
+  let lastS0 = NaN
+  let lastIdx = -1
+  let clock = 0
+  const voices = createRemoteSounds({ sfx, remotes, selfSeat: () => net.seat, aiSeat: (s) => !!net.st.roster[s]?.ai })
+
+  net.on('welcome', (m) => {
+    const route = m.route
+    if (route && route !== currentRoute().id) switchRoute(route)
+    sendProfile()
+    // Boxity's own invite button now brings friends to this room.
+    bloxity.updateRoom(net.st.relay ? `${net.st.relay}~${net.st.roomId}` : net.st.roomId)
+    // A new run at the depot: stand in the cab. Joining one in progress: wait on the next platform (below).
+    atDepot = !m.snap || (m.snap.run.leg === 0 && m.snap.s < 200)
+    if (atDepot) placeOnTrain(m.seat)
+  })
+  net.on('snap', (snap) => {
+    run.crewSync(snap.run)
+    if (snap.st.s0 !== lastS0 || snap.st.i !== lastIdx) {
+      const newStop = snap.st.i !== lastIdx
+      lastS0 = snap.st.s0
+      lastIdx = snap.st.i
+      // One seed per stop of this run: every crew member's crowd (who is an outlaw, their papers) is the same.
+      if (newStop) passengers.reseed((snap.run.serial + 1) * 1009 + snap.st.i * 31 + 7)
+      stations.crewPlace(snap.st.s0, snap.st.i, newStop)
+    }
+    if (!atDepot && !joined && net.seat >= 0) joinAtStation(snap)
+  })
+  // The stop's outlaws go to the room once (it counts the arrests against them): everyone's crowd is the same, so any report is.
+  stations.onPlace((st) => {
+    if (!net.connected || !st.outlaws) return
+    const tiers = st.outlaws.map((o) => Math.floor(Math.max(0, OUTLAWS.crimes.indexOf(o.outlaw?.crime)) / 3))
+    net.cmd({ c: 'manifest', tiers })
+  })
+  net.on('restart', () => {
+    stations.crewReset()
+    lastS0 = NaN
+    lastIdx = -1
+    run.crewRestart()
+  })
+  net.on('payout', async (m) => {
+    const mine = m.paid?.[net.seat]
+    const from = saves.progress.wallet
+    run.crewPayout(m.result, { from, to: mine?.ok && Number.isFinite(mine.wallet) ? mine.wallet : from })
+    const ok = await saves.refresh()
+    if (ok && mine?.unlocked?.length) announce(mine.unlocked[0])
+  })
+  net.on('roster', () => {})
+  net.on('ev', (list) => {
+    for (const ev of list) onEvent(ev)
+  })
+  net.on('status', (s) => {
+    if (s === 'lost') hud.banner('Connection lost', 'Reconnecting: your seat is held for a minute', 'bad', 3)
+  })
+  net.on('no', (m) => {
+    // A shared job somebody is already on (the room says who): a claim, never a lock.
+    if (m.by >= 0 && (m.c === 'hammer' || m.c === 'claim')) hud.banner(`${nameOf(m.by)} is on it`, 'Wait a moment, or help with another job', 'bad', 1.6)
+  })
+  lasso.setMateProvider((eye, fwd, range, best) => remotes.fallenCandidate(eye, fwd, range, best))
+  lasso.setHandlers({ mate: (seat) => net.cmd({ c: 'rescue', seat }) })
+  gun.aim.onFire((weapon) => net.connected && net.cmd({ c: 'fire', gun: weapon }))
+  // The room is gone or full (an old invite, a bad code): say so, then go back to a solo train.
+  net.on('failed', () => {
+    hud.banner('Could not join that crew', 'It may be full or finished: back to your own train', 'bad', 4)
+    setTimeout(() => {
+      const u = new URL(location.href)
+      u.searchParams.delete('crew')
+      u.searchParams.delete('roomId')
+      location.replace(u.toString())
+    }, 3500)
+  })
+
+  function onEvent(ev) {
+    switch (ev.k) {
+      case 'arrive':
+        hud.banner(`Arrived at ${ev.name}`, ev.leg >= run.legs ? 'End of the line' : 'Passengers are boarding', 'good', 2.4)
+        break
+      case 'board':
+        hud.banner('All aboard', `${ev.board} boarded, ${ev.alight} got off: ${ev.aboard} aboard`, 'good', 2)
+        break
+      case 'tow':
+        hud.banner('Rescue tow', 'A company engine is hauling the train to the next station', 'bad', 3)
+        break
+      case 'stop':
+        if (ev.kind === 'smooth') hud.banner('Smooth Stop!', `${ev.distance.toFixed(1)} m from the mark`, 'good', 1.6)
+        break
+      case 'fell':
+        if (ev.seat !== net.seat) hud.banner(`${nameOf(ev.seat)} fell off!`, 'Rope him back aboard: lasso him', 'bad', 2.6)
+        break
+      case 'rescue':
+        if (ev.target === net.seat) {
+          const ok = recover.haul()
+          hud.banner(`${nameOf(ev.by)} roped you!`, ok ? 'Hold on: mash to climb aboard' : 'Get back to the train', 'good', 2.6)
+        } else hud.banner(`${nameOf(ev.by)} roped ${nameOf(ev.target)} back aboard`, 'Crew rescue', 'good', 2.4)
+        break
+      case 'job':
+        if (ev.seat === net.seat) onJob(ev.j)
+        break
+      case 'bounty':
+        if (isAi(ev.seat)) aiWorld?.arrest(true) // the sheriff cuffs one on this screen too
+        hud.banner(`Outlaw caught! +$${ev.amount}`, ev.seat === net.seat ? 'Your arrest' : `${nameOf(ev.seat)} made the arrest`, 'good', 2.2)
+        break
+      case 'penalty':
+        if (isAi(ev.seat)) aiWorld?.arrest(false)
+        hud.banner(`Wrong arrest: -$${ev.amount}`, ev.seat === net.seat ? 'An honest passenger' : `${nameOf(ev.seat)} arrested an honest passenger`, 'bad', 2.2)
+        break
+      case 'robbed':
+        hud.banner(`An outlaw got away: -$${ev.amount}`, 'He robbed the cash box', 'bad', 2.4)
+        break
+      case 'down':
+        if (isAi(ev.seat)) aiWorld?.dropRider() // an AI crew member shot one: it falls here as well (counted once, by the room)
+        break
+      case 'attack':
+        // The room says bandits come: this game draws them (the same director that plays them solo).
+        director.setScript({ riders: ev.riders, after: 0, length: ev.length })
+        director.armScript(true)
+        break
+      case 'attackEnd':
+        director.armScript(false)
+        if (director.state?.phase !== 'idle') director.stop()
+        break
+      default:
+        break
+    }
+    voices.handle(ev, tmp) // teammates' sounds, positioned, capped; the AI crew's also by AI.sound.max
+  }
+
+  const isAi = (seat) => seat !== net.seat && !!net.st.roster[seat]?.ai
+  const nameOf = (seat) => net.st.roster[seat]?.name || 'A crew member'
+
+  // Joining a run in progress: stand on the NEXT platform and board when the train comes in (never teleported onto a moving train).
+  function joinAtStation(snap) {
+    const st = stations.current
+    if (!st?.active) return
+    joined = true
+    const C = stations.toRender(st, -25 + (net.seat - 1) * 2, 3.6, 0.45, {})
+    teleportTo(C.x, C.y, C.z, C.yaw)
+    const eta = snap.v > 1 ? Math.max(0, (snap.st.s0 - (snap.s - TRAIN.cab.z)) / snap.v) : 0
+    hud.banner('Joined the crew', snap.st.stopped ? 'The train is at the platform: climb aboard' : `The train reaches ${st.name} in about ${Math.round(eta)} s: wait on the platform`, 'good', 4)
+  }
+
+  // Standing in the cab (beside the controls), spread a little by seat.
+  function placeOnTrain(seat) {
+    if (placed) return
+    placed = true
+    const C = TRAIN.cab
+    riding.placeOnCar(0, (seat - 1) * 0.45, C.floor, C.zone.zMin + 0.7)
+  }
+
+  function sendProfile() {
+    let avatar = ''
+    try {
+      const look = bloxity.authState.user ? { equipped: bloxity.getEquippedAvatar(), proportions: bloxity.getProportions(), skin: bloxity.getSkinTextureUrl() } : null
+      avatar = look ? JSON.stringify(look) : ''
+      if (avatar.length > 2900) avatar = JSON.stringify({ equipped: look.equipped })
+      if (avatar.length > 2900) avatar = ''
+    } catch {
+      avatar = ''
+    }
+    const eq = saves.progress.equipped
+    net.sendProfile({ avatar, gun: eq.gun, coat: eq.coat })
+  }
+  bloxity.onAvatarChanged(() => net.connected && sendProfile())
+
+  // This player's pose (car space on the train, world space off it).
+  function ownPose() {
+    const st = riding.state
+    pose.flags = (player.ducking ? 1 : 0) | (inputState.sprint ? 2 : 0) | (st.mode === 'ladder' ? 4 : 0) | (st.grounded ? 8 : 0)
+    if (st.mode !== 'off' && st.ci >= 0) {
+      pose.car = st.ci
+      pose.x = st.x
+      pose.y = st.y
+      pose.z = st.z
+      pose.yaw = player.facing - cars[st.ci].yaw
+      pose.speed = Math.hypot(st.vx, st.vz)
+    } else {
+      pose.flags |= 16
+      pose.x = player.position.x + origin.x
+      pose.y = player.position.y
+      pose.z = player.position.z + origin.z
+      pose.yaw = player.facing
+      pose.speed = Math.hypot(player.velocity.x, player.velocity.z)
+    }
+    return pose
+  }
+
+  // A tap on a train upgrade in the store, in a crew run: chip in what the wallet holds (up to what is left)
+  // toward the first seat's train. The room moves the money (never this client); the upgrade then rides with the whole crew.
+  async function chip(id) {
+    const it = SHOP.items.find((i) => i.id === id)
+    const p = saves.progress
+    const ask = Math.min(p.wallet, it.price - paidOf(p, id))
+    if (!(ask > 0)) return { ok: false, reason: 'funds' }
+    const r = await net.chipIn(id, 0, ask)
+    if (r.ok) {
+      hud.banner(`Chipped in $${r.paid}`, r.owned ? `${it.name} is paid up: it rides with the whole crew from the next run` : `Toward ${it.name}: the crew pays the rest`, 'good', 3)
+      await saves.refresh()
+    }
+    return r
+  }
+
+  return {
+    chip,
+    update(dt) {
+      clock += dt
+      voices.tick(dt)
+      if (net.connected) net.sendPose(ownPose(), clock)
+    },
+  }
+}

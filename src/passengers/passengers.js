@@ -489,22 +489,25 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
   // Phase 12: the scripted first run asks for one obvious outlaw (a big scar, no disguise) and a few
   // honest passengers who board freely (no papers). `scripted(st)` returns { waiting } or null.
   let scripted = null
+  let crowdSeed = 0
   function populate(st) {
+    const R = crowdSeed ? mulberry32(crowdSeed) : rand // crew run: one seed per stop, so everyone sees (and is judged on) the same crowd
+    crowdSeed = 0
     const sc = scripted ? scripted(st) : null
-    const k = sc ? 1 : OUTLAWS.perStation[0] + Math.floor(rand() * (OUTLAWS.perStation[1] - OUTLAWS.perStation[0] + 1))
+    const k = sc ? 1 : OUTLAWS.perStation[0] + Math.floor(R() * (OUTLAWS.perStation[1] - OUTLAWS.perStation[0] + 1))
     const kinds = DISGUISE.kinds.slice()
     const outlaws = []
     for (let i = 0; i < k; i++) {
-      const kind = sc ? 'plain' : i === 0 && rand() < OUTLAWS.plain ? 'plain' : kinds.splice(Math.floor(rand() * kinds.length), 1)[0]
-      let o = makeOutlaw(rand, kind)
-      for (let tries = 0; sc && !o.face.scar && tries < 40; tries++) o = makeOutlaw(rand, kind) // the big scar everyone can see
+      const kind = sc ? 'plain' : i === 0 && R() < OUTLAWS.plain ? 'plain' : kinds.splice(Math.floor(R() * kinds.length), 1)[0]
+      let o = makeOutlaw(R, kind)
+      for (let tries = 0; sc && !o.face.scar && tries < 40; tries++) o = makeOutlaw(R, kind) // the big scar everyone can see
       outlaws.push(o)
     }
-    const n = k + (sc ? sc.waiting : PG.waiting[0] + Math.floor(rand() * (PG.waiting[1] - PG.waiting[0] + 1))) // honest travellers on top of the outlaws
+    const n = k + (sc ? sc.waiting : PG.waiting[0] + Math.floor(R() * (PG.waiting[1] - PG.waiting[0] + 1))) // honest travellers on top of the outlaws
     st.outlaws = []
     // The sheriff first (always there), by the inspection table.
     st.sheriff = null
-    const sh = spawn(makeSheriff(rand))
+    const sh = spawn(makeSheriff(R))
     if (sh) {
       sh.space = 'st'
       sh.st = st
@@ -520,12 +523,12 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     // where each one waits is random (freeSpot), so they are spread through the crowd.
     const looks = outlaws.slice()
     for (let i = k; i < n; i++) {
-      const c = makeLook(rand)
+      const c = makeLook(R)
       if (sc) c.noPapers = true // boards without papers
-      looks.push(!sc && rand() < OUTLAWS.lookalike ? shareTraits(c, outlaws[Math.floor(rand() * k)], rand) : c)
+      looks.push(!sc && R() < OUTLAWS.lookalike ? shareTraits(c, outlaws[Math.floor(R() * k)], R) : c)
     }
     // Papers, answer, bag and nerves (may hand an outlaw a bag, so before dressing).
-    for (const look of looks) look.dossier = makeDossier(rand, look, line)
+    for (const look of looks) look.dossier = makeDossier(R, look, line)
     for (const look of looks) {
       const p = spawn(look)
       if (!p) continue
@@ -1601,6 +1604,10 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     // Phase 12: the scripted first run (onboarding/): fn(st) -> { waiting } for the stations it scripts.
     setScript(fn) {
       scripted = fn
+    },
+    // Crew run (Phase 13d): the NEXT station's crowd is rolled from this seed (outlaws, looks, papers).
+    reseed(seed) {
+      crowdSeed = seed >>> 0 || 1
     },
     // Phase 12: Old Gus, the fireman, in the engine cab (car space of car 0). Scripted forever:
     // tick(p, dt) poses him. Returns the passenger or null (no free slot).

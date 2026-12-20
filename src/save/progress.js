@@ -122,7 +122,9 @@ function cleanRoutes(r) {
   return { unlocked: [...unlocked].sort((a, b) => a - b), best, selected }
 }
 
-export const owns = (p, id) => (ITEMS.get(id)?.train ? !!p.train[id] : p.owned.includes(id))
+// A train upgrade is owned once the crew's chip-ins (`paid`, by who) add up to its price (Phase 13d).
+export const paidOf = (p, id) => Object.values(p.train[id]?.paid ?? {}).reduce((a, b) => a + b, 0)
+export const owns = (p, id) => (ITEMS.get(id)?.train ? paidOf(p, id) >= ITEMS.get(id).price : p.owned.includes(id))
 export const isEquipped = (p, id) => {
   const it = ITEMS.get(id)
   return !!it && (it.slot ? p.equipped[it.slot] === id : owns(p, id))
@@ -220,12 +222,14 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     if (!it) return { ok: false, reason: 'item' }
     if (owns(p, it.id)) return { ok: false, reason: 'owned' }
     if (it.id === 'tender' && ROUTES.some((r) => tenderShovels(r, true) > r.shovelsPerLeg * 1.8 + 1e-6)) return { ok: false, reason: 'cap' }
-    if (p.wallet < it.price) return { ok: false, reason: 'funds' }
-    p.wallet -= it.price
-    if (it.train) p.train[it.id] = { paid: { [who]: it.price } }
+    // A train upgrade part-paid by the crew costs only what is left.
+    const cost = it.train ? it.price - paidOf(p, it.id) : it.price
+    if (p.wallet < cost) return { ok: false, reason: 'funds' }
+    p.wallet -= cost
+    if (it.train) p.train[it.id] = { paid: { ...(p.train[it.id]?.paid ?? {}), [who]: (p.train[it.id]?.paid?.[who] ?? 0) + cost } }
     else p.owned.push(it.id)
     if (it.slot) p.equipped[it.slot] = it.id // a new purchase goes on at once
-    return done({ ok: true, delta: -it.price })
+    return done({ ok: true, delta: -cost })
   }
   if (op.kind === 'equip') {
     const it = ITEMS.get(op.item)

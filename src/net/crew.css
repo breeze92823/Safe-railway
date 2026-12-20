@@ -1,0 +1,121 @@
+/* The Crew chip and panel (net/crewUi.js). */
+.crew-chip {
+  position: absolute;
+  top: calc(var(--hud-top) + 92px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-height: 40px;
+  white-space: nowrap;
+}
+.crew-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 75;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(env(safe-area-inset-top, 0px), 10px) max(env(safe-area-inset-right, 0px), 10px) max(env(safe-area-inset-bottom, 0px), 10px) max(env(safe-area-inset-left, 0px), 10px);
+  background: rgba(8, 5, 3, 0.72);
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: #fff6e6;
+  touch-action: manipulation;
+}
+.crew-shade.hidden,
+.crew-chip.hidden,
+.crew-solo.hidden,
+.crew-in.hidden,
+.crew-invite.hidden {
+  display: none;
+}
+.crew-card {
+  width: min(100%, 420px);
+  max-height: 100%;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 18px 18px 16px;
+  border-radius: 18px;
+  border: 3px solid #d9a441;
+  background: linear-gradient(#3a2414, #24150b);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.crew-card h2 {
+  margin: 0;
+  font-size: clamp(22px, 5vmin, 28px);
+  color: #f6d27a;
+}
+.crew-lead,
+.crew-hint,
+.crew-msg {
+  margin: 0;
+  font-size: clamp(14px, 3.4vmin, 16px);
+  line-height: 1.35;
+}
+.crew-hint {
+  opacity: 0.8;
+  font-size: clamp(12px, 3vmin, 14px);
+}
+.crew-msg {
+  min-height: 1.35em;
+  color: #ffd98a;
+}
+.crew-body,
+.crew-solo,
+.crew-in {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.crew-big {
+  min-height: 54px;
+  font-size: clamp(16px, 4vmin, 19px);
+}
+.crew-join,
+.crew-coderow {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.crew-code {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 2px solid #8a6a38;
+  background: #150c05;
+  color: #fff6e6;
+  font: 600 16px 'Fredoka', system-ui, sans-serif;
+}
+.crew-roomcode {
+  flex: 1;
+  align-self: center;
+  font-size: clamp(15px, 3.8vmin, 18px);
+  word-break: break-all;
+}
+.crew-seat {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 246, 230, 0.08);
+  font-size: clamp(14px, 3.4vmin, 16px);
+}
+.crew-seat.empty {
+  opacity: 0.5;
+}
+.crew-leave {
+  background: linear-gradient(#d9d3c6, #a79d89);
+}
+.crew-close {
+  align-self: flex-end;
+}
+.crew-card .run-btn.off {
+  opacity: 0.45;
+}
+@media (max-height: 460px) {
+  .crew-card {
+    padding: 10px 14px;
+    gap: 6px;
+  }
+}

@@ -21,6 +21,15 @@ import * as stream from './world/stream.js'
 import { currentRoute, onRoute, routeById, setRoute } from './routes.js'
 import { createParticles } from './particles.js'
 import { createTrain } from './train/train.js'
+import { createCrewNet } from './net/crewNet.js'
+import { createCrewUi } from './net/crewUi.js'
+import { createSoloAi } from './crewai/soloAi.js'
+import { createAiWorld } from './crewai/aiWorld.js'
+import { createJobChip } from './crewai/jobChip.js'
+import './net/crew.css'
+import { createRemoteEngine } from './net/remoteEngine.js'
+import { createRemotes } from './net/remotes.js'
+import { wireCrew } from './net/crewGame.js'
 import * as audio from './audio/audio.js'
 import * as music from './audio/music.js'
 import { createCanyonAudio } from './audio/canyonAudio.js'
@@ -157,8 +166,52 @@ const routeWorld = createRouteWorld({ scene, lighting })
 routeWorld.attach(terrain, firstPack)
 particles = createParticles(scene, renderer)
 createPlayerBody() // before the train: its tick runs first, then the train may shove the player
-const train = createTrain(scene, particles)
+// --- Crew run (Phase 13c): ?crew=new makes a room, ?crew=<roomId> joins one. The SERVER then drives the
+// train, the cash box and the stops; this client draws them, sends its controls and its pose. ---
+// A friend's invite opens the page with ?roomId=: it joins at once, unless the player is still in Old Gus's lesson
+// (the tutorial stays solo): then the Crew panel offers it afterwards.
+function lessonDoneCached() {
+  try {
+    const q = new URLSearchParams(location.search)
+    const id = (import.meta.env.DEV && q.get('devUser')) || localStorage.getItem(`${SAVE.key}:last`) || ''
+    return !!id && JSON.parse(localStorage.getItem(`${SAVE.key}:user:${id}`) || 'null')?.base?.onboarding?.done === true
+  } catch {
+    return false
+  }
+}
+const launchRoom = bloxity.launchRoomId()
+const crewParam = new URLSearchParams(location.search).get('crew') || (launchRoom && lessonDoneCached() ? launchRoom : '')
+const pendingRoom = !crewParam && launchRoom ? launchRoom : ''
+const crewNet = crewParam
+  ? createCrewNet({
+      roomId: crewParam,
+      name: bloxity.displayName(),
+      endpoint: async () => {
+        const devUrl = import.meta.env.DEV && new URLSearchParams(location.search).get('crewUrl') // a bad-network proxy (netem.mjs)
+        if (devUrl) return devUrl
+        if (SAVE.url) return SAVE.url.replace(/^http/, 'ws')
+        if (crewParam !== 'new') {
+          // Joining a friend's room: the matchmaker's directory says where it lives (full or gone = null).
+          const loc = await bloxity.locateRoom(crewParam)
+          if (!loc) throw new Error('that crew is full or gone')
+          return { endpoint: loc.endpoint, roomId: loc.roomId, relayRoomId: loc.relayRoomId }
+        }
+        const id = bloxity.authState.user ? String(bloxity.authState.user.id ?? '') : ''
+        const e = await bloxity.resolveServerEndpoint(id)
+        return { endpoint: e.endpoint, relayRoomId: e.relayRoomId }
+      },
+      auth: async () => {
+        for (let i = 0; i < 100 && !bloxity.authState.ready; i++) await new Promise((r) => setTimeout(r, 100))
+        const token = bloxity.getToken()
+        if (token) return { token }
+        return { dev: (import.meta.env.DEV && new URLSearchParams(location.search).get('devUser')) || '' }
+      },
+    })
+  : null
+const remoteEngine = crewNet ? createRemoteEngine(crewNet) : null
+const train = createTrain(scene, particles, remoteEngine ? { engineSim: remoteEngine } : {})
 const stations = createStations({ scene, train })
+if (crewNet) stations.setExternal(true)
 
 // Respawn (R, the touch button, the portal) = beside the line just ahead of the engine.
 setSpawnProvider(() => {
@@ -273,6 +326,7 @@ const run = createRun({
   onMap: (from) => openMap(from),
   startRun: (go) => chooseRoute(saves.progress.routes.selected, { restart: false }).then(go),
   canStore: () => !combat?.fighting && !combat?.down,
+  crew: crewNet ? { cmd: crewNet.cmd, again: crewNet.again } : null,
 })
 // --- Phase 11: routes. Choosing one switches the world (fade, new zone, sky, scenery pack), the
 // books and the save, then starts the next run on it. ---
@@ -378,7 +432,38 @@ const lassoUi = createLassoUi({ toggle: () => lasso.toggle(), swingStart: () => 
 lasso = createLasso({ scene, camera, combat, riding, train, terrain, riders, particles, sfx: anySfx, quality, hud, ui: lassoUi, inspection })
 recover = createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui: lassoUi, sfx: lassoSfx, particles, quality, combat, groundAt: stations.groundAt, run })
 const gus = createGus()
+if (crewNet) director.setScript({ riders: 0, after: 1e9, length: 70 }) // no attacks of its own: the room says when bandits come
 tutorial = createTutorial({ train, cab, riding, stations, passengers, inspection, director, riders, combat, lasso, run, saves, hud, gus, player })
+// Crew run: the other players' avatars, the room's HUD and sounds, then join.
+// AI crew (Phase 14): a solo run has two (the same brain the crew room uses, played here over the local game); in a crew run the room plays the
+// empty seats and this only draws them. Old Gus's lesson stays solo and scripted: no AI crew in it.
+const soloAi = !crewNet ? createSoloAi({ train, run, stations, passengers, inspection, riders, recover, wanted, hud, sfx, gun }) : null
+const remotes = crewNet ? createRemotes({ scene, train, net: crewNet }) : createRemotes({ scene, train, net: null, source: soloAi.source })
+soloAi?.attach(remotes)
+const aiWorld = crewNet ? createAiWorld({ passengers, inspection, riders, stations, wanted, hud }) : soloAi.world
+let crewJob = 1 // crew run: the job the room has for this seat (the chip lights it)
+const jobChip = createJobChip({
+  get: () => (crewNet ? crewJob : soloAi.job),
+  set: (j) => (crewNet ? crewNet.cmd({ c: 'job', j }) : soloAi.setJob(j)),
+})
+const crewGame = crewNet
+  ? wireCrew({
+      net: crewNet, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, passengers, director, gun, lasso, recover, aiWorld,
+      onJob: (j) => ((crewJob = j), jobChip.sync()),
+      teleportTo: (x, y, z, yaw) => teleport(x, y, z, yaw),
+      switchRoute: async (id) => {
+        await routeWorld.switchTo(routeById(id), train.s, { fade: run.fade })
+        setRoute(id)
+      },
+      announce: (id) => {
+        pendingUnlock = id
+        routeWorld.prefetch(routeById(id).theme)
+        tryAnnounce(1400)
+      },
+    })
+  : null
+const crewUi = createCrewUi({ net: crewNet, run, saves, bloxity, pendingRoom })
+crewNet?.connect()
 const jumpers = createJumpers({ riders, train, camera, passengers, reveal, director, combat, riding, sfx: anySfx, sfxStep: sfx, particles, hud, quality })
 shove = createShove({ camera, riding, train, jumpers, combat, inspection, ui: lassoUi, sfx: lassoSfx, particles, lasso, recover })
 // --- Phase 10: what the player owns and wears, applied to the game; the store; the save mark ---
@@ -400,6 +485,7 @@ saves.onReject((op, reason) => {
   else if (op?.kind === 'payout') hud.banner('Payout not saved', reason === 'time' || reason === 'rate' ? 'That run was too quick to count' : 'The server did not accept that run', 'bad', 3)
 })
 shop = createShop({
+  chip: crewGame ? (id) => crewGame.chip(id) : null,
   onMap: () => openMap('store'),
   saves,
   sfx: cashSfx,
@@ -552,6 +638,7 @@ function frame(stepDt) {
   const dt = realDt * timescale.update(realDt) // hit-stop and slow motion scale the game's time
   const elapsed = clock.elapsedTime
   perf.begin()
+  crewNet?.step(realDt) // the steered server clock the remote avatars and the train are drawn by
 
   // Floating origin: keep the train near render-space zero.
   const tp = train.position
@@ -561,6 +648,15 @@ function frame(stepDt) {
   interpolatePlayer()
   train.update(dt, physics.alpha)
   riding.update(dt) // after the train: the rider is drawn on its swaying bodies
+  if (soloAi) {
+    // AI crew in a normal solo run only: not during Old Gus's lesson.
+    soloAi.setEnabled(!tutorial.active)
+    soloAi.update(dt)
+  }
+  jobChip.show(soloAi ? soloAi.enabled : crewNet.connected && crewNet.seat >= 0)
+  remotes?.update(dt) // the other crew members, on the cars as they are now
+  crewGame?.update(dt)
+  crewUi.update()
   cab.update(dt)
   riderAudio.update(dt)
   stations.update(dt, train.s, train.speed)
@@ -571,7 +667,7 @@ function frame(stepDt) {
   reveal.update(dt)
   director.update(dt)
   run.update(realDt) // the cash box and the run's flow (not slowed by hit-stop)
-  tutorial.update(dt, realDt) // Old Gus: captions, hints, the scripted first run
+  if (!crewNet) tutorial.update(dt, realDt) // Old Gus: captions, hints, the scripted first run
   saves.update() // a due save goes out (async: never waits on the network)
   saveMark.update()
   shop.update(realDt)
@@ -663,13 +759,13 @@ renderer.setAnimationLoop(() => frame())
 
 window.addEventListener('beforeunload', bloxity.teardown)
 
-// Dev-only console hook, e.g. __game.teleport(-24, 0, 6, Math.PI / 2)
+// Put the player at a render-space point (the crew joins on a platform; dev: __game.teleport(-24, 0, 6, Math.PI / 2)).
+function teleport(x, y, z, facing = player.facing) {
+  terrain.ensureAround(x, z)
+  resetPlayer({ x, y, z }, facing)
+  syncYawToPlayer()
+}
 if (import.meta.env.DEV) {
-  const teleport = (x, y, z, facing = player.facing) => {
-    terrain.ensureAround(x, z)
-    resetPlayer({ x, y, z }, facing)
-    syncYawToPlayer()
-  }
   // Stand at station (u, v, y) of the current station looking at (tu, tv, ty).
   const stationView = (u, v, y, tu, tv, ty = 1.2) => {
     const st = stations.current
@@ -708,5 +804,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

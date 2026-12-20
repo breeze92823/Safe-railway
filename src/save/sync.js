@@ -259,8 +259,25 @@ export function createSaves({ endpoint, auth = () => '' }) {
     if (st.pending.length) st.flushAt = now()
   })
 
+  // Crew run (Phase 13c): the ROOM paid this account, so read the save again to see the new wallet.
+  async function refresh() {
+    if (st.who.kind !== 'user' || !endpoint()) return false
+    const serial = st.serial
+    try {
+      const res = await call('/api/railway/save', null, { timeout: SAVE.loadTimeout * 1000 })
+      if (serial !== st.serial) return false
+      st.base = migrate(res.progress)
+      persistCache()
+      rebuild()
+      return true
+    } catch {
+      return false
+    }
+  }
+
   return {
     setIdentity,
+    refresh,
     // Do something to the progress. Returns { ok, reason, delta } at once (optimistic).
     act(op) {
       op = { id: opId(), ...op }

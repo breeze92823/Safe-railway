@@ -24,7 +24,8 @@ const TAU = Math.PI * 2
 const G2 = TRACK.gauge / 2
 const SIDES = [-1, 1]
 
-export function createTrain(scene, particles) {
+// opts.engineSim: crew mode swaps in the remote engine (net/remoteEngine.js): the server drives the train.
+export function createTrain(scene, particles, opts = {}) {
   const materials = createMaterials()
   const defs = [buildEngine(materials), buildTender(materials), buildCoach(materials, 1), buildCoach(materials, 2)]
   const root = new Group()
@@ -81,7 +82,7 @@ export function createTrain(scene, particles) {
   }
 
   // --- State ---
-  const engineSim = createEngineSim()
+  const engineSim = opts.engineSim ?? createEngineSim()
   const sim = engineSim.sim
   const state = {
     s: TRAIN.startS,
@@ -144,7 +145,7 @@ export function createTrain(scene, particles) {
   function tick(dt) {
     state.simTime += dt
     // Steam engine: throttle, pressure, brake, grade -> acceleration.
-    let a = engineSim.tick(dt, state.speed, gradeAt(state.s))
+    let a = engineSim.tick(dt, state.speed, gradeAt(state.s), state)
     if (tow.on) a = towAccel(dt) // the company engine pulls the train to the stop mark (Phase 9)
     state.speed = Math.max(-TRAIN.maxSpeed, Math.min(TRAIN.maxSpeed, state.speed + a * dt))
     if (Math.abs(state.speed) < 1e-4) state.speed = 0

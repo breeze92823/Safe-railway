@@ -121,9 +121,9 @@ export function createStations({ scene, train }) {
     st.colliders.length = 0
   }
 
-  function place(st, from, keep = false) {
+  function place(st, from, keep = false, exact = false) {
     ensureAhead(from + STATION.flatSearch + 100)
-    st.s0 = levelSpot(from)
+    st.s0 = exact ? from : levelSpot(from)
     st.y = heightAt(st.s0)
     st.frames.fill(st.s0, st.y, sampleAt)
     st.frames.at(0, 0, tmp)
@@ -222,6 +222,8 @@ export function createStations({ scene, train }) {
   const result = { kind: '', distance: 0, offset: 0 }
   const state = { stopped: false, arrived: false, offset: 0 }
 
+  let external = false // crew run: stop marks come from the server (crewPlace)
+  let crewIndex = -1
   let spacingOverride = null // Phase 12: the scripted first run shortens its second leg
   function advance(fromS) {
     const old = pool[current]
@@ -297,6 +299,25 @@ export function createStations({ scene, train }) {
     setSpacing(fn) {
       spacingOverride = fn
     },
+    // Crew run (Phase 13c): the server decides where each stop mark is. A new index = the next stop
+    // (the one passed stays where it is); the same index at a new place = a rescue tow moved it.
+    setExternal(on) {
+      external = on
+    },
+    // A new run in the same room: its first stop is a new stop, not a moved one.
+    crewReset() {
+      crewIndex = -2
+    },
+    // force: a new stop is always built again (from the crew's seed), even where the boot-time station happens to stand.
+    crewPlace(s0, index, force = false) {
+      if (!force && pool[current].active && pool[current].s0 === s0) return
+      const keep = index === crewIndex && pool[current].name !== undefined
+      if (crewIndex !== -1 && index !== crewIndex) current = 1 - current
+      crewIndex = index
+      nameIndex = index
+      state.stopped = state.arrived = false
+      place(pool[current], s0, keep, true)
+    },
     // A new run: the route's first station name comes next.
     startRun() {
       nameIndex = 0
@@ -336,8 +357,8 @@ export function createStations({ scene, train }) {
         state.arrived = false
         for (const fn of listeners.depart) fn(st)
       }
-      // Well past: move on to the next one.
-      if (off > 650) advance(cabS)
+      // Well past: move on to the next one (in a crew run the server says where it is).
+      if (off > 650 && !external) advance(cabS)
 
       if (!movedSince || !still) return
       movedSince = false

@@ -155,9 +155,20 @@ function route(slot, toBus, positional) {
   }
 }
 
-function freeSlotFor(priority, now) {
+function freeSlotFor(priority, now, remote = false) {
   let best = null
   for (const s of slots) if (s.end <= now) return s
+  if (remote) return null // another player's sound never takes a voice from anything
+  // Your own sounds take a teammate's voice before anyone else's.
+  for (const s of slots) if (s.remote && (!best || s.start < best.start)) best = s
+  if (best) {
+    try {
+      best.source?.stop()
+    } catch {
+      // Already stopped.
+    }
+    return best
+  }
   // Steal the oldest voice with lower or equal priority.
   for (const s of slots) if (s.priority <= priority && (!best || s.start < best.start)) best = s
   if (best?.source) {
@@ -171,7 +182,9 @@ function freeSlotFor(priority, now) {
 }
 
 // Plays a registered sound. opts: when (context time), x/y/z (world position,
-// omit for non-positional), gain, rate. Returns false if it was capped or dropped.
+// omit for non-positional), gain, rate, remote (another crew member's sound: never priority, never
+// ducks the music, never steals a voice, and goes first when your own sound needs one).
+// Returns false if it was capped or dropped.
 export function play(name, opts = {}) {
   if (!unlocked || ctx.state !== 'running') return false
   const snd = sounds.get(name)
@@ -180,18 +193,33 @@ export function play(name, opts = {}) {
   const when = Math.max(now, opts.when ?? now)
   if (when - snd.last < snd.cooldown) return false
   let active = 0
-  for (const s of slots) if (s.name === name && s.end > now) active++
-  if (active >= snd.max) return false
+  let teammate = null
+  for (const s of slots) {
+    if (s.name !== name || s.end <= now) continue
+    active++
+    if (s.remote && (!teammate || s.start < teammate.start)) teammate = s
+  }
+  if (active >= snd.max) {
+    // Full of this sound: your own takes a teammate's slot of it; a teammate's never takes yours.
+    if (opts.remote || !teammate) return false
+    try {
+      teammate.source?.stop()
+    } catch {
+      // Already stopped.
+    }
+    teammate.end = now
+  }
   if (snd.group) {
     let inGroup = 0
     let victim = null
     for (const s of slots) {
       if (s.group !== snd.group || s.end <= now) continue
       inGroup++
-      if (s.rank < snd.rank && (!victim || s.start < victim.start)) victim = s
+      // A teammate's sound goes first; otherwise a lower-ranked one, the oldest.
+      if ((s.remote || s.rank < snd.rank) && (!victim || (s.remote && !victim.remote) || (s.remote === victim.remote && s.start < victim.start))) victim = s
     }
     if (inGroup >= snd.max) {
-      if (!victim) return false
+      if (opts.remote || !victim) return false
       try {
         victim.source?.stop()
       } catch {
@@ -200,7 +228,8 @@ export function play(name, opts = {}) {
       victim.end = now
     }
   }
-  const slot = freeSlotFor(snd.priority, now)
+  const prio = opts.remote ? 0 : snd.priority
+  const slot = freeSlotFor(prio, now, opts.remote === true)
   if (!slot) return false
 
   const buffer = snd.buffers[Math.floor(Math.random() * snd.buffers.length)]
@@ -241,10 +270,29 @@ export function play(name, opts = {}) {
   slot.name = name
   slot.group = snd.group
   slot.rank = snd.rank
-  slot.priority = snd.priority
+  slot.priority = prio
+  slot.remote = opts.remote === true
   snd.last = when
-  if (snd.priority > 0) duck()
+  if (prio > 0) duck()
   return true
+}
+
+// Voices in use right now: { active, remote (another crew member's), ducks (priority cues so far) }.
+// For the HUD's debug line and the co-op tests.
+export function voices() {
+  const now = ctx ? ctx.currentTime : 0
+  let active = 0
+  let remote = 0
+  for (const s of slots) if (s.end > now) (active++, s.remote && remote++)
+  return { active, remote, ducks: duckCount }
+}
+
+// How many of another crew member's voices are sounding now (no allocation: the AI crew's cap reads it per event).
+export function remoteCount() {
+  const now = ctx ? ctx.currentTime : 0
+  let n = 0
+  for (const s of slots) if (s.end > now && s.remote) n++
+  return n
 }
 
 // The canyon's echo level 0..1 (the walls: 1 deep in the canyon, 0 on the flats).
@@ -257,7 +305,9 @@ export function setEcho(level) {
 }
 
 // Briefly pulls music, effects and ambience down under a priority cue.
+let duckCount = 0
 export function duck(hold = 0.8) {
+  duckCount++
   if (!ctx) return
   const D = AUDIO.duck
   const g = duckGain.gain

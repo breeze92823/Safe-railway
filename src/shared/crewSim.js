@@ -1,8 +1,9 @@
-import { ECONOMY, PASSENGERS, RUN, STATION, TRACK, TRAIN, UPGRADES } from '../config.js'
+import { AI, ATTACKS, CANYON, CREW, ECONOMY, PASSENGERS, RUN, STATION, TRACK, TRAIN, UPGRADES, WEAPONS } from '../config.js'
 import { createEngineSim } from '../train/engine.js'
 import { createEconomy } from '../run/economy.js'
 import { routeById, tenderShovels } from '../routes.js'
 import { gradeAt, heightAt } from './track.js'
+import { settleAi } from './crewAi.js'
 
 // The crew train, headless (Phase 13b): everything the server decides about ONE run, with no
 // three.js, no DOM and no clock of its own. The browser's own train (train/train.js, station/,
@@ -23,7 +24,9 @@ const T = ECONOMY.tow
 const SHOVEL_GAP = 0.3 // s between two shovelfuls from one seat (the animation takes longer)
 const SEATS_MAX = 3
 
-export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMax = SEATS_MAX } = {}) {
+// startS: where the engine is (a second run on the same line carries on from where the first ended).
+// routeStartS: where this route's zone began (the canyon's bridge is measured from it).
+export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, seatsMax = SEATS_MAX, startS = TRAIN.startS, serial = 1, routeStartS = startS } = {}) {
   const route = routeById(routeId)
   const engine = createEngineSim({
     coal: tenderShovels(route, !!upgrades.tender),
@@ -32,15 +35,39 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   })
   const sim = engine.sim
   const maxCoal = sim.coal
-  const economy = createEconomy({ route, players: seatsMax, random: rand })
+  const POOL = seatsMax // the retired-AI slot: points an AI earned in a seat that a human then took (or left): paid by AI rules
+  const economy = createEconomy({ route, players: seatsMax + 1, random: rand })
 
-  const train = { s: TRAIN.startS, speed: 0, accel: 0 }
+  const train = { s: startS, speed: 0, accel: 0 }
   const tow = { on: false, target: 0 }
   const events = []
   const emit = (k, d) => events.push(d ? { k, ...d } : { k })
   const seated = new Set() // seats that rode (and are paid): any seat that ever joined
   const lastTouch = new Float64Array(seatsMax).fill(-1e9) // sim time of each seat's last engine control
   const lastShovel = new Float64Array(seatsMax).fill(-1e9)
+  const joinLeg = new Int8Array(seatsMax) // legs already done when each seat joined (the team share is weighted by what they rode)
+  const greenAcc = new Float64Array(seatsMax)
+  const lastFire = new Float64Array(seatsMax).fill(-1e9)
+  // Rescues (Phase 13d+): a seat that is off the train (its own pose says so) while it rolls has FALLEN; another seat roping it
+  // back counts once per fall, and a seat can only be 'rescued' again after a cool-down (so two friends can't farm the points).
+  const fallenAt = new Float64Array(seatsMax).fill(-1)
+  const fellEnd = new Float64Array(seatsMax).fill(-1e9)
+  const rescued = new Uint8Array(seatsMax)
+  const onGround = new Uint8Array(seatsMax)
+  const lastRope = new Float64Array(seatsMax).fill(-1e9)
+  // Seat modes (Phase 14). aiRun: an AI plays the seat (empty, a dropped player's stand-in, or a seat a human has claimed but not yet
+  // boarded). aiOwn: the seat's money is the AI's (empty or hand-off). handoff: a human claimed it, the AI keeps working and its
+  // points go to POOL (nobody inherits what an AI earned).
+  const aiRun = new Uint8Array(seatsMax)
+  const aiOwn = new Uint8Array(seatsMax)
+  const handoff = new Uint8Array(seatsMax)
+  const declared = new Int8Array(seatsMax) // the job a human picked: 1 engine, 2 station, 3 defence, 0 none
+  const lastStation = new Float64Array(seatsMax).fill(-1e9)
+  const lastDefence = new Float64Array(seatsMax).fill(-1e9)
+  let poolWeight = 0 // legs the retired AI seats rode (their team share)
+  const payee = (s) => (handoff[s] ? POOL : s)
+  const claims = new Map() // 'patch' | 'inspect:<id>' | 'rider:<id>' -> { seat, until }
+  let lastDenied = -1
   let t = 0
   let engineSeat = -1 // who touched the engine controls last
 
@@ -49,6 +76,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   let movedSince = false
   let stillFor = 0
   let nameIndex = 0
+  const man = { index: -1, tiers: null, arrested: 0, wrong: 0, robbed: 0 } // the stop's outlaws (reported once, then counted)
   const names = route.stations
   function levelSpot(from) {
     for (let s = from; s < from + STATION.flatSearch; s += 6) {
@@ -68,11 +96,12 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       nameIndex++
     }
     st.stopped = st.arrived = false
+    if (!keep) Object.assign(man, { index: st.index, tiers: null, arrested: 0, wrong: 0, robbed: 0 })
   }
-  place(TRAIN.startS + STATION.first)
+  place(startS === TRAIN.startS ? startS + STATION.first : startS - TRAIN.cab.z + STATION.first)
 
   // --- The run (run/run.js) ---
-  const run = { state: 'running', serial: 1, legsDone: 0, time: 0, departed: false, stall: 0, aboard: PG.startSeated, arriveT: 0, result: null }
+  const run = { state: 'running', serial, legsDone: 0, time: 0, departed: false, stall: 0, aboard: PG.startSeated, arriveT: 0, result: null }
   const R = route
   const intIn = ([a, b]) => a + Math.floor(rand() * (b - a + 1))
 
@@ -102,7 +131,14 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   function finish() {
     run.state = 'payout'
     const ids = [...seated].sort((a, b) => a - b)
-    run.result = economy.result({ aboard: run.aboard, time: run.time, legs: R.legs, seatIds: ids.length ? ids : [0] })
+    // The retired-AI slot joins the split when an AI earned anything a human then took over or left behind.
+    const aiIds = ids.filter((i) => aiOwn[i])
+    if (economy.tally[POOL] > 0 || poolWeight > 0) {
+      ids.push(POOL)
+      aiIds.push(POOL)
+    }
+    run.result = economy.result({ aboard: run.aboard, time: run.time, legs: R.legs, seatIds: ids.length ? ids : [0], weights: (ids.length ? ids : [0]).map((i) => (i === POOL ? poolWeight : R.legs - joinLeg[i]) / R.legs) })
+    if (aiIds.length) settleAi(run.result, aiIds)
     run.result.at = Date.now()
     emit('payout')
   }
@@ -127,6 +163,49 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     run.stall = 0
   }
 
+  // --- Soft claims on shared jobs: the first seat in holds it while it keeps using it ---
+  function tryClaim(key, seat, ttl) {
+    const c = claims.get(key)
+    if (c && c.until > t && c.seat !== seat) {
+      lastDenied = c.seat
+      return false
+    }
+    const fresh = !c || c.until <= t || c.seat !== seat
+    claims.set(key, { seat, until: t + ttl })
+    if (claims.size > 48) for (const [k, v] of claims) if (v.until <= t) claims.delete(k)
+    if (fresh) emit('claim', { key, seat })
+    return true
+  }
+
+  // --- Bandit attacks (the director's count and timing; the riders themselves are drawn by the clients) ---
+  const rr = (a, b) => a + rand() * (b - a)
+  const atk = { left: rr(...ATTACKS.firstAfter), planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)), done: 0, active: null, id: 0, rolled: 0 }
+  const bridgeS = route.theme === 'canyon' ? routeStartS + CANYON.river.bridgeAt : null
+  function startAttack(riders = Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49))) {
+    const length = rr(...ATTACKS.length)
+    atk.active = { id: ++atk.id, riders, downs: 0, until: t + length + ATTACKS.warn[1] }
+    emit('attack', { id: atk.id, riders, length: Math.round(length) })
+  }
+  function endAttack(beaten) {
+    if (!atk.active) return
+    emit('attackEnd', { id: atk.active.id, beaten, downs: atk.active.downs })
+    atk.active = null
+    atk.done++
+    atk.left = rr(...ATTACKS.gap)
+  }
+  function attackTick(dt, cabS) {
+    if (atk.active) {
+      if (t >= atk.active.until) endAttack(false)
+      return
+    }
+    if (atk.done >= atk.planned || tow.on || st.stopped || Math.abs(train.speed) < ATTACKS.minSpeed) return
+    if (atk.rolled < ATTACKS.stationClear) return // well clear of the station just left
+    if (Math.abs(st.s0 - cabS) < ATTACKS.stationClear) return // and of the next
+    if (bridgeS !== null && Math.abs(train.s - bridgeS) < CANYON.bridge.half + CREW.attackExclude) return // never on the bridge
+    atk.left -= dt
+    if (atk.left <= 0) startAttack()
+  }
+
   // --- The tick ---
   function step(dt) {
     t += dt
@@ -137,6 +216,15 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     if (Math.abs(train.speed) < 1e-4) train.speed = 0
     train.accel += (a - train.accel) * Math.min(1, dt * 2)
     train.s += train.speed * dt
+    if (!st.stopped) atk.rolled += Math.abs(train.speed) * dt
+    // Green time goes to whoever has had a hand on the engine lately.
+    if (engineSeat >= 0 && sim.zone === 'green' && !sim.burst && t - lastTouch[engineSeat] <= CREW.controlWindow) {
+      greenAcc[engineSeat] += dt
+      if (greenAcc[engineSeat] >= CREW.tally.greenEvery) {
+        greenAcc[engineSeat] -= CREW.tally.greenEvery
+        economy.credit(payee(engineSeat), CREW.tally.green)
+      }
+    }
 
     // Stop detection (station.js update): cab centre against the stop mark.
     const cabS = train.s - TRAIN.cab.z
@@ -158,6 +246,12 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       st.arrived = false
       run.departed = true
       emit('depart')
+      atk.rolled = 0
+      // Outlaws still on the platform as the train pulls out rob the cash box.
+      if (man.tiers) {
+        const escaped = man.tiers.length - man.arrested
+        for (let i = 0; i < escaped && man.robbed < CREW.robbedMax; i++, man.robbed++) emit('robbed', { amount: economy.robbed() })
+      }
     }
     if (off > 650) {
       // Well past: the next stop mark.
@@ -171,7 +265,10 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       if (Math.abs(off) <= STATION.window) (kind = 'smooth'), (distance = Math.abs(off))
       else if (off > STATION.window && off < 500) (kind = 'overshoot'), (distance = off - STATION.window)
       else if (off < -STATION.window && off > -400) (kind = 'short'), (distance = -STATION.window - off)
-      if (kind) emit('stop', { kind, distance: +distance.toFixed(2), seat: engineSeat })
+      if (kind) {
+        emit('stop', { kind, distance: +distance.toFixed(2), seat: engineSeat })
+        if (kind === 'smooth' && engineSeat >= 0 && t - lastTouch[engineSeat] <= CREW.controlWindow) economy.credit(payee(engineSeat), CREW.tally.smooth)
+      }
     }
 
     // The run's flow (run.js update).
@@ -183,6 +280,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     if (run.state !== 'running') return
     run.time += dt
     economy.state.time = run.time
+    attackTick(dt, cabS)
     const speed = Math.abs(train.speed)
     if (!run.departed && speed > RUN.departMin) run.departed = true
     if (tow.on) return
@@ -215,9 +313,11 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
         return touch(), true
       }
       case 'door':
+        if (sim.doorOpen !== (m.on === true)) emit('door', { seat, on: m.on === true })
         sim.doorOpen = m.on === true
         return touch(), true
       case 'valve':
+        if (sim.valveOpen !== (m.on === true)) emit('valve', { seat, on: m.on === true })
         sim.valveOpen = m.on === true
         return touch(), true
       case 'whistle':
@@ -229,14 +329,17 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
         lastShovel[seat] = t
         const r = engine.shovel(m.clean === true)
         touch()
+        if (r === 'clean') economy.credit(payee(seat), CREW.tally.cleanShovel)
         emit('shovel', { seat, r })
         return r !== 'empty'
       }
       case 'hammer': {
         const i = Math.floor(num(m.seam, 0, 31) ?? -1)
         if (i < 0 || !sim.patch) return false
+        if (!tryClaim('patch', seat, CREW.claims.patch)) return false // someone is already on this leak
         const left = engine.hammer(i)
         touch()
+        if (left >= 0) emit('hammer', { seat, left })
         return left >= 0
       }
       case 'buyCoal': {
@@ -253,12 +356,176 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
         emit('loan', { seat, n })
         return n > 0
       }
+      case 'job': {
+        const j = Math.floor(num(m.j, 0, 3) ?? -1)
+        if (j < 0) return false
+        declared[seat] = j
+        emit('job', { seat, j })
+        return true
+      }
+      case 'claim':
+      case 'release': {
+        const kind = m.kind
+        if (!(kind in CREW.claims)) return false
+        const id = Math.floor(num(m.id, 0, 99) ?? 0)
+        const key = kind === 'patch' ? 'patch' : `${kind}:${id}`
+        if (m.c === 'release') {
+          if (claims.get(key)?.seat === seat) claims.delete(key)
+          return true
+        }
+        if (kind === 'inspect') lastStation[seat] = t
+        else if (kind === 'rider') lastDefence[seat] = t
+        return tryClaim(key, seat, CREW.claims[kind])
+      }
+      // A crew mate roped back onto the train: only for a seat that has lain off the train a moment, once per fall, by a seat that is aboard.
+      case 'rescue': {
+        const target = Math.floor(num(m.seat, 0, seatsMax - 1) ?? -1)
+        if (target < 0 || target === seat || !seated.has(target) || fallenAt[target] < 0) return false
+        if (t - fallenAt[target] < CREW.rescue.after || onGround[seat] || t - lastRope[seat] < CREW.rescue.gap) return false
+        // Roping him again (he slipped off the rope) hauls him again, but the points are paid once per fall.
+        const first = !rescued[target]
+        rescued[target] = 1
+        lastRope[seat] = t
+        if (first) economy.credit(payee(seat), CREW.tally.rescue)
+        emit('rescue', { by: seat, target, paid: first })
+        return true
+      }
+      case 'fire': {
+        const gun = WEAPONS[m.gun] ? m.gun : ''
+        if (!gun || t - lastFire[seat] < WEAPONS[gun].interval * 0.7) return false
+        lastFire[seat] = t
+        lastDefence[seat] = t
+        emit('fire', { seat, gun })
+        return true
+      }
+      // The stop's outlaws, reported once by whoever's game placed the station (their count and bounty tiers
+      // are bounded: a hostile report can never make a stop worth more than the most a real crowd holds).
+      case 'manifest': {
+        if (man.tiers || !Array.isArray(m.tiers) || m.tiers.length > CREW.outlawsMax) return false
+        const top = route.bountyTiers.length - 1
+        const tiers = m.tiers.map((x) => Math.floor(clamp(typeof x === 'number' && Number.isFinite(x) ? x : 0, 0, top)))
+        man.tiers = tiers
+        return true
+      }
+      case 'arrest': {
+        lastStation[seat] = t
+        if (!st.stopped || !man.tiers || run.state !== 'running') return false
+        if (m.ok === true) {
+          if (man.arrested >= man.tiers.length) return false
+          const amount = economy.bounty(man.tiers[man.arrested++], payee(seat))
+          emit('bounty', { seat, amount })
+          return true
+        }
+        if (man.wrong >= CREW.wrongMax) return false
+        man.wrong++
+        emit('penalty', { seat, amount: economy.wrongArrest() })
+        return true
+      }
+      // A bandit dropped: counted against the attack the room started (never more than it had riders).
+      case 'down': {
+        const a = atk.active
+        if (!a || a.downs >= a.riders) return false
+        a.downs++
+        lastDefence[seat] = t
+        economy.banditDown(payee(seat))
+        emit('down', { seat })
+        if (a.downs >= a.riders) endAttack(true)
+        return true
+      }
       default:
         return false
     }
   }
 
   // The state the clients draw (small numbers only; the room quantises them).
+  // --- AI crew support (Phase 14) -----------------------------------------------------------------
+  // What the seat has earned so far moves to the retired-AI slot (a human taking an AI's seat, or a player who left, never
+  // hands their points to the next one): the money is paid by the AI rules.
+  function retire(i) {
+    economy.tally[POOL] += economy.tally[i]
+    economy.tally[i] = 0
+    poolWeight += Math.max(0, run.legsDone - joinLeg[i])
+    joinLeg[i] = run.legsDone
+    greenAcc[i] = 0
+  }
+  // mode: 'human' (a connected player), 'standin' (a dropped player's seat, the AI plays it, the seat is still theirs),
+  // 'ai' (nobody's seat), 'handoff' (a player claimed an AI seat and has not boarded: the AI carries on, its points go to the pool).
+  function setMode(i, mode) {
+    if (!(i >= 0 && i < seatsMax)) return
+    if (!seated.has(i)) joinLeg[i] = run.legsDone
+    seated.add(i)
+    if (mode === 'human') {
+      if (aiRun[i]) {
+        lastTouch[i] = lastStation[i] = lastDefence[i] = -1e9
+        if (engineSeat === i) engineSeat = -1
+      }
+      aiRun[i] = aiOwn[i] = handoff[i] = 0
+    } else if (mode === 'standin') {
+      aiRun[i] = 1
+      aiOwn[i] = handoff[i] = 0
+    } else if (mode === 'ai') {
+      if (!aiOwn[i] && run.legsDone + economy.tally[i] > 0) retire(i) // a leaver forfeits: what the seat earned is the AI pool's now
+      aiRun[i] = aiOwn[i] = 1
+      handoff[i] = 0
+      declared[i] = 0
+    } else if (mode === 'handoff') {
+      if (aiOwn[i] && !handoff[i]) retire(i)
+      aiRun[i] = aiOwn[i] = handoff[i] = 1
+      joinLeg[i] = run.legsDone
+    }
+  }
+  const humanActive = (arr, seat) => t - arr[seat] < AI.lease
+  // Does a human hold this job? (picked it, or touched its controls lately.) A new run starts with every job held for a few
+  // seconds, so an AI never snatches the train in the moment the humans are still walking in.
+  function heldBy(job) {
+    for (let s = 0; s < seatsMax; s++) {
+      if (!seated.has(s) || aiRun[s]) continue
+      if (declared[s] === job) return true
+      if (job === 1 ? humanActive(lastTouch, s) : job === 2 ? humanActive(lastStation, s) : humanActive(lastDefence, s)) return true
+    }
+    return false
+  }
+  function fillView(v) {
+    v.t = t
+    v.speed = train.speed
+    v.pressure = sim.pressure
+    v.fire = sim.fire
+    v.water = sim.water
+    v.tank = sim.tank
+    v.coal = sim.coal
+    v.maxCoal = maxCoal
+    v.door = sim.doorOpen
+    v.valve = sim.valveOpen
+    v.burst = sim.burst
+    v.patch = sim.patch ? sim.patch.seams : null
+    v.offset = st.offset
+    v.stopped = st.stopped
+    v.stopIndex = st.index
+    v.legsDone = run.legsDone
+    v.legs = R.legs
+    v.running = run.state === 'running'
+    v.tow = tow.on
+    v.atStop = atStop()
+    v.outlaws = man.tiers ? man.tiers.length : -1
+    v.arrested = man.arrested
+    v.wrong = man.wrong
+    const a = atk.active
+    v.attackOn = !!a
+    v.attackId = a ? a.id : 0
+    v.attackRiders = a ? a.riders : 0
+    v.attackDowns = a ? a.downs : 0
+    let mask = 0
+    let humans = 0
+    for (let s = 0; s < seatsMax; s++) {
+      if (fallenAt[s] >= 0) mask |= 1 << s
+      if (seated.has(s) && !aiRun[s]) humans++
+    }
+    v.fallen = mask
+    v.humans = humans
+    const grace = humans > 0 && t < AI.idleBack
+    for (let j = 1; j <= 3; j++) v.held[j] = grace || heldBy(j)
+  }
+
   function snapshot() {
     return {
       t: +t.toFixed(3),
@@ -267,7 +534,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       a: +train.accel.toFixed(3),
       e: {
         p: +sim.pressure.toFixed(4), f: +sim.fire.toFixed(3), h: +sim.heat.toFixed(3), w: +sim.water.toFixed(3), k: +sim.tank.toFixed(3),
-        c: +sim.coal.toFixed(1), th: +sim.throttle.toFixed(3), br: +sim.brake.toFixed(3), bf: +sim.brakeForce.toFixed(3),
+        c: +sim.coal.toFixed(1), tt: sim.throttleTarget, th: +sim.throttle.toFixed(3), bt: sim.brakeTarget, br: +sim.brake.toFixed(3), bf: +sim.brakeForce.toFixed(3), wh: sim.whistle ? 1 : 0,
         d: sim.doorOpen ? 1 : 0, vl: sim.valveOpen ? 1 : 0, wn: +sim.warning.toFixed(2), bu: sim.burst ? 1 : 0,
         pt: sim.patch ? { time: +sim.patch.time.toFixed(1), seams: sim.patch.seams.slice() } : null,
       },
@@ -286,7 +553,40 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     step,
     command,
     snapshot,
-    seat: (i) => seated.add(i),
+    seat: (i) => {
+      if (!seated.has(i)) joinLeg[i] = run.legsDone
+      seated.add(i)
+    },
+    setMode,
+    fillView,
+    isAi: (i) => aiRun[i] === 1,
+    isAiOwned: (i) => aiOwn[i] === 1,
+    isHandoff: (i) => handoff[i] === 1,
+    jobOf: (i) => declared[i],
+    POOL,
+    get lastDenied() {
+      return lastDenied
+    },
+    attack: atk,
+    manifest: man,
+    // The room reports each validated pose: is this seat off the train? (A faller lies on the ground while the train pulls away.)
+    noteGround(seat, ground) {
+      if (!(seat >= 0 && seat < seatsMax)) return
+      onGround[seat] = ground ? 1 : 0
+      if (ground && Math.abs(train.speed) > 3 && fallenAt[seat] < 0 && t - fellEnd[seat] >= CREW.rescue.again) {
+        fallenAt[seat] = t
+        rescued[seat] = 0
+        emit('fell', { seat })
+      } else if (!ground && fallenAt[seat] >= 0) {
+        fallenAt[seat] = -1
+        fellEnd[seat] = t
+      }
+    },
+    isFallen: (seat) => fallenAt[seat] >= 0,
+    // Dev/test only: an attack now.
+    devAttack: (riders = 3) => startAttack(riders),
+    // The train's last car index (the engine is car 0): poses are bounded to it.
+    maxCar: 3, // engine, tender, two coaches
     get time() {
       return t
     },
@@ -294,6 +594,16 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       return engineSeat
     },
     lastTouch,
+    // Dev/test only (the room gates it): end the run now with n aboard after `seconds`.
+    devFinish(aboard = 10, seconds = 0) {
+      if (run.state !== 'running') return
+      if (seconds) run.time = seconds
+      run.aboard = aboard
+      run.legsDone = R.legs
+      run.state = 'arrived'
+      run.arriveT = RUN.arriveDelay
+      emit('arrived')
+    },
     drainEvents() {
       return events.splice(0, events.length)
     },

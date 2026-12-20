@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { RUN } from '../config.js'
+import { AI, RUN } from '../config.js'
 
 // The run's screens (Phase 9). Everything is built once; afterwards only text that changed is
 // written (textContent, never innerHTML), numbers are animated on single nodes (no layout reads,
@@ -237,7 +237,13 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     sub.textContent = `${r.legs} stops in ${Math.floor(r.time / 60)}:${String(r.time % 60).padStart(2, '0')}${r.unpaidLoan ? `, ${money(r.unpaidLoan)} of the loan unpaid` : ''}`
     splitTeam.textContent = `Team pool 70%: ${money(r.team)}`
     splitPers.textContent = `Personal bonuses 30%: ${money(r.personal)}`
-    splitYou.textContent = r.players.length === 1 ? `You (solo): ${money(r.players[0].total)}` : r.players.map((p) => `Player ${p.id + 1}: ${money(p.total)}`).join('  ')
+    // Phase 14: an AI crew seat is listed with its own name; its pay is wages (half of it comes back to the players, see settleAi).
+    const humans = r.players.filter((p) => !p.ai).length
+    splitYou.textContent =
+      r.players.length === 1
+        ? `You (solo): ${money(r.players[0].total)}`
+        : r.players.map((p) => (p.ai ? `${AI.personas[p.id]?.name ?? 'Retired crew'} (AI): ${money(p.total)}` : humans === 1 ? `You: ${money(p.total)}` : `Player ${p.id + 1}: ${money(p.total)}`)).join('  ') +
+          (r.aiPay?.returned ? `  (the crew's wages: half of their pay came back, ${money(r.aiPay.returned)})` : '')
     netVal.textContent = '$0'
     netRow.classList.remove('on')
     split.classList.remove('on')

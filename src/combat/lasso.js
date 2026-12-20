@@ -133,7 +133,9 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
   const hf = new Vector3() // horizontal forward
   const hr = new Vector3()
   let handInit = false
-  const handlers = { rail: null, horseCaught: null, riderCaught: null }
+  const handlers = { rail: null, horseCaught: null, riderCaught: null, mate: null }
+  // Crew run (Phase 13d): (eye, fwd, range, bestCos) -> a fallen crew mate in the aim cone, or null (net/remotes.js).
+  let mateProvider = null
 
   // --- Targets: aim assist ---
   const aim = { kind: '', label: '', t: 0, x: 0, y: 0, z: 0, r: null, h: null, grab: null }
@@ -179,6 +181,20 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
       aim.r = c.r
       aim.h = c.h
       aim.grab = null
+    }
+    if (mateProvider) {
+      const m = mateProvider(eye, fwd, LASSO.range, best)
+      if (m) {
+        best = m.cos
+        aim.kind = 'mate'
+        aim.label = m.label
+        aim.t = m.t
+        aim.x = m.x
+        aim.y = m.y
+        aim.z = m.z
+        aim.seat = m.seat
+        aim.r = aim.h = aim.grab = null
+      }
     }
     if (!onTrain) {
       let bg = Math.cos((LASSO.assist.railDeg * Math.PI) / 180)
@@ -298,6 +314,7 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
       st.r = aim.r
       st.h = aim.h
       st.grab = aim.grab
+      st.seat = aim.seat
       st.to.set(aim.x, aim.y, aim.z)
       st.lastDist = aim.t
     } else {
@@ -387,6 +404,19 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
         return
       }
       return missed()
+    }
+    // A fallen crew mate: the room checks he really is down and pays the rescue; his own game hauls him in.
+    if (st.kind === 'mate' && handlers.mate) {
+      handlers.mate(st.seat)
+      timescale.hitStop(LASSO.tug.hitStop * 0.7)
+      st.holdMax = 1.6
+      st.state = 'hold'
+      st.hold = 0
+      st.keep = null
+      st.wobble = 0.8
+      inputState.look.dy -= LASSO.tug.kick * 0.5
+      ui.toast('Roped your crew mate!', 1.4)
+      return
     }
     if (st.kind === 'rail' && handlers.rail) {
       grabWorld(st.grab, gw)
@@ -741,6 +771,11 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
     setHandlers(h) {
       Object.assign(handlers, h)
     },
+    setMateProvider(fn) {
+      mateProvider = fn
+    },
+    // The rear rail's grab (the haul-in point for a rescued crew mate).
+    rearGrab: () => grabs.find((g) => g.rail) ?? null,
     setBlocker(fn) {
       recoverBlocks = fn
     },

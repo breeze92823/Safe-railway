@@ -114,6 +114,15 @@ export function createRecover({ camera, riding, train, terrain, stations, riders
     return out.set(st.anchor.x, st.anchor.y, st.anchor.z).applyMatrix4(train.cars[st.anchor.ci].body.matrixWorld)
   }
   lasso.setHandlers({ rail: ropeRail })
+  // A crew mate roped you (Phase 13d, the room confirmed it): the rope reels you to the rear rail as if you had caught it
+  // yourself, then you mash to climb. Only when you are lying beside the line.
+  function haul() {
+    if (st.mode !== 'ground' && st.mode !== 'rise') return false
+    const g = lasso.rearGrab()
+    if (!g) return false
+    ropeRail(g)
+    return true
+  }
 
   // The spot behind the anchor where the rope holds you: its car's back axis.
   function standoffPoint(out) {
@@ -562,6 +571,7 @@ export function createRecover({ camera, riding, train, terrain, stations, riders
     get mode() {
       return st.mode
     },
+    haul,
     get busy() {
       return carried() || st.mode === 'fall' || st.mode === 'rise' || st.mode === 'lost'
     },
