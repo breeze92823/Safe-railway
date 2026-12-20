@@ -1,5 +1,6 @@
 import { Euler, Matrix4, Vector3 } from 'three'
 import { AUDIO, CHARACTER, DISGUISE, INSPECTION, OUTLAWS, PASSENGERS, STATION } from '../config.js'
+import { currentRoute } from '../routes.js'
 import { onRebase } from '../origin.js'
 import { player } from '../player.js'
 import { mulberry32 } from '../textures.js'
@@ -502,6 +503,13 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       let o = makeOutlaw(R, kind)
       for (let tries = 0; sc && !o.face.scar && tries < 40; tries++) o = makeOutlaw(R, kind) // the big scar everyone can see
       outlaws.push(o)
+    }
+    // Phase 16b: on Routes 3-6 one of a stop's outlaws can be an accomplice (the last one, never the lesson's): a helper whose poster
+    // says so, who pays the lowest bounty and stays quiet until the next bandit attack (bandits/reveal.js).
+    if (!sc && k > 1 && R() < (OUTLAWS.accomplice[currentRoute().id] ?? 0)) {
+      const h = outlaws[outlaws.length - 1]
+      h.outlaw.helper = true
+      h.outlaw.crime = OUTLAWS.helperCrime
     }
     const n = k + (sc ? sc.waiting : PG.waiting[0] + Math.floor(R() * (PG.waiting[1] - PG.waiting[0] + 1))) // honest travellers on top of the outlaws
     st.outlaws = []

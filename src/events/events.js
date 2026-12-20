@@ -6,6 +6,7 @@ import { heightAt, sampleAt } from '../track.js'
 import { mulberry32 } from '../textures.js'
 import { createHazards } from '../shared/hazards.js'
 import { zoneAt } from '../world/zones.js'
+import { spanAhead } from './features.js'
 import { vibrate } from '../audio/engineAudio.js'
 import './events.css'
 
@@ -249,6 +250,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
   }
 
   // ==== Events from the rules (solo: host.emit; crew: the room's `ev`). A hazAct event carries its own kind in `k`. ====
+  let extra = null
   function handle(ev) {
     switch (ev.k) {
       case 'haz':
@@ -268,6 +270,10 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
         break
       case 'hazEnd':
         if (ev.id === inc.id) end(ev)
+        break
+      case 'limitEnter':
+      case 'limit':
+        extra?.(ev) // Phase 16b: the bridge speed limit (events/features.js)
         break
       default:
         break
@@ -709,6 +715,9 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
     get blocksAttack() {
       return inc.on || (hz ? hz.quiet > 0 : false)
     },
+    setExtra(fn) {
+      extra = fn
+    },
     update(dt) {
       now += dt
       if (serial !== run.serial) newRun()
@@ -726,6 +735,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
         const z = zoneAt(train.s)
         const bs = z?.theme === 'canyon' ? z.bridgeS - train.s : 1e9
         ctx.toBridge = bs < -(CANYON.bridge.half + H.bridgeClear) ? 1e9 : bs
+        ctx.toFeature = spanAhead(getRoute(), train.s)
         ctx.atkBusy = director.busy
         ctx.atkQuiet = director.sinceEnd
         ctx.trainS = train.s

@@ -1,7 +1,7 @@
 // Money with and without events (AI crew, no counters yet unless the AI has them): node scripts/hazard-money.mjs [seeds]
 import { run } from './hazard-test.mjs'
 const N = Number(process.argv[2] || 40)
-for (const route of [1, 2]) {
+for (const route of [1, 2, 3, 4, 5, 6]) {
   for (const noHazards of [true, false]) {
     let net = 0, time = 0, shed = 0, blast = 0, herd = 0, done = 0, saved = 0, hit = {}
     for (let seed = 1; seed <= N; seed++) {

@@ -51,7 +51,7 @@ export function wireCrew({ events = null, net, remotes, run, stations, hud, save
   // The stop's outlaws go to the room once (it counts the arrests against them): everyone's crowd is the same, so any report is.
   stations.onPlace((st) => {
     if (!net.connected || !st.outlaws) return
-    const tiers = st.outlaws.map((o) => Math.floor(Math.max(0, OUTLAWS.crimes.indexOf(o.outlaw?.crime)) / 3))
+    const tiers = st.outlaws.map((o) => (o.outlaw?.helper ? 10 : 0) + Math.floor(Math.max(0, OUTLAWS.crimes.indexOf(o.outlaw?.crime)) / 3)) // +10 marks an accomplice (Phase 16b)
     net.cmd({ c: 'manifest', tiers })
   })
   net.on('restart', () => {

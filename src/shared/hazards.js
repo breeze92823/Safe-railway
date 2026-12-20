@@ -1,4 +1,4 @@
-import { HAZARDS as H } from '../config.js'
+import { FEATURES, HAZARDS as H } from '../config.js'
 
 // Special bandits and random events (Phase 15), headless: the SAME rules run in the crew room (shared/crewSim.js)
 // and in the solo game (client). Nobody draws anything here. The owner ticks `update(dt, ctx)` with a reused ctx
@@ -79,7 +79,7 @@ export function createHazards({ route, rand = Math.random, host, enabled = true 
   }
 
   function canStart(kind, c) {
-    if (c.speed < H.speedMin || c.rolled < H.minRolled || c.toStation < H.need[kind] || c.toBridge < H.need[kind] + H.bridgeClear) return false
+    if (c.speed < H.speedMin || c.rolled < H.minRolled || c.toStation < H.need[kind] || c.toBridge < H.need[kind] + H.bridgeClear || (c.toFeature ?? 1e9) < FEATURES.avoid) return false
     if (kind === 'uncoupler' && (shedDone || c.aboard < 1)) return false
     return true
   }

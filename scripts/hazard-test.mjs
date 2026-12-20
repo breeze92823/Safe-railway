@@ -38,7 +38,7 @@ export function run({ route = 2, seed = 1, level = 'steady', noHazards = false, 
 
 if (process.argv[1]?.endsWith('hazard-test.mjs')) {
   const N = 200
-  for (const route of [1, 2]) {
+  for (const route of [1, 2, 3, 4, 5, 6]) {
     const kinds = {}
     let total = 0
     let weather = [0, 0, 0]

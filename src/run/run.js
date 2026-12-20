@@ -67,7 +67,7 @@ export function createRun({ onMap = () => {}, startRun = null, stations, train, 
   }
   const bountyListeners = []
   function bounty(look, at, seat = 0) {
-    if (crew) return void crew.cmd({ c: 'arrest', ok: true }) // the room decides the amount
+    if (crew) return void crew.cmd(look?.outlaw?.helper ? { c: 'arrest', ok: true, helper: true } : { c: 'arrest', ok: true }) // the room decides the amount
     const crime = look?.outlaw?.crime
     const i = Math.max(0, OUTLAWS.crimes.indexOf(crime))
     const n = economy.bounty(Math.floor(i / 3), seat)

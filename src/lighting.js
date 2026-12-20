@@ -163,6 +163,7 @@ export function createLighting(scene, renderer, preset) {
 
   // --- Weather (Phase 15): rain and sandstorm thicken and tint the fog and sky, dim the exposure. No lights, no draws. ---
   const wx = { rain: 0, sand: 0, tRain: 0, tSand: 0, on: false }
+  let tunnel = 0 // 0..1: inside a tunnel (Phase 16b): the exposure dips, one multiply
   const fogBase = { near: FOG.near, far: FOG.far }
   const rainTint = new Color('#7d8a98')
   const sandTint = new Color('#b98a58')
@@ -210,6 +211,7 @@ export function createLighting(scene, renderer, preset) {
       lamp.bulb.emissiveIntensity = 0.3 + (lampLevel / N.lampIntensity) * 3
     }
     applyWeather()
+    if (tunnel > 0) renderer.toneMappingExposure *= 1 - 0.55 * tunnel
   }
 
   apply()
@@ -219,6 +221,12 @@ export function createLighting(scene, renderer, preset) {
     sun,
     addLamp,
     isNight: () => target === 1,
+    // Phase 16b: how far inside a tunnel the camera is (0 outside, 1 deep inside); re-applies the exposure only when it changes.
+    setTunnel(k) {
+      if (Math.abs(k - tunnel) < 0.004) return
+      tunnel = k
+      apply()
+    },
     // Phase 15: a night run (a fade to night / back to day), rain and a sandstorm (0..1 targets, eased in a few seconds), and the
     // preset's fog range (main.js sets it here, so weather can thicken it and give it back).
     setNight(on) {

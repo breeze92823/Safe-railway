@@ -94,7 +94,7 @@ export function sampleAt(s, out) {
 }
 
 // Arc length of the track point nearest to absolute (x, z): coarse scan, then refine.
-export function nearestS(x, z) {
+export function nearestS(x, z, out = null) {
   let best = first
   let bestD = Infinity
   for (let k = first; k <= last; k += 8) {
@@ -116,6 +116,11 @@ export function nearestS(x, z) {
       bestD = d
       best = k
     }
+  }
+  if (out) {
+    out.s = best * SP
+    out.distance = Math.sqrt(bestD)
+    return out
   }
   return { s: best * SP, distance: Math.sqrt(bestD) }
 }

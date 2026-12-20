@@ -129,6 +129,73 @@ export const CANYON = {
   sky: { zenith: '#3b78b8', horizon: '#eab68a', sunColor: '#ffe2bd', hemiGround: '#b8643e', sunElevation: 52 },
   night: { horizon: '#46304e' },
 }
+
+// --- Routes 3-6: themed worlds (Phase 16a, world/themePack.js + terrain.js + zones.js) ----------------
+// One pack module serves all four themes; each theme is data: how the ground is shaped and coloured
+// (terrain.js `shapeTheme`), the sky, the scenery kinds (instanced, one draw each) and a ring of far
+// silhouettes (one draw). A zone starts `start` m ahead and eases in over `ramp` m, like the canyon.
+// Bridge speed limits and tunnels (Phase 16b, shared/features.js: the room and the solo game run the SAME rules).
+export const FEATURES = {
+  warn: 3, // s of warning bell before a portal (the player's speed decides the distance)
+  portalMin: 24, // m: the bell never rings closer than this
+  lintel: 5.0, // m above the rail: the portal beam. A standing player on a roof is 5.4 m tall at the head, ducking 4.75
+  avoid: 130, // m of clear line either side of a tunnel or limit zone: no station, no attack start, no hazard start
+  roofTop: 3.6, // m: the roof walk surface above the rail tops
+  limit: { sign: 420, over: 0.6, perSec: 3, cap: 45, grace: 1.2 }, // sign distance (m); m/s over before it counts; $ per second over; the most one crossing costs; s of grace after entering
+  mound: { height: 7.5, width: 40, taper: 30 }, // the hill over a tunnel (terrain.js)
+}
+export const THEMES = {
+  start: 150,
+  ramp: 380,
+  reach: 210, // m from the track the terrain looks for the line (relief grows with the distance up to here)
+  hills: {
+    // Silver Hills: rolling green-grey hills, pines, spoil heaps and headframes of old mines.
+    relief: { amp: 20, scale: 120, clear: 34, rise: 90 },
+    ground: { low: '#7f8466', high: '#a39a74', rock: '#77736a', bed: '#7a6b58' },
+    sky: { zenith: '#4a82b8', horizon: '#d8c8a8', sunColor: '#fff0d4', hemiGround: '#8a7a5a', sunElevation: 50 },
+    night: { horizon: '#2c3248' },
+    kinds: { pine: 10, rock: 6, scrub: 14, spoil: 2, headframe: 1 },
+    colors: { pine: ['#2f5a3a', '#3a6a40', '#27503a'], rock: ['#8a8a86', '#a09a90', '#76726c'], scrub: ['#7a8248', '#8f9456', '#6b7240'], spoil: ['#8c8a86', '#a8a49c'], headframe: ['#6b4a30'] },
+    ring: { count: 16, radius: 780, height: [70, 170], width: [200, 420], color: '#6f8070', tint: '#c9d2d6', nightTint: '#10141f' },
+    tunnels: [{ at: 700, len: 160 }, { at: 2500, len: 260 }, { at: 4300, len: 200 }, { at: 5600, len: 140 }], // m from the zone start
+  },
+  trestle: {
+    // High Trestle Line: pine ridges and a gorge the line crosses on a 60 m trestle.
+    relief: { amp: 16, scale: 150, clear: 30, rise: 80 },
+    ground: { low: '#6f7f5a', high: '#968f6a', rock: '#7d7468', bed: '#7a6b58' },
+    sky: { zenith: '#3f7cc0', horizon: '#c9d6d0', sunColor: '#fff4dc', hemiGround: '#6c7a58', sunElevation: 56 },
+    night: { horizon: '#27304a' },
+    kinds: { pine: 14, rock: 5, scrub: 12 },
+    colors: { pine: ['#2a5236', '#356440', '#234a30'], rock: ['#85807a', '#a09a8c', '#6e6a62'], scrub: ['#74804a', '#8a9458', '#646e3c'] },
+    ring: { count: 16, radius: 800, height: [90, 200], width: [220, 460], color: '#62786e', tint: '#cbd8dc', nightTint: '#0f1520' },
+    limit: { at: 3300, half: 74, speed: 9 }, // the trestle: the bridge speed limit (m/s) holds between at-half and at+half
+    gorge: { at: 3300, half: 74, depth: 60, reach: 150, trestle: { half: 74, bents: 9, deck: 4.4 } }, // m from the zone start; trestle half-length; depth below the rail
+  },
+  pass: {
+    // Thunder Pass: high ridges, snow above the tree line, a cold sky.
+    relief: { amp: 46, scale: 170, clear: 30, rise: 70 },
+    ground: { low: '#c9d2d8', high: '#f1f5f8', rock: '#6c7078', bed: '#8e8a86' },
+    sky: { zenith: '#5a7fa8', horizon: '#d6dde6', sunColor: '#fff6ea', hemiGround: '#9aa4b0', sunElevation: 38 },
+    night: { horizon: '#2a3250' },
+    kinds: { pine: 10, rock: 8, scrub: 6 },
+    colors: { pine: ['#2b4e45', '#37604f', '#d8e4e6'], rock: ['#7a7e86', '#9aa0a8', '#eaf0f4'], scrub: ['#8a9a9a', '#b9c6c8', '#d6e0e2'] },
+    ring: { count: 18, radius: 820, height: [130, 280], width: [260, 520], color: '#aebdca', tint: '#e8eef4', nightTint: '#141a2a' },
+    tunnels: [{ at: 900, len: 200 }, { at: 3400, len: 320 }, { at: 6200, len: 240 }, { at: 8400, len: 180 }],
+  },
+  coast: {
+    // Gold Coast Express: orchards and palms, then the sea on the right-hand side.
+    relief: { amp: 8, scale: 150, clear: 30, rise: 80 },
+    ground: { low: '#8a9a52', high: '#c0b078', rock: '#9a9078', bed: '#8a7a60' },
+    sky: { zenith: '#2f86d0', horizon: '#f2d8a8', sunColor: '#fff0cc', hemiGround: '#a89868', sunElevation: 54 },
+    night: { horizon: '#3a2c4e' },
+    kinds: { palm: 8, rock: 4, scrub: 16, orchard: 5 },
+    colors: { palm: ['#3f7f3a', '#4f9444', '#357034'], rock: ['#b0a48c', '#c8bc9c', '#968a74'], scrub: ['#7a9448', '#8fa856', '#6c8440'], orchard: ['#4a7f3a', '#5f9444', '#3d6c30'] },
+    ring: { count: 14, radius: 840, height: [50, 120], width: [260, 520], color: '#7da0a0', tint: '#d4e2e4', nightTint: '#141828' },
+    tunnels: [{ at: 4600, len: 180 }, { at: 9800, len: 220 }],
+    limit: { at: 7400, half: 60, speed: 11 }, // the harbour causeway
+    sea: { edge: 46, shelf: 34, drop: 7, level: 5, color: '#2b86b8', colorNight: '#101c34' }, // m: lat the shore starts, its slope, depth below the bed, water below the bed, colours
+  },
+}
 export const SCENERY_CANYON = {
   spire: { count: 6 }, // hoodoos at the foot of the walls
   boulder: { count: 8, collider: true },
@@ -405,6 +472,8 @@ export const OUTLAWS = {
   nick: ['Two-Bit', 'Snake-Eye', 'Doc', 'the Kid', 'Lucky', 'Mad Dog', 'Whiskey', 'Dutch', 'Rattler'],
   nickChance: 0.4,
   accents: ['a Texas drawl', 'an Irish brogue', 'a Missouri twang', 'a soft Southern voice'],
+  accomplice: { 3: 0.35, 4: 0.4, 5: 0.45, 6: 0.5 }, // chance a stop (Routes 3-6, not the lesson) hides an accomplice among its outlaws: a disguised helper who sits quiet until the next bandit attack, then turns on the coach
+  helperCrime: 'Helping the gang',
   crimes: ['Train robbery', 'Bank robbery', 'Cattle rustling', 'Stagecoach hold-up', 'Horse theft', 'Safe cracking'],
 }
 
@@ -556,9 +625,9 @@ export const HAZARDS = {
   minRolled: 250, // m rolled since the last departure
   bridgeClear: 140, // m either side of the canyon bridge where none starts
   speedMin: 4, // m/s: the train must be rolling
-  caps: { 1: 1, 2: 3 }, // hazards per run by route (each kind at most once)
-  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 } }, // per run
-  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 } }, // exclusive, rolled once per run (0 none, 1 night, 2 rain)
+  caps: { 1: 1, 2: 3, 3: 3, 4: 3, 5: 4, 6: 4 }, // hazards per run by route (each kind at most once)
+  chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 }, 3: { uncoupler: 0.6, dynamite: 0.6, herd: 0.3 }, 4: { uncoupler: 0.6, dynamite: 0.6, herd: 0.25 }, 5: { uncoupler: 0.6, dynamite: 0.6, herd: 0.2 }, 6: { uncoupler: 0.7, dynamite: 0.6, herd: 0.2, sand: 0.2 } }, // per run
+  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 }, 3: { night: 0.2, rain: 0.2 }, 4: { night: 0.2, rain: 0.25 }, 5: { night: 0.2, rain: 0.15 }, 6: { night: 0.2, rain: 0.25 } }, // exclusive, rolled once per run (0 none, 1 night, 2 rain)
   need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800 }, // m of line to the next stop a hazard needs to start
   rain: { brake: 0.85 }, // the brake bites 15% less (the warning distances allow for it)
   uncoupler: { ride: 7, pull: 10, grace: 0.6, share: 0.5, refundCap: 60, fine: 30, total: 90, reward: 5, hows: ['shot', 'roped', 'shoved'] },
@@ -616,9 +685,84 @@ export const ECONOMY = {
       unlock: { after: 1, aboard: 6, rep: 5 }, // finish Route 1 with >= 6 aboard and reputation >= 5
       minutes: 8,
     },
+    {
+      id: 3,
+      name: 'Silver Hills',
+      theme: 'hills',
+      fare: 25,
+      float: 40,
+      legs: 4, // depot -> 3 boarding stops -> end of the line
+      spacing: 1600,
+      coalPerLeg: 60,
+      shovelsPerLeg: 16,
+      bonus: 160,
+      banditDrop: 20,
+      fullAt: 22,
+      repAboard: 11,
+      bountyTiers: [200, 275],
+      stations: ['Lode Creek', 'Tin Cup', 'Cliffside', 'Silver Gap'],
+      unlock: { after: 2, aboard: 8, rep: 10 }, // finish Route 2 with >= 8 aboard; reputation 10 = two good runs
+      minutes: 10,
+    },
+    {
+      id: 4,
+      name: 'High Trestle Line',
+      theme: 'trestle',
+      fare: 30,
+      float: 50,
+      legs: 4,
+      spacing: 2000,
+      coalPerLeg: 85,
+      shovelsPerLeg: 20,
+      bonus: 230,
+      banditDrop: 25,
+      fullAt: 22,
+      repAboard: 12,
+      bountyTiers: [275, 375],
+      stations: ['Pine Landing', 'Windy Fork', 'Gorge Head', 'Trestle End'],
+      unlock: { after: 3, aboard: 11, rep: 15 },
+      minutes: 14,
+    },
+    {
+      id: 5,
+      name: 'Thunder Pass',
+      theme: 'pass',
+      fare: 35,
+      float: 60,
+      legs: 5,
+      spacing: 2200,
+      coalPerLeg: 125,
+      shovelsPerLeg: 22,
+      bonus: 450,
+      banditDrop: 30,
+      fullAt: 30,
+      repAboard: 14,
+      bountyTiers: [375, 500],
+      stations: ['Frost Hollow', 'Sleet Camp', 'Eagle Rest', 'Cold Spring', 'Summit'],
+      unlock: { after: 4, aboard: 12, rep: 20 },
+      minutes: 20,
+    },
+    {
+      id: 6,
+      name: 'Gold Coast Express',
+      theme: 'coast',
+      fare: 40,
+      float: 80,
+      legs: 6,
+      spacing: 2600,
+      coalPerLeg: 175,
+      shovelsPerLeg: 26,
+      bonus: 800,
+      banditDrop: 40,
+      fullAt: 36,
+      repAboard: 17,
+      bountyTiers: [600, 800],
+      stations: ['Orchard Junction', 'Sunstone', 'Lantern Bay', 'Palm Cross', 'Harbour Gate', 'Gold Coast'],
+      unlock: { after: 5, aboard: 14, rep: 25 },
+      minutes: 30,
+    },
   ],
-  // The route map also lists the routes still to come (Phase 16): shown locked, never playable.
-  // (See ROUTE_MAP below.)
+  // The route map lists every route (ROUTE_MAP below).
   repGain: 5, // reputation for a finished run with repAboard or more aboard and no tow
   banditDrop: 15, // per bandit dropped (shot, roped or shoved off; jumpers too)
   waterPrice: 0, // $ per full tank. The docs name no water price: free (the stop and the aim are its cost)
@@ -644,14 +788,14 @@ export const RUN = {
   vibrate: [30, 50, 30, 50, 90],
 }
 
-// The route map's cards (routes/routeMap.js). 1-2 are playable (ECONOMY.routes); 3-6 are previews.
+// The route map's cards (routes/routeMap.js): name and landmark; the numbers come from ECONOMY.routes.
 export const ROUTE_MAP = [
   { id: 1, name: 'Dust Flats', landmark: 'Mesas at sunrise' },
   { id: 2, name: 'Red Rock Canyon', landmark: 'Narrow canyon walls, a river below' },
-  { id: 3, name: 'Silver Hills', minutes: 10, stops: 3, landmark: 'A mining town on a cliff', later: 'Coming later: tunnels, accomplices, grades' },
-  { id: 4, name: 'High Trestle Line', minutes: 14, stops: 3, landmark: 'A wooden trestle 60 m above a gorge', later: 'Coming later: bridge speed limits, dynamiters' },
-  { id: 5, name: 'Thunder Pass', minutes: 20, stops: 4, landmark: 'A mountain summit station', later: 'Coming later: snow, ice on roofs, a gang boss' },
-  { id: 6, name: 'Gold Coast Express', minutes: 30, stops: 5, landmark: 'The ocean at the end of the line', later: 'Coming later: rival trains, everything together' },
+  { id: 3, name: 'Silver Hills', landmark: 'A mining town on a cliff' },
+  { id: 4, name: 'High Trestle Line', landmark: 'A wooden trestle 60 m above a gorge' },
+  { id: 5, name: 'Thunder Pass', landmark: 'A mountain summit station' },
+  { id: 6, name: 'Gold Coast Express', landmark: 'The ocean at the end of the line' },
 ]
 
 // --- Phase 10: the shop, owned items, saved progress (shop/, save/) -------------------------
@@ -938,6 +1082,8 @@ export const AUDIO = {
   // whistle and gunshots feed it) and two ambience loops (outside the 24 voices, like the other loops).
   events: { rain: 0.5, sand: 0.42, fuse: 0.55, fuseRange: 140 }, // loop levels for the weather and the burning fuse (Phase 15)
   canyon: { echo: { delay: 0.27, feedback: 0.36, lowpass: 2400, level: 0.55 }, river: 0.55, wind: 0.34, riverRange: 80 },
+  // Routes 3-6 ambience (Phase 16a): wind and surf levels (0..1 of AUDIO.canyon.wind / river) and the echo send, per theme.
+  themes: { hills: { wind: 0.4, surf: 0, echo: 0.25 }, trestle: { wind: 0.7, surf: 0, echo: 0.45 }, pass: { wind: 1.1, surf: 0, echo: 0.5 }, coast: { wind: 0.35, surf: 0.8, echo: 0.1 } },
   panner: { refDistance: 10, rolloff: 1.1, maxDistance: 700 },
   sounds: {
     // max = simultaneous voices of that sound, cooldown = s before it may play again
@@ -1055,6 +1201,14 @@ export const MUSIC = {
   fade: 1.5, // beats a layer fades over
   travel: { gain: 0.5 },
   canyon: { pick: 0.3, echo: 0.13, bass: 0.7 }, // the canyon's travel variant: same tempo and key, sparser, picked, with an echoing answer
+  // Routes 3-6 reuse that picked-line variant with their own colour (same tempo, key, progression): the octave of
+  // the line, how loud the answer is, the bass and a thin high sparkle (snow, sea) on the off-beat.
+  themes: {
+    hills: { pick: 0.3, echo: 0.1, bass: 0.8, oct: 12, spark: 0 },
+    trestle: { pick: 0.28, echo: 0.2, bass: 0.6, oct: 12, spark: 0 },
+    pass: { pick: 0.26, echo: 0.16, bass: 0.55, oct: 24, spark: 0.1 },
+    coast: { pick: 0.32, echo: 0.08, bass: 0.75, oct: 12, spark: 0.08 },
+  },
   tension: { gain: 0.42 }, // low strings while boiler pressure is in the red
   station: { gain: 0.5, guitar: 0.55, harmonica: 0.32 }, // fingerpicked guitar and harmonica at a station (replaces the travel layer)
   drums: { gain: 0.55 }, // bandit attack: kick, snare and toms on the beat clock
@@ -1347,9 +1501,9 @@ export const AI = {
   thinkHz: 4, // decisions per second (the walker moves every frame / sim tick; thinking is cheap and rare)
   level: 'steady', // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
   levels: {
-    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5 },
-    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7 },
-    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9 },
+    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5, limOff: 1.1 },
+    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7, limOff: 0.1 },
+    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9, limOff: -0.5 },
   },
   hitsPerDown: 2, // hits that drop one rider
   brakePlan: 0.55, // m/s^2 the AI plans its stop with (as the dev autopilot)

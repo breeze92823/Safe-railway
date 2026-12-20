@@ -105,8 +105,10 @@ export function createStations({ scene, train }) {
   const tmp = { x: 0, z: 0, h: 0 }
 
   // First stop mark at or after `from` on level track, with the tower clear of a telegraph pole.
+  let blocked = null // Phase 16b: (s) => true near a tunnel or the limited bridge
   function levelSpot(from) {
     for (let s = from; s < from + STATION.flatSearch; s += 6) {
+      if (blocked && blocked(s)) continue
       const pole = (((s + towerU) % TRACK.pole.spacing) + TRACK.pole.spacing) % TRACK.pole.spacing
       if (pole < 6 || pole > TRACK.pole.spacing - 6) continue
       let ok = true
@@ -296,6 +298,9 @@ export function createStations({ scene, train }) {
       place(pool[current], cabS + ahead, keep)
     },
     // fn(spacing) -> spacing for the next leg, or null: the scripted first run (onboarding/).
+    setBlocked(fn) {
+      blocked = fn
+    },
     setSpacing(fn) {
       spacingOverride = fn
     },

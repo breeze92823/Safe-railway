@@ -34,7 +34,8 @@ export function createReveal({ passengers, stations, train, camera, combat, sfx,
     let k = 0
     for (const p of passengers.pool) {
       if (!p.alive || !p.letThrough || p.revealDone || queue.some((q) => q.p === p)) continue
-      queue.push({ p, t: rr(...REVEAL.after) + k * 20 })
+      // An accomplice waits for the next bandit attack (director.onWarn below); everyone else reveals on the usual timer.
+      queue.push({ p, t: p.look.outlaw?.helper ? 1e9 : rr(...REVEAL.after) + k * 20, helper: !!p.look.outlaw?.helper })
       k++
     }
   })
@@ -78,6 +79,10 @@ export function createReveal({ passengers, stations, train, camera, combat, sfx,
       })
       drop(a)
     }
+  })
+  // The bandits are coming: any accomplice aboard turns on the coach within a few seconds.
+  director?.onWarn?.(() => {
+    for (const q of queue) if (q.helper && q.t > 100) q.t = rr(2, 5)
   })
   function drop(a) {
     const i = active.indexOf(a)

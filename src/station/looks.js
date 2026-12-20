@@ -31,6 +31,86 @@ export const LOOKS = {
     colors: { wall: '#c4994f', wallDark: '#a37c3a', trim: '#f7ecd0', roof: '#7a2e22', roofDark: '#5e2219', plank: '#9a6a3c', sign: '#7a2e22', signText: '#ffe9b8' },
     props: ['signal', 'sacks'],
   },
+  // Route 3: Silver Hills (a mining town: slate walls, timber, ore carts)
+  'Lode Creek': {
+    colors: { wall: '#8a8f92', wallDark: '#6e7478', trim: '#e6e2d6', roof: '#5a4636', roofDark: '#43342a', plank: '#7a5a3c', sign: '#43342a', signText: '#f1e6c4' },
+    props: ['cart', 'sacks'],
+  },
+  'Tin Cup': {
+    colors: { wall: '#9a8266', wallDark: '#7d684e', trim: '#efe4cc', roof: '#4c5a62', roofDark: '#3a464d', plank: '#80603e', sign: '#3a464d', signText: '#eef0e0' },
+    props: ['well', 'cart'],
+  },
+  'Cliffside': {
+    colors: { wall: '#7c7f86', wallDark: '#62656c', trim: '#e9e6e0', roof: '#7a3a2c', roofDark: '#5e2c20', plank: '#775a42', sign: '#5e2c20', signText: '#fbe8c0' },
+    props: ['signal', 'cairn'],
+  },
+  'Silver Gap': {
+    colors: { wall: '#b0b4b8', wallDark: '#8f9498', trim: '#f4f2ec', roof: '#33424e', roofDark: '#26323b', plank: '#6c5a4a', sign: '#26323b', signText: '#e6eef2' },
+    props: ['flag', 'sacks'],
+  },
+  // Route 4: High Trestle Line (timber depots in the pines)
+  'Pine Landing': {
+    colors: { wall: '#8a6a46', wallDark: '#6e5336', trim: '#efe0c0', roof: '#2f5a3c', roofDark: '#234530', plank: '#6a4a2e', sign: '#234530', signText: '#f0e8c8' },
+    props: ['hay', 'sacks'],
+  },
+  'Windy Fork': {
+    colors: { wall: '#9aa08a', wallDark: '#7e846e', trim: '#eee8d2', roof: '#6a3f2c', roofDark: '#4f2e20', plank: '#7a5a3a', sign: '#4f2e20', signText: '#f5e6bd' },
+    props: ['wheel', 'cairn'],
+  },
+  'Gorge Head': {
+    colors: { wall: '#7a6a5a', wallDark: '#60523f', trim: '#ebe0c8', roof: '#2f4a5a', roofDark: '#223646', plank: '#6e5236', sign: '#223646', signText: '#e8f0e0' },
+    props: ['signal', 'cart'],
+  },
+  'Trestle End': {
+    colors: { wall: '#a08a68', wallDark: '#826e50', trim: '#f2e8cc', roof: '#8a3a2a', roofDark: '#6a2c20', plank: '#7e5c3a', sign: '#6a2c20', signText: '#fff0c8' },
+    props: ['flag', 'hay'],
+  },
+  // Route 5: Thunder Pass (stone and snow)
+  'Frost Hollow': {
+    colors: { wall: '#a7acb4', wallDark: '#868b94', trim: '#f4f6f8', roof: '#4a5870', roofDark: '#37445a', plank: '#6c5a4e', sign: '#37445a', signText: '#eef3f8' },
+    props: ['sacks', 'cairn'],
+  },
+  'Sleet Camp': {
+    colors: { wall: '#8d8f94', wallDark: '#70727a', trim: '#e8eaee', roof: '#5e3a34', roofDark: '#472a26', plank: '#6e5444', sign: '#472a26', signText: '#f6e8d0' },
+    props: ['cart', 'wheel'],
+  },
+  'Eagle Rest': {
+    colors: { wall: '#9a9a96', wallDark: '#7c7c78', trim: '#f1f0ea', roof: '#2f5048', roofDark: '#233c36', plank: '#715a46', sign: '#233c36', signText: '#eaf2e4' },
+    props: ['flag', 'cairn'],
+  },
+  'Cold Spring': {
+    colors: { wall: '#b4bcc4', wallDark: '#949ca6', trim: '#f7f9fb', roof: '#3a4e68', roofDark: '#2a3a50', plank: '#665348', sign: '#2a3a50', signText: '#e8f0f8' },
+    props: ['well', 'sacks'],
+  },
+  'Summit': {
+    colors: { wall: '#8a8680', wallDark: '#6e6a64', trim: '#f4f0e6', roof: '#7a2e2a', roofDark: '#5c2220', plank: '#6a5040', sign: '#5c2220', signText: '#fff0d0' },
+    props: ['flag', 'signal'],
+  },
+  // Route 6: Gold Coast Express (white stucco, terracotta, the sea)
+  'Orchard Junction': {
+    colors: { wall: '#e2d3a8', wallDark: '#c4b588', trim: '#fbf4dc', roof: '#a8512f', roofDark: '#873f23', plank: '#8a6a44', sign: '#873f23', signText: '#fff2cf' },
+    props: ['hay', 'wheel'],
+  },
+  'Sunstone': {
+    colors: { wall: '#e8c98a', wallDark: '#c9aa6c', trim: '#fff6dc', roof: '#2f6f78', roofDark: '#235459', plank: '#8c6c48', sign: '#235459', signText: '#f7efd2' },
+    props: ['sacks', 'well'],
+  },
+  'Lantern Bay': {
+    colors: { wall: '#d8dcd6', wallDark: '#b8bdb6', trim: '#fbfaf4', roof: '#3a6a9a', roofDark: '#2b5078', plank: '#8a7050', sign: '#2b5078', signText: '#f4f8ee' },
+    props: ['signal', 'cart'],
+  },
+  'Palm Cross': {
+    colors: { wall: '#dcc8a0', wallDark: '#bda982', trim: '#fbf0d6', roof: '#9a3a2c', roofDark: '#762b20', plank: '#86683f', sign: '#762b20', signText: '#ffeec6' },
+    props: ['well', 'cairn'],
+  },
+  'Harbour Gate': {
+    colors: { wall: '#c8d0d2', wallDark: '#a6aeb0', trim: '#f6f8f6', roof: '#2a4a6c', roofDark: '#1d364f', plank: '#7c6446', sign: '#1d364f', signText: '#e8f2f6' },
+    props: ['flag', 'sacks'],
+  },
+  'Gold Coast': {
+    colors: { wall: '#f0dc9c', wallDark: '#d2bf80', trim: '#fffae0', roof: '#b0412a', roofDark: '#8a321f', plank: '#9a7648', sign: '#8a321f', signText: '#fff6d2' },
+    props: ['flag', 'signal'],
+  },
 }
 export const PLAIN = { colors: {}, props: [] }
 export const lookFor = (name) => LOOKS[name] ?? PLAIN

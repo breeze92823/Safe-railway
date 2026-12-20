@@ -1,4 +1,4 @@
-import { CANYON } from '../config.js'
+import { CANYON, THEMES } from '../config.js'
 
 // Route zones and the canyon's shape (Phase 11). Pure functions of arc length s and the
 // track-relative position of a point: no drawing, no state outside the zone list, so the terrain
@@ -20,12 +20,34 @@ const target = (z) => (z.theme === 'canyon' ? 1 : 0)
 export function beginZone(theme, s0) {
   // The river's side flips each canyon run after another, so it carries on from where it ended.
   const prev = [...zones].reverse().find((z) => z.theme === 'canyon')
-  zones.push({ s0, theme, bridgeS: s0 + CANYON.river.bridgeAt, sign: prev && zones[zones.length - 1].theme === 'canyon' ? -prev.sign : 1 })
+  zones.push({ s0, theme, bridgeS: s0 + CANYON.river.bridgeAt, gorgeS: s0 + (THEMES.trestle.gorge?.at ?? 0), sign: prev && zones[zones.length - 1].theme === 'canyon' ? -prev.sign : 1 })
   if (zones.length > 4) zones.shift()
   version++
   return zones[zones.length - 1]
 }
 export const zoneVersion = () => version
+// Routes 3-6 (Phase 16a): which themed ground (hills, trestle, pass, coast) is under arc length s. `a` is the
+// zone's theme and `b` the one before it (both '' when plain desert or canyon); w eases 0 -> 1 over THEMES.ramp
+// from the zone start, so the new ground rises ahead of the train. Fills `out`, never allocates.
+export const isThemed = (t) => t === 'hills' || t === 'trestle' || t === 'pass' || t === 'coast'
+export const hasThemed = () => zones.some((z) => isThemed(z.theme))
+export function themeMix(s, out) {
+  out.a = ''
+  out.b = ''
+  out.w = 0
+  out.z = null
+  for (let i = zones.length - 1; i >= 0; i--) {
+    const z = zones[i]
+    if (s < z.s0) continue
+    out.z = z
+    out.a = isThemed(z.theme) ? z.theme : ''
+    const pz = i > 0 ? zones[i - 1] : null
+    out.b = pz && isThemed(pz.theme) ? pz.theme : ''
+    out.w = sm((s - z.s0) / THEMES.ramp)
+    return out
+  }
+  return out
+}
 export const lastZone = () => zones[zones.length - 1] ?? null
 export const hasCanyon = () => zones.some((z) => z.theme === 'canyon')
 export function resetZones() {

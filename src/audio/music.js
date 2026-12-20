@@ -160,15 +160,18 @@ function scheduleBeat(t) {
 let variant = 'desert'
 let variantWant = 'desert'
 export function setRoute(theme) {
-  variantWant = theme === 'canyon' ? 'canyon' : 'desert'
+  variantWant = theme === 'canyon' || MUSIC.themes[theme] ? theme : 'desert'
 }
 function canyonParts(bar, inBar, t, beatDur, layer, chord) {
-  const C = MUSIC.canyon
+  const T = MUSIC.themes[variant]
+  const C = T ?? MUSIC.canyon
+  const oct = T ? T.oct : 12
+  if (T && T.spark && (inBar === 1 || inBar === 3)) note(notes.pick.get(chord.tones[(bar + inBar) % chord.tones.length] + 24), layer, t + beatDur * 0.25, T.spark)
   if (inBar === 0) note(notes.bass.get(chord.root), layer, t, 0.9 * C.bass)
   if (inBar === 2) note(notes.bass.get(chord.root + 7), layer, t, 0.6 * C.bass)
   const tones = chord.tones
-  const a = tones[(inBar * 2 + (bar & 1)) % tones.length] + 12
-  const b = tones[(inBar * 2 + 3) % tones.length] + 12
+  const a = tones[(inBar * 2 + (bar & 1)) % tones.length] + oct
+  const b = tones[(inBar * 2 + 3) % tones.length] + oct
   note(notes.pick.get(a), layer, t + beatDur / 2, C.pick)
   note(notes.pick.get(a), layer, t + beatDur / 2 + beatDur * 0.75, C.pick * C.echo * 3) // the answer, softer
   if (inBar === 1 || inBar === 3) {
@@ -180,7 +183,7 @@ function canyonParts(bar, inBar, t, beatDur, layer, chord) {
 function travelParts(bar, inBar, t, beatDur, layer) {
   const prog = MUSIC.progression
   const chord = prog[bar % prog.length]
-  if (variant === 'canyon') return canyonParts(bar, inBar, t, beatDur, layer, chord)
+  if (variant !== 'desert') return canyonParts(bar, inBar, t, beatDur, layer, chord)
   const sh = notes.strum.get(chord.tones.join(','))
   // Boom-chick.
   if (inBar === 0) note(notes.bass.get(chord.root), layer, t, 0.9)

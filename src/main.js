@@ -1,5 +1,5 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
-import { CAMERA, CANYON, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
+import { AUDIO, FEATURES, CAMERA, CANYON, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import * as cfg from './config.js'
 import { inputState, install as installInput, onKey } from './input.js'
@@ -33,7 +33,8 @@ import { wireCrew } from './net/crewGame.js'
 import * as audio from './audio/audio.js'
 import * as music from './audio/music.js'
 import { createCanyonAudio } from './audio/canyonAudio.js'
-import { riverAt, weight as canyonWeight, zoneAt } from './world/zones.js'
+import { createFeatureWorld, spanAhead, stationBlocked } from './events/features.js'
+import { riverAt, themeMix, weight as canyonWeight, zoneAt } from './world/zones.js'
 import { createTrainAudio } from './audio/trainAudio.js'
 import { createEngineAudio } from './audio/engineAudio.js'
 import { createCab } from './train/cab.js'
@@ -237,6 +238,8 @@ audio.install()
 music.start()
 const canyonAudio = createCanyonAudio()
 let canyonAudioOn = false
+let themedAudio = false
+const tmx = { a: '', b: '', w: 0, z: null }
 const riverPt = { x: 0, y: 0, z: 0 }
 const riverHd = { x: 0, z: 0, heading: 0 }
 const trainAudio = createTrainAudio(train)
@@ -451,8 +454,11 @@ const jobChip = createJobChip({
 // Special bandits and random events (Phase 15): solo runs the shared rules here (offline), a crew run draws what the room says.
 const eventSfx = createEventAudio()
 const events = createEvents({ scene, camera, train, terrain, particles, sfx: eventSfx, bandit: banditSfx, hud, music, lighting, riders, combat, passengers, run, stations, director, riding, recover, lasso, player, quality, net: crewNet, getRoute: currentRoute, getSeat: () => (crewNet ? Math.max(0, crewNet.seat) : 0) })
-director.setGuard(() => events.blocksAttack)
-soloAi?.attachHazards({ counter: (seat, m) => events.counterFor(seat, m), fill: (v) => events.fillView(v) })
+director.setGuard(() => events.blocksAttack || spanAhead(currentRoute(), train.s) < FEATURES.avoid * 3)
+const featureWorld = createFeatureWorld({ scene, train, run, riding, player, lighting, hud, sfx: eventSfx, getRoute: currentRoute, net: crewNet, quality })
+events.setExtra((ev) => featureWorld.handle(ev))
+stations.setBlocked((s) => stationBlocked(currentRoute(), s))
+soloAi?.attachHazards({ counter: (seat, m) => events.counterFor(seat, m), fill: (v) => (events.fillView(v), featureWorld.fillView(v)) })
 const crewGame = crewNet
   ? wireCrew({
       events,
@@ -676,6 +682,7 @@ function frame(stepDt) {
   director.update(dt)
   if (!crewNet) events.setEnabled(!tutorial.active) // Old Gus's lesson stays as it was: no special bandits, no weather
   events.update(dt)
+  featureWorld.update(dt)
   run.update(realDt) // the cash box and the run's flow (not slowed by hit-stop)
   if (!crewNet) tutorial.update(dt, realDt) // Old Gus: captions, hints, the scripted first run
   saves.update() // a due save goes out (async: never waits on the network)
@@ -741,6 +748,25 @@ function frame(stepDt) {
       riverPt.y = trackHeightAt(train.s) - CANYON.river.waterDrop
       const lp = player.renderPosition
       canyonAudio.update(w, riverPt, Math.hypot(riverPt.x - lp.x, riverPt.z - lp.z), Math.abs(train.speed))
+    } else if (themedAudio || themeMix(train.s, tmx).a || tmx.b) {
+      // Routes 3-6: wind and surf by the ground theme under the train (a blend while it eases in).
+      themeMix(train.s, tmx)
+      const A = AUDIO.themes[tmx.a]
+      const B = AUDIO.themes[tmx.b]
+      const wa = A ? tmx.w : 0
+      const wb = B ? 1 - tmx.w : 0
+      themedAudio = wa + wb > 0.01
+      sampleAt(train.s, riverHd)
+      riverPt.x = riverHd.x + Math.cos(riverHd.heading) * 80 - origin.x
+      riverPt.z = riverHd.z + Math.sin(riverHd.heading) * 80 - origin.z
+      riverPt.y = trackHeightAt(train.s) - 6
+      canyonAudio.ambient(
+        (A?.wind ?? 0) * wa + (B?.wind ?? 0) * wb,
+        (A?.surf ?? 0) * wa + (B?.surf ?? 0) * wb,
+        (A?.echo ?? 0) * wa + (B?.echo ?? 0) * wb,
+        riverPt,
+        Math.abs(train.speed),
+      )
     }
   }
   // Station layer: in as the train slows on the approach, out once it has pulled away.
@@ -814,5 +840,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { events, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { events, featureWorld, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

@@ -28,6 +28,8 @@ export function newView() {
     attackOn: false, attackId: 0, attackRiders: 0, attackDowns: 0,
     // Phase 15: what a human sees of a special bandit or event (the HUD cue, the chip's metres, the sky): kind 0 none 1 uncoupler 2 dynamite 3 herd 4 sand
     hzKind: 0, hzId: 0, hzT: 0, hzPlanted: false, hzDist: -1, wx: 0,
+    // Phase 16b: the bridge speed limit as a human reads it off the sign: metres to its start (1e9 = no sign in view), to its end, the limit (m/s)
+    limDist: 1e9, limEnd: -1, limSpeed: 0,
     fallen: 0, // bit per seat lying off the train
     held: [false, false, false, false], // [_, engine, station, defence]: a human holds the job
     humans: 0,
@@ -187,6 +189,8 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
     else target = 0
     const hzCap = hazardBrake(b)
     if (hzCap < target) target = hzCap
+    const limCap = limitCap(b)
+    if (limCap < target) target = limCap
     let thr
     let brk
     // Standing outside the platform window: creep back (or on) to the mark itself, with a little hysteresis so it never hunts.
@@ -232,6 +236,20 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
     }
     const d = v.hzDist - (v.hzKind === 2 ? 60 : 30) + b.hzErr
     return d > 0 ? Math.max(0, Math.sqrt(2 * AI.brakePlan * L.brakeAt * d)) : 0
+  }
+
+  // The bridge speed limit: from the sign on, slow so the limit holds at the span's start (planned like a stop), then stay at it.
+  // Each engineer reads the sign with its own error (limOff m/s: a rookie drifts over, a veteran keeps a little under).
+  function limitCap(b) {
+    if (v.limSpeed <= 0) return 99
+    if (b.limFor !== v.limSpeed) {
+      b.limFor = v.limSpeed
+      b.limErr = L.limOff + gauss() * 0.25
+    }
+    const lim = v.limSpeed + b.limErr
+    if (v.limDist <= 0) return v.limEnd > 0 ? lim : 99
+    if (v.limDist >= 1e8) return 99
+    return Math.sqrt(lim * lim + 2 * AI.brakePlan * L.brakeAt * Math.max(0, v.limDist - 8))
   }
 
   function lever(b, thr, brk) {

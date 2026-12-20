@@ -1,4 +1,4 @@
-import { CANYON, TIME_OF_DAY } from '../config.js'
+import { CANYON, THEMES, TIME_OF_DAY } from '../config.js'
 import { createDesertPack } from './desertPack.js'
 import * as stream from './stream.js'
 import { beginZone, lastZone } from './zones.js'
@@ -21,6 +21,9 @@ const moods = {
     night: { ...TIME_OF_DAY.night, ...CANYON.night },
   },
 }
+for (const k of ['hills', 'trestle', 'pass', 'coast']) {
+  moods[k] = { day: { ...TIME_OF_DAY.day, ...THEMES[k].sky }, night: { ...TIME_OF_DAY.night, ...THEMES[k].night } }
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 export function createRouteWorld({ scene, lighting }) {
@@ -41,6 +44,9 @@ export function createRouteWorld({ scene, lighting }) {
         if (want === 'canyon') {
           const { createCanyonPack } = await import('./canyonPack.js')
           pack = createCanyonPack(scene)
+        } else if (THEMES[want]) {
+          const { createThemePack } = await import('./themePack.js')
+          pack = createThemePack(scene, want)
         } else pack = createDesertPack(scene)
         packs.set(want, pack)
       }
@@ -92,7 +98,7 @@ export function createRouteWorld({ scene, lighting }) {
           fade(true)
           await sleep(420)
         }
-        const zone = beginZone(want, trainS + CANYON.start)
+        const zone = beginZone(want, trainS + (THEMES[want] ? THEMES.start : CANYON.start))
         if (pack !== terrain.pack) {
           const old = terrain.pack
           terrain.setPack(pack)

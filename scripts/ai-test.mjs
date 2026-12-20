@@ -59,9 +59,9 @@ export function playRun({ route = 1, seed = 1, level = 'steady', humans = [], se
 const arg = process.argv[2] ?? ''
 if (arg === '--sweep') {
   const level = process.argv[3] || 'steady'
-  for (const route of [1, 2]) {
+  for (const route of (process.argv[4] ? process.argv[4].split(',').map(Number) : [1, 2, 3, 4, 5, 6])) {
     const rows = []
-    for (let seed = 1; seed <= 8; seed++) rows.push(playRun({ route, seed, level }))
+    for (let seed = 1; seed <= 8; seed++) rows.push(playRun({ route, seed, level, seconds: 4500 }))
     const avg = (f) => (rows.reduce((a, r) => a + f(r), 0) / rows.length).toFixed(1)
     console.log(
       `route ${route} ${level}: done ${rows.filter((r) => r.state === 'payout').length}/8, time ${avg((r) => r.time)}s, net $${avg((r) => r.net ?? 0)}, ` +

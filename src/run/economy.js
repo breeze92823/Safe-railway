@@ -10,12 +10,12 @@ import { currentRoute } from '../routes.js'
 //   net = 70% team pool + 30% personal bonuses (split by each player's tally; solo gets both)
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
-const KINDS = ['fares', 'bounties', 'bandits', 'wrongArrest', 'robbed', 'leftBehind', 'tow', 'coal', 'water', 'shed', 'blast', 'herd']
+const KINDS = ['fares', 'bounties', 'bandits', 'wrongArrest', 'robbed', 'leftBehind', 'tow', 'coal', 'water', 'shed', 'blast', 'herd', 'limit']
 
 export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
   const ledger = {}
   const tally = new Float64Array(Math.max(1, players)) // per-player bonus points (co-op: Phase 13/14)
-  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0 }
+  const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0 }
   const s = { cash: 0, loan: 0, rep: 0, time: 0 }
   const listeners = []
   let perShovel = route.coalPerLeg / route.shovelsPerLeg

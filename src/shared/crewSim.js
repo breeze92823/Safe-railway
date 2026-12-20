@@ -1,10 +1,11 @@
-import { AI, ATTACKS, CANYON, CREW, ECONOMY, HAZARDS, PASSENGERS, RUN, STATION, TRACK, TRAIN, UPGRADES, WEAPONS } from '../config.js'
+import { AI, ATTACKS, CANYON, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, UPGRADES, WEAPONS } from '../config.js'
 import { createEngineSim } from '../train/engine.js'
 import { createEconomy } from '../run/economy.js'
 import { routeById, tenderShovels } from '../routes.js'
 import { gradeAt, heightAt } from './track.js'
 import { settleAi } from './crewAi.js'
 import { createHazards, KINDS as HZ_KINDS } from './hazards.js'
+import { clearOf, createLimits, featuresFor, nextSpan } from './features.js'
 
 // The crew train, headless (Phase 13b): everything the server decides about ONE run, with no
 // three.js, no DOM and no clock of its own. The browser's own train (train/train.js, station/,
@@ -77,10 +78,13 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   let movedSince = false
   let stillFor = 0
   let nameIndex = 0
-  const man = { index: -1, tiers: null, arrested: 0, wrong: 0, robbed: 0 } // the stop's outlaws (reported once, then counted)
+  const man = { index: -1, tiers: null, regular: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 } // the stop's outlaws (reported once, then counted)
   const names = route.stations
+  // Tunnels and the bridge limit (Phase 16b): the same spans every client derives from its zone start.
+  const feat = featuresFor(route, routeStartS + THEMES.start)
   function levelSpot(from) {
     for (let s = from; s < from + STATION.flatSearch; s += 6) {
+      if (!clearOf(feat, s, FEATURES.avoid + 40)) continue
       const pole = ((s % TRACK.pole.spacing) + TRACK.pole.spacing) % TRACK.pole.spacing
       if (pole < 6 || pole > TRACK.pole.spacing - 6) continue
       let ok = true
@@ -97,7 +101,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       nameIndex++
     }
     st.stopped = st.arrived = false
-    if (!keep) Object.assign(man, { index: st.index, tiers: null, arrested: 0, wrong: 0, robbed: 0 })
+    if (!keep) Object.assign(man, { index: st.index, tiers: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 })
   }
   place(startS === TRAIN.startS ? startS + STATION.first : startS - TRAIN.cab.z + STATION.first)
 
@@ -205,13 +209,14 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     if (atk.rolled < ATTACKS.stationClear) return // well clear of the station just left
     if (Math.abs(st.s0 - cabS) < ATTACKS.stationClear) return // and of the next
     if (bridgeS !== null && Math.abs(train.s - bridgeS) < CANYON.bridge.half + CREW.attackExclude) return // never on the bridge
+    if (nextSpan(feat, train.s) < FEATURES.avoid * 3) return // nor in or just before a tunnel or on a limited bridge (Phase 16b)
     atk.left -= dt
     if (atk.left <= 0) startAttack()
   }
 
   // --- Special bandits and events (Phase 15, shared/hazards.js): one hazard at a time, shared with the attacks ---
   const shock = { left: 0 } // a blast or a herd: a forced stop over a few seconds (never a fail)
-  const hzc = { running: false, tow: false, stopped: false, speed: 0, rolled: 0, toStation: 1e9, toBridge: 1e9, atkBusy: false, atkQuiet: 1e9, trainS: 0, aboard: 0 }
+  const hzc = { toFeature: 1e9, running: false, tow: false, stopped: false, speed: 0, rolled: 0, toStation: 1e9, toBridge: 1e9, atkBusy: false, atkQuiet: 1e9, trainS: 0, aboard: 0 }
   const hz = createHazards({
     route,
     rand,
@@ -233,6 +238,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     },
   })
   sim.brakeScale = hz.rainBrake
+  const limits = createLimits({ features: feat, host: { emit, economy } })
   function hazardTick(dt, cabS) {
     hzc.running = run.state === 'running'
     hzc.tow = tow.on
@@ -243,6 +249,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     const tb = bridgeS === null ? 1e9 : bridgeS - train.s
     hzc.toBridge = tb < -(CANYON.bridge.half + HAZARDS.bridgeClear) ? 1e9 : tb
     hzc.atkBusy = !!atk.active || (atk.done < atk.planned && atk.left < 8)
+    hzc.toFeature = nextSpan(feat, train.s)
     hzc.atkQuiet = atk.sinceEnd
     hzc.trainS = train.s
     hzc.aboard = run.aboard
@@ -331,6 +338,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     economy.state.time = run.time
     attackTick(dt, cabS)
     hazardTick(dt, cabS)
+    limits.update(dt, { trainS: train.s, speed: train.speed, running: true })
     const speed = Math.abs(train.speed)
     if (!run.departed && speed > RUN.departMin) run.departed = true
     if (tow.on || shock.left > 0) return
@@ -458,8 +466,22 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       case 'manifest': {
         if (man.tiers || !Array.isArray(m.tiers) || m.tiers.length > CREW.outlawsMax) return false
         const top = route.bountyTiers.length - 1
-        const tiers = m.tiers.map((x) => Math.floor(clamp(typeof x === 'number' && Number.isFinite(x) ? x : 0, 0, top)))
+        // A tier of 10+ marks an accomplice (Phase 16b): lowest bounty, at most one a stop, only on Routes 3-6.
+        let helpers = 0
+        const regular = []
+        const tiers = m.tiers.map((x) => {
+          const v = typeof x === 'number' && Number.isFinite(x) ? Math.floor(x) : 0
+          if (v >= 10 && helpers < 1 && route.id >= 3) {
+            helpers++
+            return 0
+          }
+          const tier = Math.floor(clamp(v % 10, 0, top))
+          regular.push(tier)
+          return tier
+        })
         man.tiers = tiers
+        man.helpers = helpers
+        man.regular = regular
         return true
       }
       case 'arrest': {
@@ -467,7 +489,19 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
         if (!st.stopped || !man.tiers || run.state !== 'running') return false
         if (m.ok === true) {
           if (man.arrested >= man.tiers.length) return false
-          const amount = economy.bounty(man.tiers[man.arrested++], payee(seat))
+          // An accomplice (the client says who; the room counts: at most the stop's reported one) pays the lowest bounty.
+          let tier
+          if (m.helper === true) {
+            if (man.helperArrested >= man.helpers) return false
+            man.helperArrested++
+            man.arrested++
+            tier = 0
+          } else {
+            if (man.arrested - man.helperArrested >= man.regular.length) return false
+            tier = man.regular[man.arrested - man.helperArrested]
+            man.arrested++
+          }
+          const amount = economy.bounty(tier, payee(seat))
           emit('bounty', { seat, amount })
           return true
         }
@@ -583,6 +617,12 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     v.hzId = hz.id
     v.hzT = hk ? hz.inc.t : 0
     v.hzPlanted = hk === 'dynamite' && hz.inc.phase === 1
+    if (feat.limit) {
+      const d = feat.limit.a - train.s
+      v.limSpeed = feat.limit.speed
+      v.limEnd = feat.limit.b - train.s
+      v.limDist = d < FEATURES.limit.sign ? d : 1e9
+    }
     v.hzDist = hk === 'dynamite' ? hz.bundle - train.s : hk === 'herd' ? hz.herdAt - train.s : -1
     v.wx = hk === 'sand' ? 3 : hz.weather
     let mask = 0
@@ -661,6 +701,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     // Dev/test only: an attack now.
     devAttack: (riders = 3) => startAttack(riders),
     devHazard: (kind) => hz.devStart(kind, hzc),
+    features: feat,
     // The train's last car index (the engine is car 0): poses are bounded to it.
     maxCar: 3, // engine, tender, two coaches
     get time() {

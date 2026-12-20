@@ -1,12 +1,12 @@
 import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshStandardMaterial, Vector2 } from 'three'
-import { CANYON, TERRAIN } from './config.js'
+import { CANYON, FEATURES, TERRAIN, THEMES } from './config.js'
 import { origin, onRebase } from './origin.js'
 import { RAPIER, addFixed } from './physics.js'
 import * as physics from './physics.js'
 import { forSamplesIn, heightAt as trackHeightAt, sampleAt } from './track.js'
 import { mulberry32, paintDesertSand, toTexture } from './textures.js'
 import { ITEM } from './world/packs.js'
-import { carve, hasCanyon, noise1, wall, weight, zoneAt, zoneVersion } from './world/zones.js'
+import { carve, hasCanyon, hasThemed, noise1, themeMix, wall, weight, zoneAt, zoneVersion } from './world/zones.js'
 
 // Streamed desert. The ground is square chunks (TERRAIN.chunkSize) keyed by
 // absolute chunk index, kept loaded around the train and around the player and
@@ -64,7 +64,7 @@ let reach = BLEND_END // m from the track searched (a canyon zone looks further)
 const hd = { x: 0, z: 0, heading: 0 }
 function gatherTrack(minX, minZ, maxX, maxZ) {
   candCount = 0
-  reach = hasCanyon() ? CANYON.reach : BLEND_END
+  reach = hasThemed() ? THEMES.reach : hasCanyon() ? CANYON.reach : BLEND_END
   forSamplesIn(minX - reach, minZ - reach, maxX + reach, maxZ + reach, 2, (x, z, s) => {
     if (candCount * CS >= cand.length) return
     const i = candCount * CS
@@ -118,6 +118,8 @@ const extF = new Float32Array(EG * EG)
 const extC = new Float32Array(EG * EG) // canyon weight
 const extW = new Float32Array(EG * EG) // wall height above the ledge
 const extV = new Float32Array(EG * EG) // river channel depth (0..1 of the cut)
+const extTW = new Float32Array(EG * EG) // themed ground colour weight (Routes 3-6)
+const extTC = new Float32Array(EG * EG * 3) // themed ground colour
 // Index buffers shared by every chunk: full detail, and every 2nd / 4th vertex for far
 // chunks (LOD: same vertices, fewer triangles; switched by distance in update()).
 function gridIndex(step) {
@@ -169,10 +171,79 @@ function canyonColor(out, c, wallY, cutK, y, wx, wz) {
   out.lerp(cTmp, c)
 }
 
+// --- Routes 3-6: themed ground (Phase 16a) -------------------------------------------------------------
+// shapeTheme returns the new height of a vertex for theme `id` (the plain desert y when nothing applies);
+// themeGround writes the vertex's ground colour. Pure functions of (d, lat, s, x, z): any chunk can be rebuilt
+// the same way. THEMES.* in config.js holds every number.
+const sm01 = (t) => {
+  const c = t < 0 ? 0 : t > 1 ? 1 : t
+  return c * c * (3 - 2 * c)
+}
+const tm = { a: '', b: '', w: 0, z: null }
+const GCOL = {}
+for (const k of ['hills', 'trestle', 'pass', 'coast']) {
+  const g = THEMES[k].ground
+  GCOL[k] = { low: new Color(g.low), high: new Color(g.high), rock: new Color(g.rock), bed: new Color(g.bed) }
+}
+const SAND = new Color('#e2d19a')
+const gTmp = new Color()
+const gTmp2 = new Color()
+function shapeTheme(id, d, lat, wx, wz, y, bedY0, s, zone) {
+  const T = THEMES[id]
+  const R = T.relief
+  const k = sm01((d - R.clear) / R.rise)
+  let dy
+  if (id === 'pass') {
+    const n = 1 - Math.abs(2 * vnoise(wx / R.scale, wz / R.scale, 311) - 1)
+    dy = k * R.amp * (n * n * 1.5 + 0.35 * vnoise(wx / 55, wz / 55, 312))
+  } else {
+    const n = vnoise(wx / R.scale, wz / R.scale, 301) * 0.7 + vnoise(wx / (R.scale * 0.4), wz / (R.scale * 0.4), 302) * 0.3
+    dy = k * R.amp * (n * 1.7 - 0.45)
+  }
+  y += dy
+  if (id === 'trestle' && zone) {
+    const G2 = T.gorge
+    const ds = Math.abs(s - zone.gorgeS)
+    if (ds < G2.half * 1.25) y -= G2.depth * (1 - sm01(ds / (G2.half * 1.25)))
+  }
+  // Phase 16b: a hill over each tunnel (a flat top just above the roof over the line, falling away to the sides).
+  if (T.tunnels && zone && lat === lat) {
+    const M = FEATURES.mound
+    for (let i = 0; i < T.tunnels.length; i++) {
+      const t = T.tunnels[i]
+      const a = zone.s0 + t.at
+      const b = a + t.len
+      if (s < a - 4 || s > b + 4) continue
+      const along = Math.min(s - a + 4, b + 4 - s) / 6
+      const top = FEATURES.lintel + 1.0 // just over the roof (5.1 - 5.9)
+      const side = d < 8 ? 1 : 1 - sm01((d - 8) / M.width)
+      y = Math.max(y, bedY0 + (top + (M.height - top) * sm01((d - 8) / 14)) * side * sm01(along))
+    }
+  }
+  if (id === 'coast') {
+    const Sx = T.sea
+    const t = sm01((lat - Sx.edge) / Sx.shelf)
+    if (t > 0) y += (bedY0 - Sx.drop - y) * t
+  }
+  return y
+}
+function themeGround(out, id, y, wx, wz, f, lat) {
+  const T = THEMES[id]
+  const G2 = GCOL[id]
+  const span = id === 'pass' ? 46 : 22
+  gTmp.copy(G2.low).lerp(G2.high, Math.min(1, Math.max(0, (y + 2) / span)))
+  const rock = Math.max(0, vnoise(wx / 29, wz / 29, 991) - 0.6) * (id === 'pass' ? 2.6 : 2)
+  gTmp.lerp(G2.rock, Math.min(0.75, rock))
+  if (id === 'coast') gTmp.lerp(SAND, sm01((lat - T.sea.edge + 12) / 14) * 0.95)
+  gTmp.lerp(G2.bed, (1 - f) * 0.8)
+  out.copy(gTmp)
+}
+
 function buildChunkMesh(chunk) {
   const ax = chunk.cx * SIZE
   const az = chunk.cz * SIZE
   gatherTrack(ax, az, ax + SIZE, az + SIZE)
+  const themed = hasThemed()
   for (let z = 0; z < EG; z++) {
     for (let x = 0; x < EG; x++) {
       const wx = ax + (x - 1) * STEP
@@ -197,6 +268,26 @@ function buildChunkMesh(chunk) {
       } else {
         extW[e] = 0
         extV[e] = 0
+      }
+      extTW[e] = 0
+      if (themed) {
+        const d = bedD < Infinity ? bedD : 1e4
+        themeMix(bedS, tm)
+        if (tm.a || tm.b) {
+          const y0 = y
+          const yA = tm.a ? shapeTheme(tm.a, d, bedLat, wx, wz, y0, bedY, bedS, tm.z) : y0
+          const yB = tm.b ? shapeTheme(tm.b, d, bedLat, wx, wz, y0, bedY, bedS, tm.z) : y0
+          y = yB + (yA - yB) * tm.w
+          // Ground colour: the theme (or the one before it, fading out) at its weight.
+          const useA = tm.a && (tm.w >= 0.5 || !tm.b)
+          const id = useA ? tm.a : tm.b
+          const wt = useA ? (tm.b ? 1 : tm.w) : 1 - tm.w
+          themeGround(gTmp2, id, y, wx, wz, f, bedLat)
+          extTW[e] = Math.min(1, wt) * 0.92
+          extTC[e * 3] = gTmp2.r
+          extTC[e * 3 + 1] = gTmp2.g
+          extTC[e * 3 + 2] = gTmp2.b
+        }
       }
       extH[e] = y
     }
@@ -239,6 +330,10 @@ function buildChunkMesh(chunk) {
       cTmp.lerp(COL.rock, Math.min(0.7, rock))
       cTmp.lerp(COL.bed, (1 - extF[e]) * 0.8)
       if (extC[e] > 0.001) canyonColor(cTmp, extC[e], extW[e], extV[e], y, wx, wz)
+      if (extTW[e] > 0.001) {
+        gTmp.setRGB(extTC[e * 3], extTC[e * 3 + 1], extTC[e * 3 + 2])
+        cTmp.lerp(gTmp, extTW[e])
+      }
       col[i * 3] = cTmp.r
       col[i * 3 + 1] = cTmp.g
       col[i * 3 + 2] = cTmp.b
