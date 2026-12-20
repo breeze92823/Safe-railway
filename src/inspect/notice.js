@@ -5,12 +5,12 @@ import { fontReady } from '../propkit.js'
 import { lineStops } from './dossier.js'
 import { paintNotice } from './papers.js'
 
-// The railway notice on each platform: the line's stamp (tickets must bear it) and
-// the next stops from here (passengers say where they are headed). One textured
+// The railway notice on each platform: the next stops from here (honest passengers
+// name one of them when asked where they are headed) and the two rules of the check. One textured
 // plane per pooled station, painted once when the station is placed; its frame is
 // part of the station kit (station/model.js).
 
-export function createNotice({ scene, stations, stamp }) {
+export function createNotice({ scene, stations }) {
   const N = INSPECTION.notice
   const geometry = new PlaneGeometry(N.width, N.height)
   const boards = stations.pool.map(() => {
@@ -37,7 +37,7 @@ export function createNotice({ scene, stations, stamp }) {
     b.mesh.updateMatrixWorld()
   }
   function paint(b) {
-    paintNotice(b.canvas, stamp, b.st.name, lineStops(b.st))
+    paintNotice(b.canvas, b.st.name, lineStops(b.st))
     b.tex.needsUpdate = true
   }
   function place(st) {

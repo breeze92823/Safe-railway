@@ -1,5 +1,6 @@
 import { Euler, Matrix4 } from 'three'
 import { BONE, BONES } from './look.js'
+import { CHARACTER } from '../config.js'
 
 // Procedural posing. A pose is a handful of numbers a passenger's behaviour
 // sets each update (walk amount and phase, sit, climb progress, wave, watch,
@@ -12,7 +13,9 @@ import { BONE, BONES } from './look.js'
 const e = new Euler()
 const L = new Matrix4()
 const TAU = Math.PI * 2
-const HIP_Y = 0.92
+const BD = CHARACTER.body // bone lengths (short sturdy bodies, big heads)
+const HIP_Y = BD.hipY
+const SIT_DROP = Math.max(0, BD.hipY - BD.seat)
 const HAT_TILT = 1.35 // a hat held in the hand: crown tipped toward the front
 
 export function newPose() {
@@ -101,7 +104,7 @@ export function poseBones(pose, root, bones, build) {
   const onL = Math.max(0, -cs)
   const onR = Math.max(0, cs)
   const dip = w * (limpL * onL + limpR * onR)
-  const hy = HIP_Y + bob - sit * 0.37 - (pose.climb >= 0 ? 0.04 : 0) - dip * 0.055
+  const hy = HIP_Y + bob - sit * SIT_DROP - (pose.climb >= 0 ? 0.04 : 0) - dip * 0.055
   // Struggle: sharp twists and jerks (two incommensurate sines); dragged: lean back.
   const tk = pose.tick
   const st = pose.struggle
@@ -113,10 +116,10 @@ export function poseBones(pose, root, bones, build) {
   const breath = Math.sin(pose.breath) * 0.018
   const cross = smooth(pose.cross)
   joint(bones, B.spine, B.hips, 0, 0.05, 0, pose.lean + climbLean + breath - sit * 0.06 + w * 0.05 - drag * 0.32 + st * 0.12 * Math.sin(tk * 6.1) - cross * 0.05, -w * 0.16 * sn + pose.aside * 0.5 + jerk * 0.45, -w * 0.03 * sn + jerk * 0.12)
-  joint(bones, B.neck, B.spine, 0, 0.56, 0.0, -breath * 0.6 - climbLean * 0.6 + drag * 0.2, 0, 0)
+  joint(bones, B.neck, B.spine, 0, BD.neck, 0.0, -breath * 0.6 - climbLean * 0.6 + drag * 0.2, 0, 0)
   const shake = pose.shake * 0.38 * Math.sin(tk * 11)
   const nod = pose.nod * 0.22 * Math.max(0, Math.sin(tk * 8))
-  joint(bones, B.head, B.neck, 0, 0.08, 0.01, pose.lookPitch + pose.watch * 0.45 - w * 0.04 + nod - jerk * 0.15, pose.lookYaw - pose.aside * 0.4 + shake - jerk * 0.3, cross * 0.08, 'YXZ')
+  joint(bones, B.head, B.neck, 0, BD.headY, 0.01, pose.lookPitch + pose.watch * 0.45 - w * 0.04 + nod - jerk * 0.15, pose.lookYaw - pose.aside * 0.4 + shake - jerk * 0.3, cross * 0.08, 'YXZ')
   joint(bones, B.hat, B.head, 0, pose.hatBob, 0, 0, 0, 0)
 
   // Arms. Left: swing, watch. Right: swing, grab rail, wave.
@@ -127,7 +130,7 @@ export function poseBones(pose, root, bones, build) {
   const watch = smooth(pose.watch)
   const wave = smooth(pose.wave)
   const grab = smooth(pose.grab)
-  const sx = 0.235 * build
+  const sx = BD.shoulderX * build
   // Inspection poses, each blended in over the everyday arm (present, cuffed, protest,
   // cross both arms; the hat and the sheriff's hold use the right one).
   const pr = smooth(pose.present)
@@ -141,20 +144,20 @@ export function poseBones(pose, root, bones, build) {
   // Left arm (+X).
   const lx = (sn * sw + sitArm - watch * 0.55 + idle * 0.04) * keep - pr * 0.5 + cf * 0.5 - pt * 0.5 - cross * 0.6
   const lz = (spread + watch * 0.25) * keep - pr * 0.04 - cf * 0.3 + pt * (2.1 + 0.25 * flail) - cross * 0.1
-  joint(bones, B.shoulderL, B.spine, sx, 0.5, 0, lx, -pr * 0.6, lz) // shown hands: the forearms turn in to meet
-  joint(bones, B.elbowL, B.shoulderL, 0, -0.285, 0, (-0.18 - 0.22 * w * (1 + sn) * 0.5 + sitElbow - watch * 1.5) * keep - pr * 0.95 - cf * 0.3 - pt * 0.45 * (1 + flail) - cross * 0.3, 0, -cross * 1.45)
-  joint(bones, B.handL, B.elbowL, 0, -0.27, 0, watch * 0.3 + pr * 0.8, 0, 0)
+  joint(bones, B.shoulderL, B.spine, sx, BD.shoulderY, 0, lx, -pr * 0.6, lz) // shown hands: the forearms turn in to meet
+  joint(bones, B.elbowL, B.shoulderL, 0, -BD.upper, 0, (-0.18 - 0.22 * w * (1 + sn) * 0.5 + sitElbow - watch * 1.5) * keep - pr * 0.95 - cf * 0.3 - pt * 0.45 * (1 + flail) - cross * 0.3, 0, -cross * 1.45)
+  joint(bones, B.handL, B.elbowL, 0, -BD.fore, 0, watch * 0.3 + pr * 0.8, 0, 0)
   // Right arm (-X): a raised wave (arm up and out), or the climb grab (up and forward).
   const waveT = Math.sin(pose.breath * 4.5)
   const rx = (-sn * sw * (1 - grab) + sitArm * (1 - wave) - grab * 2.3 - wave * 0.2) * keep * (1 - hl) * (1 - hd) - pr * 0.5 + cf * 0.5 - pt * 0.5 - cross * 0.6 - hl * 2.45 - hh * 0.35 - hd * 0.75
   const rz = (-spread - wave * 2.55) * keep * (1 - hl) + pr * 0.04 + cf * 0.3 - pt * (2.1 + 0.25 * Math.sin(tk * 7.2 + 2)) + cross * 0.1 - hl * 0.3 + hd * 0.15
-  joint(bones, B.shoulderR, B.spine, -sx, 0.5, 0, rx, pr * 0.6, rz)
+  joint(bones, B.shoulderR, B.spine, -sx, BD.shoulderY, 0, rx, pr * 0.6, rz)
   const re = ((-0.18 - 0.22 * w * (1 - sn) * 0.5 + sitElbow) * (1 - wave) - grab * 0.35) * keep * (1 - hl) * (1 - hh) * (1 - hd) - pr * 0.95 - cf * 0.3 - pt * 0.45 * (1 + Math.sin(tk * 7.2 + 2)) - cross * 0.3 - hl * 1.25 - hh * 1.35 - hd * 0.35
-  joint(bones, B.elbowR, B.shoulderR, 0, -0.285, 0, re, 0, wave * keep * (0.35 + 0.45 * waveT) + cross * 1.45)
-  joint(bones, B.handR, B.elbowR, 0, -0.27, 0, pr * 0.8, 0, 0)
+  joint(bones, B.elbowR, B.shoulderR, 0, -BD.upper, 0, re, 0, wave * keep * (0.35 + 0.45 * waveT) + cross * 1.45)
+  joint(bones, B.handR, B.elbowR, 0, -BD.fore, 0, pr * 0.8, 0, 0)
   // A hat taken off rides in the right hand, crown forward, brim up at the chest.
   // (The hat's parts sit ~0.27 m up the hat bone, so the bone is pulled back by that, rotated.)
-  if (pose.hatHand > 0.5) joint(bones, B.hat, B.handR, 0, -0.07 - 0.27 * Math.cos(HAT_TILT), 0.04 - 0.27 * Math.sin(HAT_TILT), HAT_TILT, 0, 0)
+  if (pose.hatHand > 0.5) joint(bones, B.hat, B.handR, 0, -0.07 - BD.hatUp * Math.cos(HAT_TILT), 0.04 - BD.hatUp * Math.sin(HAT_TILT), HAT_TILT, 0, 0)
 
   // Legs: walk swing with knee bend on the forward swing; sitting folds them; climbing lifts.
   const bentL = 0.08 + idle * (0.06 + 0.06 * shiftS)
@@ -164,12 +167,12 @@ export function poseBones(pose, root, bones, build) {
   const thighR = sn * 0.5 * w * (1 - 0.35 * limpR) - sit * 1.5 - liftR * 1.15 + liftL * 0.25
   const kneeL = w * (0.12 + 0.75 * Math.max(0, cs)) * (1 - 0.65 * limpL) + sit * 1.5 + liftL * 1.45 + bentL * (1 - w)
   const kneeR = w * (0.12 + 0.75 * Math.max(0, -cs)) * (1 - 0.65 * limpR) + sit * 1.5 + liftR * 1.45 + bentR * (1 - w)
-  joint(bones, B.hipL, B.hips, 0.1, -0.04, 0, thighL, 0, 0.02 + sit * 0.04)
-  joint(bones, B.kneeL, B.hipL, 0, -0.43, 0, kneeL, 0, 0)
-  joint(bones, B.footL, B.kneeL, 0, -0.43, 0, -(kneeL + thighL) * 0.85 * (1 - w * 0.6), 0, 0)
-  joint(bones, B.hipR, B.hips, -0.1, -0.04, 0, thighR, 0, -0.02 - sit * 0.04)
-  joint(bones, B.kneeR, B.hipR, 0, -0.43, 0, kneeR, 0, 0)
-  joint(bones, B.footR, B.kneeR, 0, -0.43, 0, -(kneeR + thighR) * 0.85 * (1 - w * 0.6), 0, 0)
+  joint(bones, B.hipL, B.hips, BD.hipX * build, -0.04, 0, thighL, 0, 0.02 + sit * 0.04)
+  joint(bones, B.kneeL, B.hipL, 0, -BD.thigh, 0, kneeL, 0, 0)
+  joint(bones, B.footL, B.kneeL, 0, -BD.shin, 0, -(kneeL + thighL) * 0.85 * (1 - w * 0.6), 0, 0)
+  joint(bones, B.hipR, B.hips, -BD.hipX * build, -0.04, 0, thighR, 0, -0.02 - sit * 0.04)
+  joint(bones, B.kneeR, B.hipR, 0, -BD.thigh, 0, kneeR, 0, 0)
+  joint(bones, B.footR, B.kneeR, 0, -BD.shin, 0, -(kneeR + thighR) * 0.85 * (1 - w * 0.6), 0, 0)
 
   // Coat tails hang from the back of the hips, swinging with the spring and the legs.
   const tail = 0.1 + pose.tail + sit * 0.5

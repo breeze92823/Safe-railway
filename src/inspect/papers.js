@@ -3,12 +3,11 @@ import { mulberry32 } from '../textures.js'
 
 // Paper painters (canvas 2D, painted once each: a passenger's papers when they are
 // first looked at, the railway notice when a station is placed).
-//   paintStamp  - the railway's rubber stamp: colour, border and emblem
-//   paintTicket - the ticket: name, from, to, number, stamp
+//   paintTicket - the ticket: name, from, to, number
 //   paintId     - the ID paper: name, age, home town, a signature
-//   paintNotice - the platform notice: the line's stamp and its next stops
-// Oddities (torn, coffee, crease, faded, crooked, smudge) are drawn on top and never
-// change what the paper says; forgeries change the words or the stamp.
+//   paintNotice - the platform notice: the next stops and the rules of the check
+// Oddities (torn, coffee, crease, faded) are drawn on top and never change what the
+// paper says; a forged ticket carries another name than the ID.
 
 const SERIF = '"Rockwell", "Georgia", "Times New Roman", serif'
 const HAND = '"Segoe Script", "Brush Script MT", "Snell Roundhand", cursive'
@@ -36,113 +35,6 @@ function paperBase(g, w, h, rand, tint = PAPER) {
   grd.addColorStop(1, 'rgba(120, 80, 30, 0.22)')
   g.fillStyle = grd
   g.fillRect(0, 0, w, h)
-}
-
-// --- The stamp ---------------------------------------------------------------------------
-function emblem(g, kind, r) {
-  g.beginPath()
-  if (kind === 'star') {
-    for (let i = 0; i < 10; i++) {
-      const a = -Math.PI / 2 + (i * Math.PI) / 5
-      const rr = i % 2 ? r * 0.42 : r
-      g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr)
-    }
-    g.closePath()
-    g.fill()
-  } else if (kind === 'horseshoe') {
-    g.lineWidth = r * 0.32
-    g.arc(0, -r * 0.05, r * 0.62, Math.PI * 0.78, Math.PI * 2.22, false)
-    g.stroke()
-    g.fillStyle = PAPER
-    for (const a of [0.95, 1.25, 1.75, 2.05]) {
-      g.beginPath()
-      g.arc(Math.cos(Math.PI * a) * r * 0.62, -r * 0.05 + Math.sin(Math.PI * a) * r * 0.62, r * 0.06, 0, Math.PI * 2)
-      g.fill()
-    }
-  } else if (kind === 'cactus') {
-    const w = r * 0.26
-    g.roundRect(-w / 2, -r * 0.85, w, r * 1.65, w / 2)
-    g.roundRect(-r * 0.62, -r * 0.35, w * 0.9, r * 0.6, w / 2)
-    g.roundRect(r * 0.62 - w * 0.9, -r * 0.6, w * 0.9, r * 0.6, w / 2)
-    g.rect(-r * 0.62, r * 0.05, r * 0.62, w * 0.6)
-    g.rect(0, -r * 0.2, r * 0.62, w * 0.6)
-    g.fill()
-  } else {
-    // locomotive: boiler, cab, stack, cowcatcher, wheels
-    g.rect(-r * 0.75, -r * 0.2, r * 0.95, r * 0.42)
-    g.rect(r * 0.2, -r * 0.55, r * 0.5, r * 0.77)
-    g.rect(-r * 0.6, -r * 0.6, r * 0.2, r * 0.4)
-    g.moveTo(-r * 0.75, -r * 0.2)
-    g.lineTo(-r * 0.98, r * 0.32)
-    g.lineTo(-r * 0.75, r * 0.32)
-    g.fill()
-    for (const [x, rr] of [[-r * 0.45, 0.2], [0, 0.2], [r * 0.45, 0.26]]) {
-      g.beginPath()
-      g.arc(x, r * 0.42, r * rr, 0, Math.PI * 2)
-      g.fill()
-    }
-  }
-}
-
-// Draws stamp s centred at (x, y), radius r. o: { rot, faded, smudge, seed }.
-export function paintStamp(g, x, y, r, s, o = {}) {
-  const rand = mulberry32(o.seed ?? 3)
-  g.save()
-  g.translate(x, y)
-  g.rotate(o.rot ?? (rand() - 0.5) * 0.25)
-  g.globalAlpha = o.faded ? 0.42 : 0.86
-  g.strokeStyle = s.color
-  g.fillStyle = s.color
-  g.lineWidth = r * 0.09
-  g.beginPath()
-  if (s.border === 'octagon') {
-    for (let i = 0; i < 8; i++) {
-      const a = Math.PI / 8 + (i * Math.PI) / 4
-      g.lineTo(Math.cos(a) * r, Math.sin(a) * r)
-    }
-    g.closePath()
-  } else g.arc(0, 0, r, 0, Math.PI * 2)
-  g.stroke()
-  if (s.border === 'double') {
-    g.lineWidth = r * 0.045
-    g.beginPath()
-    g.arc(0, 0, r * 0.8, 0, Math.PI * 2)
-    g.stroke()
-  }
-  // Lettering round the top.
-  g.font = `700 ${Math.round(r * 0.2)}px ${SERIF}`
-  g.textAlign = 'center'
-  g.textBaseline = 'middle'
-  const word = 'IRON FRONTIER RY.'
-  const span = Math.PI * 0.95
-  for (let i = 0; i < word.length; i++) {
-    const a = -Math.PI / 2 - span / 2 + (span * (i + 0.5)) / word.length
-    g.save()
-    g.rotate(a + Math.PI / 2)
-    g.fillText(word[i], 0, -r * (s.border === 'double' ? 0.64 : 0.76))
-    g.restore()
-  }
-  g.save()
-  g.translate(0, r * 0.12)
-  emblem(g, s.emblem, r * 0.42)
-  g.restore()
-  // Ink texture: gaps where the stamp did not take.
-  g.globalCompositeOperation = 'destination-out'
-  for (let i = 0; i < 60; i++) {
-    g.globalAlpha = 0.25 + rand() * 0.5
-    g.fillRect((rand() - 0.5) * r * 2, (rand() - 0.5) * r * 2, 1 + rand() * r * 0.08, 1 + rand() * r * 0.05)
-  }
-  g.restore()
-  if (o.smudge) {
-    g.save()
-    g.globalAlpha = 0.25
-    g.fillStyle = s.color
-    g.filter = 'blur(3px)'
-    g.beginPath()
-    g.ellipse(x + r * 0.5, y + r * 0.25, r * 0.6, r * 0.3, 0.4, 0, Math.PI * 2)
-    g.fill()
-    g.restore()
-  }
 }
 
 function oddities(g, w, h, odd, rand) {
@@ -224,7 +116,7 @@ export function paintTicket(canvas, t, seed) {
     g.font = `600 17px ${SERIF}`
     g.fillStyle = 'rgba(42, 28, 16, 0.7)'
     g.fillText(label, 34, y)
-    fit(g, value, 400, 34, w - 370, HAND)
+    fit(g, value, 400, 38, w - 220, HAND)
     g.fillStyle = '#1c1430'
     g.fillText(value, 160, y + 4)
     g.strokeStyle = 'rgba(42, 28, 16, 0.4)'
@@ -234,8 +126,11 @@ export function paintTicket(canvas, t, seed) {
     g.lineTo(w - 200, y + 10)
     g.stroke()
   })
-  const crooked = t.odd.includes('crooked')
-  paintStamp(g, w - 112, h / 2 + 18, 78, t.stamp, { rot: crooked ? 0.55 : (rand() - 0.5) * 0.2, faded: t.odd.includes('faded'), smudge: t.odd.includes('smudge'), seed })
+  // A punch hole and the conductor's clip mark (decoration; the check is the name).
+  g.fillStyle = 'rgba(42, 28, 16, 0.85)'
+  g.beginPath()
+  g.arc(w - 70, 70, 12, 0, Math.PI * 2)
+  g.fill()
   oddities(g, w, h, t.odd, rand)
 }
 
@@ -296,7 +191,7 @@ export function paintId(canvas, id, seed) {
 }
 
 // --- The railway notice (platform prop) -----------------------------------------------------
-export function paintNotice(canvas, stamp, here, stops) {
+export function paintNotice(canvas, here, stops) {
   const g = canvas.getContext('2d')
   const { w, h } = INSPECTION.notice.texture
   const rand = mulberry32(11)
@@ -313,16 +208,17 @@ export function paintNotice(canvas, stamp, here, stops) {
   g.fillText('IRON FRONTIER RAILWAY', w / 2, 56)
   g.font = `600 20px ${SERIF}`
   g.fillText('NOTICE TO PASSENGERS', w / 2, 84)
-  g.font = `400 17px ${SERIF}`
-  g.fillText('Tickets must bear this stamp:', w / 2, 116)
-  paintStamp(g, w / 2, 196, 70, stamp, { rot: 0, seed: 5 })
+  g.font = `400 18px ${SERIF}`
+  g.fillText('Ask where they are headed:', w / 2, 122)
+  g.fillText('honest folk name a stop on this line.', w / 2, 146)
+  g.fillText('Ticket and ID must bear the same name.', w / 2, 186)
   g.font = `700 20px ${SERIF}`
-  g.fillText(`NEXT STOPS FROM ${here.toUpperCase()}`, w / 2, 300)
+  g.fillText(`NEXT STOPS FROM ${here.toUpperCase()}`, w / 2, 250)
   g.textAlign = 'left'
   stops.forEach((s, i) => {
-    const y = 334 + i * 28
-    g.font = `400 22px ${SERIF}`
-    g.fillText(`${i + 1}.`, w / 2 - 110, y)
-    g.fillText(s, w / 2 - 80, y)
+    const y = 292 + i * 34
+    g.font = `600 26px ${SERIF}`
+    g.fillText(`${i + 1}.`, w / 2 - 120, y)
+    g.fillText(s, w / 2 - 86, y)
   })
 }

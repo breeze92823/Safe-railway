@@ -1,64 +1,68 @@
 import { Vector3 } from 'three'
-import { INSPECTION, STATION, TRAIN } from '../config.js'
+import { CHARACTER, INSPECTION, STATION, TRAIN } from '../config.js'
 import { player } from '../player.js'
-import { inputState, releaseKeys } from '../input.js'
+import { inputState } from '../input.js'
 import { request } from '../audio/music.js'
 import { createInspectAudio, voiceRate } from '../audio/inspectAudio.js'
 import { vibrate } from '../audio/engineAudio.js'
 import { BONE } from '../passengers/look.js'
+import { FACE } from '../passengers/faces.js'
+import { createAim } from './aim.js'
 import { createArrest } from './arrest.js'
 import { createBaggage } from './baggage.js'
-import { createCloseup } from './closeup.js'
 import { createNotice } from './notice.js'
 import { paintId, paintTicket } from './papers.js'
+import { createSharpFace } from './sharpface.js'
 import { createInspectUi } from './ui.js'
 
-// Inspection (Phase 6). At a stop, the waiting passengers line up at the inspection
-// post and step up to the spot one at a time. Walk up and press E (touch: INSPECT):
-// the view eases into a close-up and the panel opens. Look at the face, the hands
-// and the boots; read the papers against the railway notice; ask where they are
-// headed; ask for the hat off; tug the beard; search the bag; check the posters.
-// Then Board, Refuse or Arrest. A departure timer (60-120 s) runs from arrival;
-// whoever is still waiting when it ends is left behind. Each decision is shown
-// at once (Arrest reveals the truth; Board and Refuse only confirm), and the station
-// report at the end tells everything: honest boarded, outlaws caught, wrong
-// arrests, outlaws let through. No money yet (Phase 9 pays in Wins/money only).
+// Inspection, aimed and hands-on. At a stop the waiting passengers line up at the
+// inspection post and step up one at a time. Walk up to the one on the spot: your
+// revolver comes out and the crosshair tells you what it is on.
+//   - Shoot the hat off (it flips away and lands on the boards): baldness, grey roots,
+//     dyed hair show. The gun only knocks hats off; aimed at a person it tips down.
+//   - Use (E / USE) what you aim at: their face (where are you headed?), the beard
+//     (a tug: a fake one slips), their hands (held out to show), the ticket in their
+//     hand (the ticket and ID: the same name?), the bag (opened on the table; aim at a
+//     thing in it and Use it to lift it out or turn it over).
+//   - Look at their boots; watch their nerves (sweat, glances at the sheriff).
+//   - Board, Refuse or Arrest (tap twice). Arrest reveals the truth; the station
+//     report at the end tells the rest. A departure timer (60-120 s) runs from arrival.
+// No money yet (Phase 9 pays in Wins/money only, never premium currency).
 
 const I = INSPECTION
-const PROMPT = 'Press <kbd>E</kbd> to inspect the passenger'
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const KIND_TEXT = { plain: 'with no disguise', beard: 'wearing a fake beard', hat: 'with a hat over a bald head', dye: 'with dyed hair', patch: 'with an eyepatch on the wrong eye', specs: 'in spectacles', gloves: 'in gloves', preacher: 'dressed as a preacher', doctor: 'dressed as a doctor', lady: 'dressed as a lady', bandana: 'behind a bandana', cane: 'with a cane and a faked limp' }
+const RANGE = 6 // m the crosshair reaches
+const SPOT_BUSY = new Set(['approach', 'cuff', 'struggle']) // an arrest still on the spot
 
 export function createInspection({ scene, camera, renderer, lighting, canvas, stations, passengers, wanted, hud, particles, quality, train }) {
   const sfx = createInspectAudio()
-  const closeup = createCloseup({ scene, camera, renderer, passengers, stations })
+  const sharp = createSharpFace({ scene, renderer })
   const baggage = createBaggage({ scene, stations, sfx })
   const arrest = createArrest({ scene, passengers, particles, sfx, quality })
-  const notice = createNotice({ scene, stations, stamp: passengers.lineStamp })
+  const notice = createNotice({ scene, stations })
+  const aim = createAim({ camera, scene, particles, sfx })
   const ui = createInspectUi({
-    face: () => view('face'),
-    hands: () => view('hands'),
-    boots: () => view('boots'),
+    fire: () => fire(),
+    use: () => use(),
+    zoom: () => ui.setZoom(aim.toggleAim()),
+    reload: () => aim.reload(),
     papers: () => papers(),
-    ask: () => ask(),
-    hat: () => hat(),
-    beard: () => beard(),
-    bag: () => bag(),
     posters: () => posters(),
     board: () => decide('board'),
     refuse: () => decide('refuse'),
     arrest: () => decide('arrest'),
-    back: () => stepBack(),
   })
-  ui.paintLineStamp(passengers.lineStamp)
 
   // --- State ---
-  const S = { on: false, p: null, view: 'face', armedT: 0, chain: false, hatAsks: 0, papersFor: null, busy: 0, fx: { hat: -1, stall: -1, beard: -1, ow: -1 }, glanceT: 2, glanceFor: 0, sweatT: 1, avertDir: 1 }
+  const S = { p: null, armedT: 0, papersFor: null, fx: { stall: -1, beard: -1, ow: -1, hands: -1, hat: -1 }, glanceT: 2, glanceFor: 0, sweatT: 1, avertDir: 1, blend: 0, warnT: 0 }
   let session = null
   const loc = { u: 0, v: 0 }
   const v3 = new Vector3()
-  let near = false
+  const o = new Vector3()
+  const d = new Vector3()
+  const c = new Vector3()
   let reportDelay = -1
 
   // --- A stop: the timer and the tally ---
@@ -78,7 +82,7 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
   })
   stations.onDepart(() => {
     if (!session) return
-    if (S.on) end(true)
+    disengage(true)
     arrest.flush()
     if (!session.reported) showReport()
   })
@@ -86,20 +90,19 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     if (session && p.st === session.st) session.tally.leftBehind++
   })
 
-  function timeUp() {
-    // Everyone still waiting misses the train.
-    if (S.on) end(true)
-    for (const p of passengers.pool) if (waiting(p)) passengers.leftBehind(p)
-    passengers.stop.boarding = 0
-    hud.banner('Time!', 'The train is due out: no more boarding here', 'bad', 2.4)
-  }
-
-  const waiting = (p) => p.alive && p.st === session?.st && p.space === 'st' && (p.state === 'boardSoon' || p.state === 'iqueue' || p.state === 'atSpot' || p.then === 'iqueue' || (p.state === 'standUp' && p.then === 'iqueue'))
+  const waiting = (p) => p.alive && p.st === session?.st && p.space === 'st' && (p.state === 'boardSoon' || p.state === 'iqueue' || p.state === 'atSpot' || p.then === 'iqueue' || (p.state === 'standUp' && p.then === 'iqueue') || (p === S.p && p.state === 'script'))
 
   function remaining() {
     let n = 0
     for (const p of passengers.pool) if (waiting(p)) n++
-    return n + (S.on ? 1 : 0)
+    return n
+  }
+
+  function timeUp() {
+    disengage(true)
+    for (const p of passengers.pool) if (waiting(p)) passengers.leftBehind(p)
+    passengers.stop.boarding = 0
+    hud.banner('Time!', 'The train is due out: no more boarding here', 'bad', 2.4)
   }
 
   function showReport() {
@@ -116,89 +119,69 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       ['Left behind', t.leftBehind, ''],
     ]
     sfx.play('stamp', null)
+    if (document.pointerLockElement) document.exitPointerLock?.()
     ui.report(`${session.st.name}: station report`, rows, session.notes, () => {})
   }
 
-  // --- Starting and ending an inspection ---
-  function start() {
-    const p = passengers.front
-    if (!p || S.on || arrestBusyOnSpot()) return
+  // --- Engaging the passenger on the spot (automatic when you stand in front of them) ---
+  function engage(p) {
     passengers.ensureDossier(p)
-    S.on = true
     S.p = p
-    S.view = 'face'
-    S.hatAsks = 0
     S.armedT = 0
-    S.fx.hat = S.fx.stall = S.fx.beard = S.fx.ow = -1
+    for (const k in S.fx) S.fx[k] = -1
     S.glanceT = 1 + Math.random() * 2
     S.avertDir = Math.random() < 0.5 ? -1 : 1
     p.focus = true
     passengers.script(p, inspectTick, true)
-    closeup.open(p, 'face')
-    releaseKeys()
-    inputState.noLock = true
-    if (document.pointerLockElement) document.exitPointerLock?.()
-    const d = p.dossier
-    ui.setChecks(d.canHat, d.canBeard, !!d.bag)
-    ui.setView('face')
+    sharp.set(p)
     ui.setArmed(false)
     ui.setWho(session ? `Passenger ${session.decided + 1} of ${session.decided + remaining()}` : 'Passenger')
     ui.show(true)
     ui.hideBubble()
-    hud.setInspect(null)
+    aim.setDrawn(true)
     request('tension', 'inspect', true)
     sfx.play('voice', headPos(p), { rate: voiceRate(p.look), gain: 0.5 })
     p.talkFor = 0.6 // "Afternoon."
   }
 
-  // Leaves the inspection view. keepScript: the passenger is handed to another script.
-  function end(abort = false) {
+  // Stop inspecting. abort: the passenger missed the train.
+  function disengage(abort = false) {
     const p = S.p
-    if (abort && p?.alive && p.state === 'script') passengers.leftBehind(p)
-    if (p) resetPose(p)
-    S.on = false
+    if (p?.alive && p.state === 'script') {
+      resetPose(p)
+      if (abort) passengers.leftBehind(p)
+      else passengers.unscript(p) // back on the spot, waiting
+    }
     S.p = null
+    sharp.set(null)
     if (baggage.isOpen) baggage.close()
-    baggage.hide()
     if (ui.papersOpen) ui.papers(false)
-    if (wanted.isOpen) wanted.close()
-    closeup.close()
     ui.show(false)
-    inputState.noLock = false
+    aim.setDrawn(false)
+    aim.setAiming(false)
+    ui.setZoom(false)
     request('tension', 'inspect', false)
   }
 
   function resetPose(p) {
     for (const k of ['present', 'hatLift', 'shake', 'nod', 'struggle', 'protest', 'cross']) p.goal[k] = 0
-    p.pose.hatHand = 0
     p.ctlYaw = null
     p.ctlPitch = 0
     p.bagOff = 0
+    p.ticketOut = 0
+    p.focus = false
   }
 
-  function stepBack() {
-    if (!S.on) return
-    const p = S.p
-    S.chain = false
-    end()
-    if (p?.alive) {
-      p.focus = false
-      passengers.unscript(p)
-    }
-  }
-
-  const arrestBusyOnSpot = () => arrest.busy && arrest.phase !== 'drag' && arrest.phase !== 'return'
-
-  // --- The passenger under inspection (script) ---
+  // --- The passenger being inspected (script) ---
   function inspectTick(p, dt) {
-    const d = p.dossier
-    // Face the inspector.
+    const dd = p.dossier
+    // Face the inspector; hold the ticket out.
     stations.toLocal(p.st, player.position.x, player.position.z, loc)
-    const toward = Math.atan2(loc.v - p.x, loc.u - p.z)
-    p.yaw += wrap(toward - p.yaw) * Math.min(1, dt * 4)
+    p.yaw += wrap(Math.atan2(loc.v - p.x, loc.u - p.z) - p.yaw) * Math.min(1, dt * 4)
     p.speed = 0
+    p.ticketOut = Math.min(1, p.ticketOut + dt * 3)
     // Nerves: glances at the sheriff, eyes off the inspector, sweat.
-    const n = d.nerves
+    const n = dd.nerves
     const sh = p.st.sheriff
     let yaw = null
     let pitch = 0
@@ -213,7 +196,7 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
         yaw = clamp(wrap(Math.atan2(sh.x - p.x, sh.z - p.z) - p.yaw), -1.1, 1.1)
       }
     }
-    if (yaw === null && n > 0.55 && S.view === 'face' && Math.sin(p.pose.tick * 0.9 + p.id) > -0.25) {
+    if (yaw === null && n > 0.55 && Math.sin(p.pose.tick * 0.9 + p.id) > -0.25) {
       yaw = S.avertDir * I.nerves.avert * n
       pitch = 0.1 * n
     }
@@ -224,21 +207,12 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       S.sweatT -= dt
       if (S.sweatT <= 0) {
         S.sweatT = I.nerves.sweatEvery[0] + Math.random() * (I.nerves.sweatEvery[1] - I.nerves.sweatEvery[0])
-        passengers.bonePos(p, BONE.head, (Math.random() - 0.5) * 0.18, 0.27, 0.13, v3)
+        passengers.bonePos(p, BONE.head, (Math.random() - 0.5) * 0.3, headCy(p) + 0.12, 0.2, v3)
         particles.emit('water', v3.x, v3.y, v3.z, 0, -0.15, 0, 0.12)
       }
     }
     // Reactions.
     const fx = S.fx
-    if (fx.hat >= 0) {
-      fx.hat += dt
-      p.goal.hatLift = fx.hat < 0.32 ? 1 : 0
-      if (fx.hat >= 0.32 && !p.pose.hatHand) {
-        p.pose.hatHand = 1
-        sfx.play('whoosh', headPos(p))
-      }
-      if (fx.hat > 1) fx.hat = -1
-    }
     if (fx.stall >= 0) {
       fx.stall += dt
       p.goal.shake = fx.stall < 1.1 ? 1 : 0
@@ -254,37 +228,183 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       p.goal.struggle = fx.ow < 0.3 ? 0.5 : 0
       if (fx.ow > 0.6) fx.ow = -1
     }
+    if (fx.hands >= 0) {
+      fx.hands += dt
+      p.goal.present = fx.hands < 4 ? 1 : 0
+      if (fx.hands > 4.5) fx.hands = -1
+    }
+    if (fx.hat >= 0) {
+      // Startled by the shot: a jump, hands up to the bare head, then a glare (or a grumble).
+      fx.hat += dt
+      p.goal.protest = fx.hat < 0.9 ? 0.7 : 0
+      p.goal.struggle = fx.hat < 0.25 ? 0.6 : 0
+      if (fx.hat > 1.2) fx.hat = -1
+    }
   }
 
-  const headPos = (p) => passengers.bonePos(p, BONE.head, 0, 0.13, 0, v3)
+  const headCy = (p) => 0.31 * p.look.headScale * CHARACTER.headBig * FACE.shapes[p.look.face.shape][1] * 0.42
+  const headPos = (p) => passengers.bonePos(p, BONE.head, 0, headCy(p), 0, v3)
 
-  // --- Checks ---
-  function view(v) {
-    if (!S.on) return
-    ui.press(v)
-    S.view = v
-    ui.setView(v)
-    closeup.view(v)
+  // --- What the crosshair is on ---
+  const hits = []
+  const itemTargets = []
+  let target = null
+  function sphere(kind, x, y, z, r, extra) {
+    c.set(x, y, z).sub(o)
+    const t = c.dot(d)
+    if (t < 0 || t > RANGE) return
+    const d2 = c.lengthSq() - t * t
+    if (d2 > r * r) return
+    hits.push({ kind, t: t - Math.sqrt(r * r - d2), ...extra })
+  }
+  function boneSphere(p, kind, bone, x, y, z, r) {
+    passengers.bonePos(p, bone, x, y, z, v3)
+    sphere(kind, v3.x, v3.y, v3.z, r * p.look.scale)
+  }
+  const LABEL = {
+    hat: ['Shoot the hat off', 'fire', null],
+    face: ['Ask where they’re headed', 'use', 'ASK'],
+    beard: ['Tug the beard', 'use', 'TUG'],
+    hands: ['Ask to see their hands', 'use', 'HANDS'],
+    ticket: ['Check the ticket and ID', 'use', 'PAPERS'],
+    bag: ['Open the bag on the table', 'use', 'BAG'],
+    body: ['Not at folks: aim for the hat', 'no', null],
+  }
+  const LOWER = new Set(['body', 'face', 'hands', 'ticket', 'beard', 'bag'])
+  function findTarget() {
+    hits.length = 0
+    target = null
     const p = S.p
-    p.goal.present = v === 'hands' ? 1 : 0
-    sfx.play('click', null)
-    if (v === 'hands') sfx.play('rummage', null, { gain: 0.5 }) // sleeves pulled back
+    if (!p?.alive) return
+    camera.getWorldPosition(o)
+    camera.getWorldDirection(d)
+    const dd = p.dossier
+    const cy = headCy(p)
+    if (p.look.hat !== 'none' && !p.hatOff) boneSphere(p, 'hat', BONE.hat, 0, (p.look.hatY ?? 0.5) + 0.04, 0, 0.21)
+    boneSphere(p, 'face', BONE.head, 0, cy - 0.04, 0.06, 0.22)
+    if (dd.canBeard) boneSphere(p, 'beard', BONE.head, 0, cy - 0.2, 0.16, 0.13)
+    boneSphere(p, 'hands', BONE.handL, 0, -0.08, 0, 0.11)
+    boneSphere(p, 'hands', BONE.handR, 0, -0.08, 0, 0.11)
+    if (p.ticketOut > 0.5) boneSphere(p, 'ticket', BONE.handL, 0, -0.13, 0.08, 0.1)
+    if (dd.bag && !p.bagOff) boneSphere(p, 'bag', BONE.handR, 0, -0.2, 0, 0.2)
+    boneSphere(p, 'body', BONE.spine, 0, 0.18, 0, 0.36)
+    boneSphere(p, 'body', BONE.hips, 0, -0.1, 0, 0.3)
+    boneSphere(p, 'body', BONE.kneeL, 0, -0.1, 0, 0.17)
+    boneSphere(p, 'body', BONE.kneeR, 0, -0.1, 0, 0.17)
+    itemTargets.length = 0
+    for (const t of baggage.targets(itemTargets)) sphere('item', t.x, t.y, t.z, t.r, t)
+    let best = null
+    let bt = Infinity
+    for (const h of hits) {
+      // Anything beats the body behind it; the hat beats the head under it; the ticket the hand
+      // holding it; things on top in the bag first.
+      const tt = h.t + (h.kind === 'body' ? 1 : 0) - (h.kind === 'hat' ? 0.15 : 0) - (h.kind === 'ticket' ? 0.08 : 0) - (h.kind === 'item' ? h.layer * 0.05 : 0)
+      if (tt < bt) {
+        bt = tt
+        best = h
+      }
+    }
+    target = best
+  }
+
+  // --- Actions ---
+  function fire() {
+    if (!S.p) return
+    findTarget()
+    const tk = target?.kind
+    if (tk && tk !== 'hat' && tk !== 'item') {
+      // Never at a person: the gun stays down.
+      aim.setLowered(true)
+      if (S.warnT <= 0) {
+        ui.toast('Not at folks! Aim for the hat', 1.2)
+        S.warnT = 1.5
+      }
+      return
+    }
+    if (tk === 'item') return // not into their luggage either
+    if (!aim.fire()) return
+    vibrate(18)
+    inputState.look.dy -= 7 // a kick of the view
+    const p = S.p
+    if (tk === 'hat') {
+      passengers.bonePos(p, BONE.hat, 0, p.look.hatY ?? 0.5, 0, v3)
+      stations.toLocal(p.st, v3.x + d.x, v3.z + d.z, loc)
+      const lu = loc.u
+      const lv = loc.v
+      stations.toLocal(p.st, v3.x, v3.z, loc)
+      passengers.shootHat(p, lu - loc.u, lv - loc.v, (q, settled) => {
+        if (settled) return
+        passengers.worldPos(q, 0, c)
+        sfx.play('thwack', c, { gain: 0.4, rate: 0.7 })
+      })
+      sfx.play('thwack', v3)
+      if (Math.random() < 0.6) sfx.play('ricochet', v3)
+      for (let i = 0; i < 6; i++) particles.emit('spark', v3.x, v3.y, v3.z, d.x * 2 + (Math.random() - 0.5) * 2, Math.random() * 2, d.z * 2 + (Math.random() - 0.5) * 2, 0.3)
+      S.fx.hat = 0
+      p.talkFor = 0.9
+      const dd = p.dossier
+      sfx.play(dd.hatRefuse ? 'grunt_huff' : 'grunt_ow', headPos(p), { rate: voiceRate(p.look) })
+      ui.bubble(null, dd.hatRefuse ? `"${pickLine(p, ['Now see here!', 'That was my good hat!', 'You had no call to do that.'])}"` : `"${pickLine(p, ['Whoa! My hat!', 'Hey, easy with that thing!', 'Land sakes!'])}"`, '')
+      return
+    }
+    // A miss: into the boards (or off into the desert).
+    const floorY = p.st.y + STATION.platform.top
+    if (d.y < -0.02) {
+      const t = (floorY - o.y) / d.y
+      if (t > 0 && t < 30) {
+        c.copy(o).addScaledVector(d, t)
+        for (let i = 0; i < 4; i++) particles.emit('spark', c.x, c.y + 0.02, c.z, (Math.random() - 0.5) * 2, 1 + Math.random() * 2, (Math.random() - 0.5) * 2, 0.3)
+        for (let i = 0; i < 3; i++) particles.emit('dust', c.x, c.y + 0.03, c.z, (Math.random() - 0.5) * 0.8, 0.5, (Math.random() - 0.5) * 0.8, 0.5)
+        if (Math.random() < 0.5) sfx.play('ricochet', c)
+      }
+    }
+  }
+
+  function use() {
+    if (!S.p) return
+    findTarget()
+    const p = S.p
+    const dd = p.dossier
+    switch (target?.kind) {
+      case 'face':
+        return say(p, `"${dd.answer}"`, dd.voice, '"Where are you headed?"')
+      case 'beard':
+        return beard()
+      case 'hands':
+        S.fx.hands = 0
+        sfx.play('rummage', null, { gain: 0.5 })
+        ui.bubble('"Let’s see your hands."', pickLine(p, ['"Sure thing."', '"Here."', '"What for?"']), '')
+        return
+      case 'ticket':
+        return papers()
+      case 'bag':
+        p.bagOff = 1
+        baggage.open(p)
+        ui.bubble('"Open your bag on the table."', pickLine(p, ['"It’s just my things."', '"Go ahead."', '"Must you?"']), '')
+        return
+      case 'item':
+        baggage.use(target.slot)
+        ui.bubble(null, target.label, '')
+        return
+      default:
+        sfx.play('click', null)
+    }
   }
 
   function papers() {
-    if (!S.on) return
-    ui.press('papers')
     const p = S.p
     if (ui.papersOpen) {
       ui.papers(false)
       sfx.play('paper_close', null)
       return
     }
+    if (!p) return
     if (S.papersFor !== p) {
       S.papersFor = p
       paintTicket(ui.papersCanvases.ticket, p.dossier.ticket, p.look.seed)
       paintId(ui.papersCanvases.id, p.dossier.id, p.look.seed)
     }
+    if (document.pointerLockElement) document.exitPointerLock?.()
     ui.papers(true)
     sfx.play('paper_open', null)
   }
@@ -295,38 +415,8 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     p.talkFor = Math.min(2.4, 0.5 + line.length * 0.035)
   }
 
-  function ask() {
-    if (!S.on) return
-    ui.press('ask')
-    const p = S.p
-    const d = p.dossier
-    say(p, `"${d.answer}"`, d.voice, '"Where are you headed?"')
-  }
-
-  function hat() {
-    if (!S.on) return
-    const p = S.p
-    const d = p.dossier
-    if (!d.canHat || p.pose.hatHand) return
-    ui.press('hat')
-    S.hatAsks++
-    if (d.hatRefuse && S.hatAsks === 1) {
-      S.fx.stall = 0
-      say(p, `"${pickLine(p, ['Ain\'t proper to bare my head, sir.', 'Rather not. Sun\'s fierce.', 'Is that... necessary?'])}"`, d.voice, '"Hat off, please."')
-      sfx.play('grunt_huff', headPos(p), { rate: voiceRate(p.look), gain: 0.6 })
-      return
-    }
-    S.fx.hat = 0
-    if (d.hatRefuse) say(p, '"...Fine."', d.voice, '"Hat off. Now."')
-    else ui.bubble('"Hat off, please."', pickLine(p, ['"Certainly."', '"Of course, sir."', '"There you go."']), '')
-  }
-
   function beard() {
-    if (!S.on) return
     const p = S.p
-    const d = p.dossier
-    if (!d.canBeard) return
-    ui.press('beard')
     vibrate(15)
     if (p.look.disguise?.kind === 'beard') {
       if (p.beardSlip > 0.5) return
@@ -334,37 +424,20 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       sfx.play('rip', headPos(p))
       sfx.play('grunt_effort', headPos(p), { rate: voiceRate(p.look) })
       S.fx.stall = 0
-      ui.bubble(null, `"${pickLine(p, ['Ah. That\'s... a new look I\'m trying.', 'Spirit gum ain\'t what it was.', 'Now see here...'])}"`, '')
+      ui.bubble(null, `"${pickLine(p, ['Ah. That’s… a new look I’m trying.', 'Spirit gum ain’t what it was.', 'Now see here…'])}"`, '')
       p.talkFor = 1.2
     } else {
       S.fx.ow = 0
       sfx.play('grunt_ow', headPos(p), { rate: voiceRate(p.look) })
-      ui.bubble(null, `"${pickLine(p, ['Ow! It\'s real, mister!', 'Hey! That\'s attached!', 'Ow! Grew it myself!'])}"`, '')
+      ui.bubble(null, `"${pickLine(p, ['Ow! It’s real, mister!', 'Hey! That’s attached!', 'Ow! Grew it myself!'])}"`, '')
       p.talkFor = 0.9
     }
   }
 
-  function bag() {
-    if (!S.on) return
-    const p = S.p
-    if (!p.dossier.bag || baggage.isOpen) return
-    ui.press('bag')
-    p.bagOff = 1
-    p.goal.present = 0
-    S.view = 'bag'
-    closeup.view('bag')
-    ui.show(false)
-    document.body.classList.add('inspecting')
-    baggage.open(p, () => {
-      if (!S.on) return
-      ui.show(true)
-      view('face')
-    })
-  }
-
   function posters() {
-    if (!S.on) return
+    if (!S.p) return
     ui.press('posters')
+    if (document.pointerLockElement) document.exitPointerLock?.()
     wanted.open()
   }
 
@@ -372,8 +445,8 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
 
   // --- Decisions ---
   function decide(kind) {
-    if (!S.on) return
     const p = S.p
+    if (!p) return
     const outlaw = !!p.look.outlaw
     if (kind === 'arrest' && S.armedT <= 0) {
       S.armedT = I.arrestConfirm
@@ -386,7 +459,16 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     const t = session?.tally
     if (session) session.decided++
     const name = p.dossier.name
-    S.chain = true
+    // Let go of the passenger first (disengage on its own would put them back in line).
+    S.p = null
+    disengage()
+    resetPose(p)
+    const hatBack = (q, at) => {
+      if (q.hatOff && at) {
+        sfx.play('whoosh', headPos(q))
+        passengers.hatOn(q) // dusted off and put back on
+      }
+    }
     if (kind === 'board') {
       if (t) outlaw ? t.letThrough++ : t.honestBoarded++
       if (outlaw && session) session.notes.push(`${p.look.outlaw.name} boarded as "${name}", ${KIND_TEXT[p.look.outlaw.kind]}.`)
@@ -394,12 +476,12 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       sfx.play('stamp', null)
       sfx.play('chime', null)
       ui.toast(`${name} boards`)
-      end()
       p.goal.nod = 1
       let tt = 0
       passengers.script(p, (q, dt) => {
         tt += dt
-        if (tt > 0.7) {
+        hatBack(q, tt > 0.35)
+        if (tt > 0.8) {
           q.goal.nod = 0
           passengers.board(q)
         }
@@ -409,7 +491,6 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       ui.stamp('REFUSED', 'meh')
       sfx.play('stamp', null)
       ui.toast(`${name} is refused`)
-      end()
       p.goal.cross = 1
       p.goal.shake = 1
       p.talkFor = 0.8
@@ -417,6 +498,7 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       let tt = 0
       passengers.script(p, (q, dt) => {
         tt += dt
+        hatBack(q, tt > 0.5)
         if (tt > 0.7) q.goal.shake = 0
         if (tt > 1.4) {
           q.goal.cross = 0
@@ -430,25 +512,6 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       ui.stamp('ARREST', 'bad')
       sfx.play('stamp', null)
       vibrate([20, 40, 30])
-      const sh = p.st?.sheriff
-      closeup.setSheriff(sh)
-      closeup.view('wide')
-      ui.show(false)
-      document.body.classList.add('inspecting')
-      S.on = false
-      S.p = null
-      if (ui.papersOpen) ui.papers(false)
-      resetPose(p)
-      p.hiHead = false
-      let done = false
-      const finish = () => {
-        if (done) return
-        done = true
-        closeup.close()
-        document.body.classList.remove('inspecting')
-        inputState.noLock = false
-        request('tension', 'inspect', false)
-      }
       arrest.arrest(p, !outlaw, voiceRate(p.look), {
         onCuffed: () => {
           if (outlaw) {
@@ -457,58 +520,52 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
             sfx.play('chime', null)
           } else hud.banner('Wrong arrest!', `${name} was an honest traveller`, 'bad', 3)
         },
-        onDragged: finish,
       })
     }
   }
 
-  // --- Keys while inspecting (before the game and the portal menu see them) ---
-  const KEYMAP = { Digit1: () => view('face'), Digit2: () => view('hands'), Digit3: () => view('boots'), KeyQ: papers, KeyW: ask, KeyE: hat, KeyR: beard, KeyT: bag, KeyG: posters, KeyB: () => decide('board'), KeyN: () => decide('refuse'), KeyM: () => decide('arrest') }
+  // --- Keys and buttons while engaged (before the game and the portal menu see them) ---
+  const KEYMAP = { KeyE: use, KeyQ: () => aim.reload(), KeyB: () => decide('board'), KeyN: () => decide('refuse'), KeyM: () => decide('arrest'), KeyG: posters }
   window.addEventListener(
     'keydown',
     (e) => {
-      if (!S.on && !closeup.active) return
-      if (wanted.isOpen) return // the poster view has its own keys
+      if (!S.p || wanted.isOpen) return
+      if (ui.papersOpen) {
+        if (e.code === 'Escape' || e.code === 'KeyE' || e.code === 'KeyQ') {
+          e.preventDefault()
+          e.stopImmediatePropagation()
+          if (!e.repeat) papers()
+        }
+        return
+      }
+      const fn = KEYMAP[e.code]
+      if (!fn) return
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (e.repeat || !S.on) return
-      if (baggage.isOpen) {
-        if (e.code === 'Escape' || e.code === 'KeyT') baggage.close()
-        return
-      }
-      if (ui.papersOpen) {
-        if (e.code === 'Escape' || e.code === 'KeyQ') papers()
-        return
-      }
-      if (e.code === 'Escape') return stepBack()
-      KEYMAP[e.code]?.()
+      if (!e.repeat) fn()
     },
     true,
   )
-  // Drag to look around the subject a little.
-  const drag = { id: -1, x: 0, y: 0 }
-  canvas.addEventListener('pointerdown', (e) => {
-    if (!S.on) return
-    drag.id = e.pointerId
-    drag.x = e.clientX
-    drag.y = e.clientY
+  // Mouse: the left button fires (with the cursor captured), the right button aims.
+  window.addEventListener('pointerdown', (e) => {
+    if (!S.p || e.pointerType !== 'mouse') return
+    if (e.button === 0 && document.pointerLockElement === canvas) fire()
+    else if (e.button === 2 && (e.target === canvas || document.pointerLockElement === canvas)) aim.setAiming(true)
   })
-  window.addEventListener('pointermove', (e) => {
-    if (!S.on || e.pointerId !== drag.id) return
-    closeup.look(-(e.clientX - drag.x) * 0.005, (e.clientY - drag.y) * 0.004)
-    drag.x = e.clientX
-    drag.y = e.clientY
+  window.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'mouse' && e.button === 2) aim.setAiming(false)
   })
-  window.addEventListener('pointerup', (e) => e.pointerId === drag.id && (drag.id = -1))
 
   // --- Per frame (after passengers.update) ---
+  let near = false
   function update(dt) {
     notice.update()
     arrest.update(dt)
     baggage.update(dt)
-    closeup.sync()
+    sharp.sync()
     ui.update(dt, I.report.seconds)
     if (S.armedT > 0 && (S.armedT -= dt) <= 0) ui.setArmed(false)
+    if (S.warnT > 0) S.warnT -= dt
 
     // Timer and tally.
     if (session && !session.reported) {
@@ -524,38 +581,50 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
         session.timeUp = true
         timeUp()
       }
-      if (left === 0 && !arrest.busy && !S.on && reportDelay < 0) reportDelay = 1.2
+      if (left === 0 && !arrest.busy && !S.p && reportDelay < 0) reportDelay = 1.2
     } else ui.timer(null)
     if (reportDelay >= 0 && (reportDelay -= dt) < 0) showReport()
 
-    // Who may be inspected, and the prompt.
+    // Who is in front of you: the passenger on the spot, while you stand within reach.
     near = false
     const st = stations.current
-    const front = passengers.front
-    if (!S.on && !player.riding && front && front.st === st && !arrestBusyOnSpot()) {
+    const front = S.p ?? passengers.front
+    if (!player.riding && front?.alive && front.st === st) {
       stations.toLocal(st, player.position.x, player.position.z, loc)
       const onPlatform = Math.abs(player.position.y - (st.y + STATION.platform.top)) < 0.6
       near = onPlatform && Math.hypot(loc.u - I.spot.u, loc.v - I.spot.v) < I.reach
     }
-    if (front && !S.on && !closeup.active) closeup.prepare(front) // sharp face painted and uploaded ahead of the tap (once per passenger)
-    const show = near && !wanted.isOpen && !ui.reportOpen
-    hud.setInspect(show ? PROMPT : null, 'INSPECT')
-    if (show && S.chain && !closeup.active) start()
-    if (!near && !S.on) S.chain = false
+    if (front && !S.p) sharp.prepare(front) // painted and uploaded ahead of time
+    const spotBusy = arrest.busy && SPOT_BUSY.has(arrest.phase)
+    const want = near && !ui.reportOpen && !spotBusy ? front : null
+    if (want !== S.p) {
+      if (S.p) disengage()
+      if (want && want.state === 'atSpot') engage(want)
+    }
+    S.blend = Math.max(0, Math.min(1, S.blend + (S.p ? dt : -dt) * 3))
+
+    // The crosshair.
+    if (S.p) {
+      findTarget()
+      const L = target ? (target.kind === 'item' ? [target.label, 'use', 'LIFT'] : LABEL[target.kind]) : null
+      ui.target(L ? L[0] : null, L ? L[1] : null, L ? L[2] : null)
+      aim.setLowered(!!target && LOWER.has(target.kind))
+      ui.setAmmo(aim.ammo, aim.reloading)
+    }
   }
 
-  // After the first-person camera: the close-up takes over the view.
-  function afterCamera(dt) {
-    closeup.update(dt, ui.inset)
+  // After the first-person camera: the revolver and the aim zoom.
+  function afterCamera(dt, yaw) {
+    const moving = Math.abs(inputState.move.x) + Math.abs(inputState.move.z) > 0.1
+    aim.update(dt, yaw, moving)
   }
 
-  // At night the close-up is lit as if by the inspector's lantern: exposure up with the dark.
+  // At night the inspection is lit as if by the inspector's lantern.
   let baseExposure = renderer.toneMappingExposure
   let setExposure = -1
   function light(night) {
-    // lighting.js sets the exposure only while day turns to night: anything not ours is the new base.
     if (renderer.toneMappingExposure !== setExposure) baseExposure = renderer.toneMappingExposure
-    const k0 = closeup.blend * night
+    const k0 = S.blend * night
     const k = k0 * k0 * (3 - 2 * k0)
     lighting?.setFill(k)
     const want = baseExposure * (1 + I.camera.nightBoost * k)
@@ -567,25 +636,31 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     update,
     afterCamera,
     light,
-    start: () => near && start(),
     get near() {
       return near
     },
-    get active() {
-      return S.on || closeup.active
+    get engaged() {
+      return !!S.p
     },
-    get inspecting() {
-      return S.on
+    get session() {
+      return session
     },
-    // Dev: put the train at the current station's stop mark, and the player at the post.
+    // Dev: put the train at the current station's stop mark.
     arriveNow() {
       const st = stations.current
       train.state.s = st.s0 + TRAIN.cab.z
       train.state.speed = 0
       return st.name
     },
-    get session() {
-      return session
+    // Dev: act from the console, and what the crosshair is on.
+    dev: {
+      fire,
+      use,
+      decide,
+      aim,
+      get target() {
+        return target?.kind ?? null
+      },
     },
     // Dev: every waiting passenger's secrets.
     dossiers() {
@@ -594,6 +669,5 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
         .map((p) => ({ name: p.dossier.name, outlaw: p.look.outlaw ? `${p.look.outlaw.name} (${p.look.outlaw.kind})` : null, state: p.state, forged: p.dossier.forged, bad: p.dossier.bad, flag: p.dossier.flag, nerves: +p.dossier.nerves.toFixed(2), answer: p.dossier.answer }))
     },
     ui,
-    closeup,
   }
 }

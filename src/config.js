@@ -269,16 +269,20 @@ export const PASSENGERS = {
   look: { range: 4.5, max: 1.1 }, // m: full rigs turn their head to the player; max yaw (rad)
   height: [0.9, 1.1], // body scale
   palette: {
+    // Warm cartoon frontier: plaid shirts, leather vests, denim, big hats.
+    shirtPlaid: ['#b8322a', '#2f5fa8', '#3f8a3a', '#c98a2a', '#7a3a8a', '#2a6a7a', '#a83a5a'],
+    vest: ['#6a4428', '#3a2a22', '#8a5a32', '#4a3a2a', '#2a2a2a', '#7a5a3a'],
+    neckerchief: ['#b8322a', '#2f5fa8', '#d8c8a0', '#3a3a3a', '#c98a2a'],
     skin: ['#f3d0aa', '#e8b48a', '#c98e62', '#a8714a', '#7d5232', '#f0c8a0'],
     hair: ['#2a1d14', '#4a2f1c', '#7a4a26', '#a8733e', '#c9a46a', '#8a8580', '#d8d2c8', '#1a1614'],
     coat: ['#4a3426', '#2f3a4a', '#5a4a35', '#3d4a35', '#6b3a2a', '#2c2a2e', '#7a6648', '#46505a', '#58402e'],
     shirt: ['#efe6d2', '#d8cfb8', '#c9d4dc', '#e8dcc0', '#b8a888'],
-    trousers: ['#3a3430', '#4a4038', '#2e3238', '#5a4c3c', '#6a5a48'],
+    trousers: ['#2e4a7a', '#3a5a8a', '#264064', '#5a4c3c', '#6a5a48', '#3a3430'], // denim first
     dress: ['#6a2f3a', '#2f4a6a', '#5a6a3a', '#7a5a3a', '#4a3a5a', '#8a6a5a', '#3a5a5a'],
-    hat: ['#2a2420', '#4a3424', '#6a5038', '#8a7258', '#1c1a1a', '#c9b48a'],
+    hat: ['#5a3a24', '#7a5232', '#a8824a', '#c9a46a', '#3a2a20', '#2a2420', '#d8b878'],
     tie: ['#8a2a22', '#2a3a6a', '#1c1a1a', '#6a5a2a', '#d8c8a8'],
     bag: ['#6a4428', '#4a3020', '#7a5a3a', '#5a2a22', '#3a4a5a'],
-    boot: ['#2a1c14', '#3a2618', '#1a1410'],
+    boot: ['#7a4a26', '#5a3418', '#3a2618', '#8a5a32'],
   },
   talk: { every: [5, 14], time: [1.1, 2.6], greet: 2.6, greetGap: 9 }, // s: idle chatter now and then; full rigs greet a player who comes within greet m (then wait greetGap s)
 }
@@ -289,6 +293,9 @@ export const PASSENGERS = {
 // Sides are the character's own: L = their left.
 export const CHARACTER = {
   atlas: { cols: 8, cell: 128 }, // face atlas: one cell per pooled passenger (rows = PASSENGERS.max / cols)
+  // Body proportions (rig.js bone lengths, m at scale 1): short and sturdy under a big head.
+  body: { hipY: 0.62, seat: 0.55, neck: 0.4, headY: 0.05, shoulderY: 0.39, shoulderX: 0.27, upper: 0.23, fore: 0.2, hipX: 0.11, thigh: 0.3, shin: 0.29, hatUp: 0.5, stride: 0.44 },
+  headBig: 1.85, // head size over the old proportions (cartoon puppets)
   hair: [['#1a1614', 'black'], ['#2a1d14', 'dark'], ['#4a2f1c', 'brown'], ['#7a4a26', 'chestnut'], ['#a8733e', 'sandy'], ['#c9a46a', 'fair'], ['#9c4422', 'red']],
   grey: [['#8a8580', 'grey'], ['#b0aaa2', 'grey'], ['#dcd6cc', 'white']],
   parts: { shapes: 4, eyes: 4, brows: 5, noses: 4, mouths: 5, ears: 3 }, // variants of each face part
@@ -314,6 +321,8 @@ export const CHARACTER = {
     heavyBoot: '#3a2a1a',
     sole: '#141010',
     paper: '#efe2c0',
+    belt: '#2a1c14',
+    hatBand: '#3a2416',
   },
 }
 
@@ -370,7 +379,7 @@ export const INSPECTION = {
   spot: { u: -15.6, v: 3.15 }, // where the passenger under inspection stands
   queue: { v: 4.05, gap: 0.8 }, // slots behind the spot: first one step back, then along -u
   reach: 2.6, // m from the spot the inspector can start an inspection
-  table: { u: -17.25, v: 3.3, w: 1.1, d: 0.62, h: 0.82 },
+  table: { u: -17.5, v: 3.3, w: 1.5, d: 0.66, h: 0.82 },
   sheriff: { u: -14.0, v: 3.7 },
   notice: { u: -6.7, v: 5.0, width: 1.3, height: 1.15, y: 1.05, texture: { w: 512, h: 456 } }, // the railway notice (stamp + next stops)
   timer: { base: 60, per: 6, max: 120, warn: 10 }, // s: departure timer = base + per x passenger, capped
@@ -383,28 +392,27 @@ export const INSPECTION = {
   },
   homes: ['Saint Agnes', 'Briar Creek', 'Fort Dunmore', 'Marlow', 'New Hope', 'Pine Ridge', 'Cedar Hollow', 'Bramble Ford'],
   offLine: ['Silver Falls', 'Bitter Springs', 'Eagle Pass', 'Hangman Bluff', 'Cold Water', 'Painted Rock', 'Buzzard Roost', 'Frenchman Flat'],
-  // The railway's stamp is one of each; a forged stamp gets one of them wrong.
-  stamp: {
-    colors: [['#a8281e', 'red'], ['#24489a', 'blue'], ['#2a7034', 'green'], ['#6a2a78', 'purple']],
-    emblems: ['locomotive', 'star', 'horseshoe', 'cactus'],
-    borders: ['circle', 'double', 'octagon'],
-  },
   // Outlaw evidence beyond the disguise tell (each rolled on its own).
   outlaw: { forged: 0.4, realName: 0.1, badAnswer: 0.4, bagFlag: 0.55, bag: 0.55, maxExtra: 2, nerves: [0.55, 1] },
   // Honest passengers: harmless oddities on the papers, jittery nerves, a lawful pistol.
   honest: { oddity: 0.4, jittery: 0.15, nerves: [0, 0.35], pistol: 0.18 },
-  camera: {
-    ease: 0.35, // s into and out of the close-up
-    fov: 34, // degrees (vertical; portrait widens to keep the width)
-    frame: { face: [0.66, 0.56], hands: [0.46, 0.56], boots: [0.7, 0.7], bag: [0.8, 0.75] }, // m of subject that must fit: [height, width]
-    lift: { face: 0.0, hands: 0.3, boots: 0.55, bag: 0.95 }, // camera height above the subject (m, scaled by distance)
-    drag: 0.28, // rad of free look around the subject
-    nightBoost: 0.5, // extra exposure on a night close-up (x 1 + this), with LIGHT_FILL: the inspector's lantern
-  },
+  camera: { nightBoost: 0.5 }, // extra exposure while inspecting at night (x 1 + this), with LIGHT_FILL: the inspector's lantern
   hiFace: 512, // px of the inspected passenger's own face texture
   arrestConfirm: 2, // s: Arrest needs a second tap within this
   nerves: { glance: [2.5, 5], glanceFor: 0.7, avert: 0.35, sweat: 0.62, sweatEvery: [0.6, 1.4] },
   report: { seconds: 14 }, // the station report card closes itself after this
+}
+
+// The inspector's revolver (inspect/aim.js): held in first person at the inspection spot.
+export const GUN = {
+  rounds: 6,
+  hip: [0.17, -0.2, -0.42], // camera space: held low and right
+  aim: [0.0, -0.15, -0.36], // aimed: centred under the crosshair, low enough to keep the chin in view
+  zoom: 1.6, // view narrows this much aiming in
+  drawTime: 0.25, // s
+  reloadTime: 1.25, // s (a spin and six clicks)
+  flash: 0.055, // s of muzzle flash
+  hand: { skin: '#f0c49a', sleeve: '#8a3a2a' },
 }
 
 // The arrest: cuffs, a short struggle, then the sheriff drags them off into the station.
@@ -530,6 +538,11 @@ export const AUDIO = {
     tick: { max: 1, cooldown: 0.5, gain: 0.35, pitch: 0.02, bus: 'interface' },
     scuffle: { max: 2, cooldown: 0.12, gain: 0.55, pitch: 0.12 },
     voice: { max: 1, cooldown: 0.15, gain: 0.7, pitch: 0.06, bus: 'voice', priority: 1 }, // answers: syllable babble
+    gunshot: { max: 4, cooldown: 0.08, gain: 0.95, pitch: 0.05 }, // at most 4 at once (quality bar)
+    ricochet: { max: 2, cooldown: 0.1, gain: 0.5, pitch: 0.12 },
+    thwack: { max: 2, cooldown: 0.1, gain: 0.7, pitch: 0.1 },
+    spin: { max: 1, cooldown: 0.5, gain: 0.5, pitch: 0.04 },
+    dryfire: { max: 1, cooldown: 0.12, gain: 0.6, pitch: 0.05 },
     grunt: { max: 2, cooldown: 0.18, gain: 0.75, pitch: 0.08, bus: 'voice', priority: 1 }, // struggle, protest, ow, huff
   },
   // Cab loops (gain 0 when idle): positioned at the engine.

@@ -107,10 +107,10 @@ export function paintFace(g, x0, y0, S, c) {
   g.lineJoin = 'round'
 
   // Cheeks: a little warmth; freckles; age spots.
-  g.fillStyle = 'rgba(200, 90, 70, 0.10)'
+  g.fillStyle = 'rgba(214, 92, 70, 0.22)' // rosy cartoon cheeks
   for (const s of [-1, 1]) {
     g.beginPath()
-    g.ellipse(X(s * 0.27), Y(-0.12), 0.09 * k, 0.06 * k, 0, 0, Math.PI * 2)
+    g.ellipse(X(s * 0.29), Y(-0.13), 0.11 * k, 0.075 * k, 0, 0, Math.PI * 2)
     g.fill()
   }
   if (f.freckles) {
@@ -168,21 +168,14 @@ export function paintFace(g, x0, y0, S, c) {
     }
   }
 
-  // Brows (the TRUE colour unless dyed with the hair).
-  const bv = FACE.brows[f.brows]
-  g.strokeStyle = c.browColor
-  g.lineWidth = bv[2] * k
-  for (const s of [-1, 1]) line(g, [s * 0.1, FACE.browY + bv[3], s * 0.22, FACE.browY + bv[0], s * 0.35, FACE.browY + bv[1]], X, Y)
-  // A touch darker than the hair (as brows are), so even fair brows read against the skin.
-  g.strokeStyle = 'rgba(40, 22, 12, 0.28)'
-  g.lineWidth = bv[2] * k * 0.6
-  for (const s of [-1, 1]) line(g, [s * 0.1, FACE.browY + bv[3], s * 0.22, FACE.browY + bv[0], s * 0.35, FACE.browY + bv[1]], X, Y)
-
-  // Lids over the 3D eyes.
-  g.strokeStyle = c.female ? 'rgba(20, 12, 10, 0.85)' : 'rgba(60, 32, 22, 0.6)'
-  g.lineWidth = (f.eyes === 2 ? 0.045 : c.female ? 0.03 : 0.022) * k
-  const ey = FACE.eyeY + (f.eyes === 1 ? 0.07 : f.eyes === 2 ? 0.075 : 0.105)
-  for (const s of [-1, 1]) line(g, [s * (FACE.eyeX - 0.13), ey - 0.03, s * FACE.eyeX, ey + 0.035, s * (FACE.eyeX + 0.14), ey - 0.02], X, Y)
+  // Brows and lids are 3D now (look.js: thick brow blocks, heavy skin lids); a soft
+  // shadow under each lid keeps the sleepy look at a distance.
+  g.fillStyle = 'rgba(90, 40, 30, 0.18)'
+  for (const s of [-1, 1]) {
+    g.beginPath()
+    g.ellipse(X(s * FACE.eyeX), Y(FACE.eyeY + 0.02), 0.13 * k, 0.06 * k, 0, 0, Math.PI * 2)
+    g.fill()
+  }
 
   // Nose shading and nostrils.
   g.fillStyle = 'rgba(70, 30, 20, 0.45)'

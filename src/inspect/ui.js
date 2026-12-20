@@ -1,13 +1,17 @@
 import './inspect.css'
-import { IDCARD, TICKET, paintStamp } from './papers.js'
+import { IDCARD, TICKET } from './papers.js'
 
-// The inspection interface (DOM): a panel of large buttons (bottom in portrait,
-// right column in landscape; every one at least 44 px, keys shown on desktop), a
-// speech bubble for answers, the papers view, a stamp that slams down on each
-// decision, a toast, the departure timer chip and the station report card.
-// Text and classes are only touched when they change.
+// The inspection interface (DOM), shown while a passenger stands on the inspection
+// spot in front of you (body.engaged):
+//   - a crosshair with what it is on ("Shoot the hat off", "Ask where they're headed")
+//   - the decision bar at the top: Board / Refuse / Arrest (tap twice) / Posters
+//   - touch: FIRE, USE (labelled with what it will do), ZOOM and RELOAD by the right
+//     thumb (in place of jump / run / duck); desktop: the keys on the bar and a hint
+//   - six chambers, a speech bubble, the papers (ticket and ID side by side), a stamp
+//     that slams down on each decision, a toast, the departure timer and the report.
+// Tap targets are 44 px or more; text and classes are only touched when they change.
 
-const KEYS = { face: '1', hands: '2', boots: '3', papers: 'Q', ask: 'W', hat: 'E', beard: 'R', bag: 'T', posters: 'G', board: 'B', refuse: 'N', arrest: 'M' }
+const KEYS = { board: 'B', refuse: 'N', arrest: 'M', posters: 'G' }
 
 function el(tag, cls, parent, html) {
   const e = document.createElement(tag)
@@ -16,60 +20,55 @@ function el(tag, cls, parent, html) {
   parent?.appendChild(e)
   return e
 }
+function button(parent, cls, html, fn) {
+  const b = el('button', `insp-btn ${cls}`, parent, html)
+  b.type = 'button'
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    fn?.()
+  })
+  return b
+}
 
 export function createInspectUi(actions) {
   const root = el('div', 'insp hidden', document.body)
-  const who = el('div', 'insp-who', root)
+  // Crosshair and what it is on.
+  const cross = el('div', 'aim-cross', root)
+  const label = el('div', 'aim-label hidden', root)
+  // Decision bar.
+  const bar = el('div', 'insp-bar', root)
+  const who = el('div', 'insp-who', bar)
+  const row = el('div', 'insp-row', bar)
+  const buttons = {}
+  for (const [key, text, cls] of [['board', 'Board', 'good'], ['refuse', 'Refuse', 'meh'], ['arrest', 'Arrest', 'bad'], ['posters', 'Posters', 'posters']]) {
+    buttons[key] = button(row, cls, `<span class="lbl">${text}</span><kbd>${KEYS[key]}</kbd>`, () => actions[key]?.())
+  }
+  // Touch pad by the right thumb.
+  const pad = el('div', 'insp-pad', root)
+  const fire = button(pad, 'pad fire', 'FIRE', () => actions.fire?.())
+  const use = button(pad, 'pad use', 'USE', () => actions.use?.())
+  const zoom = button(pad, 'pad zoom', 'ZOOM', () => actions.zoom?.())
+  const reload = button(pad, 'pad reload', '&#10227;', () => actions.reload?.())
+  reload.setAttribute('aria-label', 'Reload')
+  // Ammo and the desktop hint.
+  const ammo = el('div', 'insp-ammo', root)
+  const chambers = Array.from({ length: 6 }, () => el('span', 'ch on', ammo))
+  el('div', 'insp-hint', root, '<kbd>Right mouse</kbd> aim &nbsp;<kbd>Click</kbd> shoot the hat &nbsp;<kbd>E</kbd> use &nbsp;<kbd>Q</kbd> reload')
+  // Speech bubble.
   const bubble = el('div', 'insp-bubble hidden', root, '<div class="q"></div><div class="a"></div><div class="v"></div>')
-  bubble.addEventListener('click', () => bubble.classList.add('hidden')) // tap to clear the view
-  let bubbleT = 0
+  bubble.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    bubble.classList.add('hidden')
+  })
   const bq = bubble.querySelector('.q')
   const ba = bubble.querySelector('.a')
   const bv = bubble.querySelector('.v')
-  const panel = el('div', 'insp-panel', root)
-  const buttons = {}
-  const btn = (row, key, label, cls = '') => {
-    const b = el('button', `insp-btn ${cls}`, row, `<span class="lbl">${label}</span><kbd>${KEYS[key]}</kbd>`)
-    b.type = 'button'
-    b.addEventListener('click', (e) => {
-      e.preventDefault()
-      actions[key]?.()
-    })
-    buttons[key] = b
-    return b
-  }
-  const views = el('div', 'insp-row views', panel)
-  // Step back (Esc) leads the first row: never in the top-left corner (Boxity's toolbar is there).
-  const back = el('button', 'insp-btn insp-back', views, '&#10005;')
-  back.type = 'button'
-  back.setAttribute('aria-label', 'Step back')
-  back.title = 'Step back (Esc)'
-  btn(views, 'face', 'Face', 'view')
-  btn(views, 'hands', 'Hands', 'view')
-  btn(views, 'boots', 'Boots', 'view')
-  btn(views, 'posters', 'Posters', 'posters')
-  const checks = el('div', 'insp-row checks', panel)
-  btn(checks, 'papers', 'Papers')
-  btn(checks, 'ask', 'Ask')
-  btn(checks, 'hat', 'Hat off')
-  btn(checks, 'beard', 'Tug beard')
-  btn(checks, 'bag', 'Bag')
-  const decide = el('div', 'insp-row decide', panel)
-  btn(decide, 'board', 'Board', 'good')
-  btn(decide, 'refuse', 'Refuse', 'meh')
-  btn(decide, 'arrest', 'Arrest', 'bad')
-  back.addEventListener('click', (e) => {
-    e.preventDefault()
-    actions.back?.()
-  })
+  let bubbleT = 0
 
   // --- Papers ---
   const papers = el('div', 'insp-papers hidden', document.body)
-  const pHead = el('div', 'insp-papers-head', papers, '<span>Papers</span>')
-  const lineChip = el('div', 'insp-line', pHead, '<span>Line stamp</span>')
-  const lineCv = el('canvas', '', lineChip)
-  lineCv.width = 120
-  lineCv.height = 120
+  const pHead = el('div', 'insp-papers-head', papers, '<span>Ticket and ID: the same name?</span>')
   const pClose = el('button', 'insp-btn insp-papers-close', pHead, 'Done')
   pClose.type = 'button'
   const pTrack = el('div', 'insp-papers-track', papers)
@@ -97,50 +96,51 @@ export function createInspectUi(actions) {
   let reportT = 0
   let reportOpen = false
 
-  const last = { show: null, timer: null, warn: null, n: null, who: null, hat: null, beard: null, bag: null, view: null, armed: null }
-  const inset = { bottom: 0, right: 0 }
-  function measure() {
-    if (root.classList.contains('hidden')) {
-      inset.bottom = inset.right = 0
-      return
-    }
-    const r = panel.getBoundingClientRect()
-    const landscape = window.innerWidth > window.innerHeight
-    inset.right = landscape ? Math.max(0, window.innerWidth - r.left) : 0
-    inset.bottom = landscape ? 0 : Math.max(0, window.innerHeight - r.top)
-  }
-  window.addEventListener('resize', () => requestAnimationFrame(measure))
+  const last = { show: null, timer: null, warn: null, n: null, who: null, label: null, hot: null, use: null, armed: null, ammo: -1, zoom: null }
 
   return {
     show(on) {
       if (last.show === on) return
       last.show = on
       root.classList.toggle('hidden', !on)
-      document.body.classList.toggle('inspecting', on)
-      if (on) requestAnimationFrame(measure)
-      else {
-        inset.bottom = inset.right = 0
-        bubble.classList.add('hidden')
-      }
-    },
-    get inset() {
-      return inset
+      document.body.classList.toggle('engaged', on)
+      if (!on) bubble.classList.add('hidden')
     },
     setWho(text) {
       if (last.who === text) return
       last.who = text
       who.textContent = text
     },
-    // Which checks this passenger allows.
-    setChecks(hat, beard, bag) {
-      if (last.hat !== hat) buttons.hat.classList.toggle('hidden', !(last.hat = hat))
-      if (last.beard !== beard) buttons.beard.classList.toggle('hidden', !(last.beard = beard))
-      if (last.bag !== bag) buttons.bag.classList.toggle('hidden', !(last.bag = bag))
+    // What the crosshair is on: text (null: nothing), kind 'fire' | 'use' | 'no'; the USE button's word.
+    target(text, kind, useWord) {
+      const key = text ? `${kind}:${text}` : null
+      if (last.label !== key) {
+        last.label = key
+        label.classList.toggle('hidden', !text)
+        if (text) {
+          label.textContent = text
+          label.className = `aim-label ${kind}`
+        }
+        cross.className = `aim-cross ${text ? kind : ''}`
+      }
+      const u = useWord ?? 'USE'
+      if (last.use !== u) {
+        last.use = u
+        use.textContent = u
+        use.classList.toggle('live', u !== 'USE')
+      }
+      const hot = kind === 'fire'
+      if (last.hot !== hot) fire.classList.toggle('live', (last.hot = hot))
     },
-    setView(v) {
-      if (last.view === v) return
-      last.view = v
-      for (const k of ['face', 'hands', 'boots']) buttons[k].classList.toggle('on', k === v)
+    setAmmo(n, reloading) {
+      const k = reloading ? -1 : n
+      if (last.ammo === k) return
+      last.ammo = k
+      chambers.forEach((c, i) => c.classList.toggle('on', !reloading && i < n))
+      ammo.classList.toggle('reloading', reloading)
+    },
+    setZoom(on) {
+      if (last.zoom !== on) zoom.classList.toggle('on', (last.zoom = on))
     },
     // Arrest armed (second tap confirms).
     setArmed(on) {
@@ -167,19 +167,10 @@ export function createInspectUi(actions) {
       bv.textContent = v ?? ''
       bv.classList.toggle('hidden', !v)
     },
-    bubbleText(a) {
-      ba.textContent = a
-    },
     hideBubble() {
       bubble.classList.add('hidden')
     },
-    // Papers view (canvases painted by the caller through these).
     papersCanvases: { ticket, id: idCard },
-    paintLineStamp(s) {
-      const g = lineCv.getContext('2d')
-      g.clearRect(0, 0, 120, 120)
-      paintStamp(g, 60, 60, 52, s, { rot: 0, seed: 5 })
-    },
     papers(open) {
       papers.classList.toggle('hidden', !open)
       if (open) {
@@ -191,7 +182,6 @@ export function createInspectUi(actions) {
     get papersOpen() {
       return !papers.classList.contains('hidden')
     },
-    // Decision stamp: kind 'good' | 'meh' | 'bad'.
     stamp(text, kind) {
       stamp.className = `insp-stamp ${kind}`
       stamp.textContent = text
@@ -209,7 +199,6 @@ export function createInspectUi(actions) {
       toast.classList.remove('hidden')
       toastT = seconds
     },
-    // Departure timer: seconds left (null hides), people still to inspect.
     timer(s, n, warn) {
       const on = s !== null
       if (last.timer !== (on ? Math.ceil(s) : null)) {
@@ -227,7 +216,7 @@ export function createInspectUi(actions) {
       if (last.warn !== warn) timer.classList.toggle('warn', (last.warn = warn))
     },
     report(title, rows, notes, onClose) {
-      report.innerHTML = `<div class="card"><div class="rt">${title}</div><div class="rows">${rows.map(([label, n, kind]) => `<div class="row ${kind}"><span>${label}</span><b>${n}</b></div>`).join('')}</div>${notes.length ? `<div class="notes">${notes.map((n) => `<div>${n}</div>`).join('')}</div>` : ''}<button type="button" class="insp-btn ok">OK</button></div>`
+      report.innerHTML = `<div class="card"><div class="rt">${title}</div><div class="rows">${rows.map(([lab, n, kind]) => `<div class="row ${kind}"><span>${lab}</span><b>${n}</b></div>`).join('')}</div>${notes.length ? `<div class="notes">${notes.map((n) => `<div>${n}</div>`).join('')}</div>` : ''}<button type="button" class="insp-btn ok">OK</button></div>`
       report.classList.remove('hidden')
       reportOpen = true
       reportT = 0
@@ -247,8 +236,8 @@ export function createInspectUi(actions) {
     },
     update(dt, reportSeconds) {
       if (toastT > 0 && (toastT -= dt) <= 0) toast.classList.add('hidden')
-      if (bubbleT > 0 && (bubbleT -= dt) <= 0) bubble.classList.add('hidden')
       if (stampT > 0 && (stampT -= dt) <= 0) stamp.classList.add('hidden')
+      if (bubbleT > 0 && (bubbleT -= dt) <= 0) bubble.classList.add('hidden')
       if (reportOpen && (reportT += dt) > reportSeconds) this.closeReport()
     },
   }

@@ -5,30 +5,11 @@ import { INSPECTION, OUTLAWS, STATION } from '../config.js'
 // outlaw a bag): ticket and ID papers, the answer to "Where are you headed?" and the
 // voice it is said in, the bag's contents, how hard they sweat, whether they will
 // take their hat off. Honest passengers carry harmless oddities (a torn corner, a
-// coffee ring, a crooked but true stamp); outlaws may carry forged papers, name a
+// coffee ring, a crease); outlaws may carry a ticket in another name, name a
 // town off the line, or pack a red flag. None of it is ever all there at once.
 
 const I = INSPECTION
 const pick = (rand, list) => list[Math.floor(rand() * list.length)]
-
-// The railway's stamp: one colour, emblem and border for the whole line.
-export function makeLineStamp(rand) {
-  const [color, colorName] = pick(rand, I.stamp.colors)
-  return { color, colorName, emblem: pick(rand, I.stamp.emblems), border: pick(rand, I.stamp.borders) }
-}
-
-// A forged stamp: exactly one thing wrong.
-function forgeStamp(rand, s) {
-  const out = { ...s }
-  const r = rand()
-  if (r < 0.34) {
-    const [c, n] = pick(rand, I.stamp.colors.filter(([c]) => c !== s.color))
-    out.color = c
-    out.colorName = n
-  } else if (r < 0.67) out.emblem = pick(rand, I.stamp.emblems.filter((e) => e !== s.emblem))
-  else out.border = pick(rand, I.stamp.borders.filter((b) => b !== s.border))
-  return out
-}
 
 // The next stops after station st (the notice board lists these).
 export function lineStops(st) {
@@ -78,7 +59,7 @@ function misName(rand, name) {
   return `${first} ${last}e`
 }
 
-const ODDITIES = ['torn', 'coffee', 'crease', 'faded', 'crooked', 'smudge']
+const ODDITIES = ['torn', 'coffee', 'crease', 'faded']
 function oddities(rand, chance) {
   const out = []
   if (rand() < chance) out.push(pick(rand, ODDITIES))
@@ -124,7 +105,7 @@ function packBag(rand, look, name, outlaw, flag) {
   return items
 }
 
-// The dossier. line: { stamp, stops, here }.
+// The dossier. line: { stops, here }.
 export function makeDossier(rand, look, line) {
   const O = I.outlaw
   const outlaw = !!look.outlaw
@@ -136,7 +117,7 @@ export function makeDossier(rand, look, line) {
     voice: null,
     answer: '',
     bad: null, // dev: why an outlaw's answer is wrong
-    forged: null, // dev: 'name' | 'stamp' | 'realName'
+    forged: null, // dev: 'name' (ticket and ID differ) | 'realName' (their own, the poster's)
     bag: null,
     flag: null,
     nerves: 0,
@@ -181,18 +162,12 @@ export function makeDossier(rand, look, line) {
   d.answer = say(rand, d.voice, line1)
   // Papers.
   let ticketName = d.name
-  let stamp = line.stamp
   if (!d.forged && roll(O.forged)) {
-    if (rand() < 0.5) {
-      ticketName = misName(rand, d.name)
-      d.forged = 'name'
-    } else {
-      stamp = forgeStamp(rand, line.stamp)
-      d.forged = 'stamp'
-    }
+    ticketName = misName(rand, d.name)
+    d.forged = 'name'
   }
   const chance = outlaw ? I.honest.oddity * 0.5 : I.honest.oddity
-  d.ticket = { name: ticketName, from: line.here, to: ticketTo, stamp, odd: oddities(rand, chance), no: 1000 + Math.floor(rand() * 8999) }
+  d.ticket = { name: ticketName, from: line.here, to: ticketTo, odd: oddities(rand, chance), no: 1000 + Math.floor(rand() * 8999) }
   d.id = { name: d.name, age: Math.round(21 + look.face.age * 48 + rand() * 4), home: pick(rand, I.homes), odd: oddities(rand, chance * 0.7), female }
   // Bag: outlaws often carry one (dressed before this is read).
   if (outlaw && look.bag === 'none' && !(look.items.cane === 'R') && rand() < O.bag) look.bag = look.female ? 'carpet' : rand() < 0.5 ? 'case' : 'carpet'

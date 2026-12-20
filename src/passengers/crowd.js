@@ -13,19 +13,20 @@ import { SLOTS, TYPES } from './look.js'
 // the instance buffers by the passengers' update.
 
 const ZERO = new Float32Array(16)
+const CHECK = 9 // pattern checks per metre
 
 export function createCrowd(scene, max) {
   // Shapes per quality: Low uses coarser spheres and cylinders (most of the crowd's triangles).
   const sets = {
     high: {
       box: new BoxGeometry(1, 1, 1),
-      head: new SphereGeometry(0.5, 13, 9), // the face is painted, so the head needs few rings
-      ball: new SphereGeometry(0.5, 8, 4),
+      head: new SphereGeometry(0.5, 15, 10), // big round heads: the face is painted, a few more rings than before
+      ball: new SphereGeometry(0.5, 7, 4), // up to 22 a passenger (eyes, lids, nose, mittens, toes): kept coarse
       cyl: new CylinderGeometry(0.42, 0.5, 1, 10),
       cone: new CylinderGeometry(0.24, 0.5, 1, 12, 1),
     },
     low: {
-      head: new SphereGeometry(0.5, 10, 7),
+      head: new SphereGeometry(0.5, 11, 8),
       ball: new SphereGeometry(0.5, 5, 3),
       cyl: new CylinderGeometry(0.42, 0.5, 1, 7),
       cone: new CylinderGeometry(0.24, 0.5, 1, 8, 1),
@@ -35,6 +36,42 @@ export function createCrowd(scene, max) {
   const geos = sets.high
   let quality = 'high'
   const material = new MeshStandardMaterial({ roughness: 0.82, metalness: 0 })
+  // Cloth patterns (plaid, gingham) drawn in the shader from a per-instance `pattern`:
+  // stripes in metres of the part's own size, so a sleeve and a shirt front match.
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', 'attribute float pattern;\nvarying float vPat;\nvarying vec2 vPc;\n#include <common>')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vPat = pattern;
+vec3 sc = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+vec3 pp = position * sc;
+vec3 an = abs(normal);
+vPc = an.z > 0.5 ? pp.xy : (an.x > 0.5 ? pp.zy : pp.xz);`,
+      )
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', 'varying float vPat;\nvarying vec2 vPc;\n#include <common>')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+if (vPat > 0.5) {
+  vec2 q = vPc * ${CHECK.toFixed(1)};
+  float a = step(0.5, fract(q.x * 0.5));
+  float b = step(0.5, fract(q.y * 0.5));
+  if (vPat < 1.5) {
+    // Plaid: dark bands crossing, thin pale threads.
+    diffuseColor.rgb *= 1.0 - 0.34 * (a + b) * 0.5 - 0.12 * a * b;
+    float l = max(step(0.9, fract(q.x * 1.5)), step(0.9, fract(q.y * 1.5)));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.88, 0.8), 0.22 * l);
+  } else {
+    // Gingham: white squares, colour stripes, dark crossings.
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95), 0.6 * (1.0 - a) * (1.0 - b));
+    diffuseColor.rgb *= 1.0 - 0.18 * a * b;
+  }
+}`,
+      )
+  }
   const faces = createFaceAtlas(max)
   const headMaterial = new MeshStandardMaterial({ roughness: 0.78, metalness: 0 })
   const faceUniforms = { faceMap: { value: faces.texture }, cellSize: { value: new Vector2(...faces.cellSize) } }
@@ -50,6 +87,15 @@ export function createCrowd(scene, max) {
         '#include <color_fragment>\n{\n  vec4 face = texture2D(faceMap, vFaceUv);\n  float m = smoothstep(0.02, 0.3, vFront);\n  diffuseColor.rgb = diffuseColor.rgb * (1.0 - face.a * m) + face.rgb * m;\n}',
       )
   }
+  const patterns = {
+    box: new InstancedBufferAttribute(new Float32Array(max * SLOTS.box), 1),
+    ball: new InstancedBufferAttribute(new Float32Array(max * SLOTS.ball), 1),
+  }
+  sets.high.box.setAttribute('pattern', patterns.box)
+  sets.high.ball.setAttribute('pattern', patterns.ball)
+  sets.low.ball.setAttribute('pattern', patterns.ball)
+  // The other shapes share the material: a zero pattern attribute each.
+  for (const t of ['cyl', 'cone']) for (const q of ['high', 'low']) sets[q][t].setAttribute('pattern', new InstancedBufferAttribute(new Float32Array(max * SLOTS[t]), 1))
   const faceCell = new InstancedBufferAttribute(faces.cells, 2) // one head per passenger: instance i = cell i
   sets.high.head.setAttribute('faceCell', faceCell)
   sets.low.head.setAttribute('faceCell', faceCell)
@@ -97,10 +143,14 @@ export function createCrowd(scene, max) {
         const a = arrays[t]
         for (let k = 0; k < SLOTS[t]; k++) a.set(ZERO, (i * SLOTS[t] + k) * 16)
       }
+      for (const t of ['box', 'ball']) patterns[t].array.fill(0, i * SLOTS[t], (i + 1) * SLOTS[t])
       for (const p of parts) {
         p.slot = i * SLOTS[p.type] + next[p.type]++
         meshes[p.type].setColorAt(p.slot, col.set(p.color))
+        if (patterns[p.type]) patterns[p.type].array[p.slot] = p.pat ?? 0
       }
+      patterns.box.needsUpdate = true
+      patterns.ball.needsUpdate = true
       for (const t of TYPES) {
         meshes[t].instanceColor.needsUpdate = true
         meshes[t].instanceMatrix.needsUpdate = true

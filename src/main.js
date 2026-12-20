@@ -159,7 +159,6 @@ const hud = createHud({
   pullDown: () => tower?.pullDown(),
   pullUp: () => tower?.pullUp(),
   read: () => wanted?.read(),
-  inspect: () => inspection?.start(),
 })
 riding = createRiding({ train, terrain, scene, hud, sfx, groundAt: stations.groundAt })
 const riderAudio = createRiderAudio({ particles, train })
@@ -176,7 +175,7 @@ const passengers = createPassengers({ scene, stations, train, riding, camera, sf
 const wanted = createWanted({ scene, stations, hud, sfx: stationAudio })
 // --- Inspection (Phase 6): papers, the question, hat, beard, baggage; Board / Refuse / Arrest ---
 const inspection = createInspection({ scene, camera, renderer, lighting, canvas: renderer.domElement, stations, passengers, wanted, hud, particles, quality, train })
-onKey('KeyE', () => (inspection.near ? inspection.start() : wanted.read()))
+onKey('KeyE', () => wanted.read()) // (at the inspection spot, E is Use: inspection.js takes it first)
 const SM = STATION.music
 let stationMusic = false
 
@@ -289,7 +288,7 @@ renderer.setAnimationLoop(() => {
   playerGroup.rotation.y = player.facing
 
   updateCamera(camera, dt)
-  inspection.afterCamera(dt) // the inspection close-up takes the view over
+  inspection.afterCamera(dt, getYaw()) // the revolver in hand, and its aim zoom
 
   // Streaming: track pieces and terrain around the train and the player.
   nearTimer -= dt

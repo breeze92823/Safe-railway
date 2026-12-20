@@ -913,3 +913,76 @@ export function voice(sr, seed, kind = 'talk') {
   biquad(out, sr, 'highpass', 90, 0.7)
   return normalize(out, 0.7)
 }
+
+// --- The inspector's revolver ---------------------------------------------------------------
+
+// Gunshot: a sharp crack, a body boom and a short rolling tail. Variant = seed.
+export function gunshot(sr, variant) {
+  const rand = mulberry32(3600 + variant)
+  const len = Math.floor(sr * 0.9)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.02, 0.0025, 1, rand) // crack
+  const body = noise(len, rand)
+  biquad(body, sr, 'lowpass', 1400 + variant * 120, 0.8)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] += body[i] * (Math.exp(-t / 0.05) * 0.9 + Math.exp(-t / 0.28) * 0.25) // boom, then the tail off the boards
+  }
+  partial(d, sr, 0, 62 + variant * 6, 0.09, 0.9)
+  partial(d, sr, 0, 140, 0.04, 0.4)
+  return normalize(d, 0.95)
+}
+
+// Ricochet: a whining pitch drop off metal (a hat's band, a nail in the boards).
+export function ricochet(sr, variant) {
+  const rand = mulberry32(3650 + variant)
+  const dur = 0.5 + variant * 0.06
+  const len = Math.floor(sr * dur)
+  const d = new Float32Array(len)
+  let ph = 0
+  const f0 = 2600 + variant * 300
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const f = f0 * Math.exp(-t * 2.4) + 500
+    ph += (2 * Math.PI * f) / sr
+    d[i] = (Math.sin(ph) + 0.3 * Math.sin(ph * 2.01)) * Math.exp(-t / (dur * 0.45)) * Math.min(1, t / 0.004)
+  }
+  noiseHit(d, sr, 0, 0.01, 0.002, 0.8, rand)
+  return normalize(d, 0.6)
+}
+
+// A hat struck clean off: a felt thwack.
+export function thwack(sr, variant) {
+  const rand = mulberry32(3700 + variant)
+  const len = Math.floor(sr * 0.25)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 900 + variant * 150, 0.9)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.03)
+  partial(d, sr, 0, 180, 0.05, 0.6)
+  return normalize(d, 0.75)
+}
+
+// Reload spin: the gun whirled round, the drum buzzing.
+export function spin(sr) {
+  const rand = mulberry32(3750)
+  const dur = 0.9
+  const len = Math.floor(sr * dur)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 1500, 1.5)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] *= (0.4 + 0.6 * Math.abs(Math.sin(t * 2 * Math.PI * 5.5))) * Math.sin((Math.PI * t) / dur) * 0.6
+  }
+  for (let k = 0; k < 9; k++) partial(d, sr, k * 0.085, 3200 + rand() * 600, 0.006, 0.35) // the drum's pawl
+  return normalize(d, 0.6)
+}
+
+// Dry fire: the hammer on an empty chamber.
+export function dryfire(sr) {
+  const rand = mulberry32(3800)
+  const len = Math.floor(sr * 0.12)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.006, 0.0012, 0.8, rand)
+  partial(d, sr, 0, 2400, 0.01, 0.4)
+  return normalize(d, 0.6)
+}

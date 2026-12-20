@@ -487,28 +487,8 @@ body.in-cab .touch-cluster {
   background: rgba(226, 176, 78, 0.85);
 }
 
-/* The inspection button (Phase 6): above the chain / posters slot, so all three can show. */
-.climb.inspect {
-  bottom: calc(var(--safe-b) + var(--pad) + clamp(140px, 36vmin, 190px) + 124px);
-  min-width: 128px;
-  background: rgba(44, 82, 46, 0.72);
-}
-.climb.inspect:active {
-  background: rgba(226, 176, 78, 0.85);
-}
-.prompt.third {
-  bottom: calc(var(--safe-b) + 18% + 104px);
-}
-@media (max-height: 480px) {
-  .climb.inspect {
-    bottom: calc(var(--safe-b) + var(--pad) + clamp(140px, 36vmin, 190px) + 62px);
-    right: calc(var(--safe-r) + var(--pad));
-  }
-}
-body.inspecting .hud .prompt,
-body.inspecting .hud .climb,
-body.inspecting .hud .echo,
-body.inspecting .touch-root {
+/* At the inspection spot (inspect/): the boiler badge steps aside for the inspection view. */
+body.engaged .hud .echo {
   display: none !important;
 }
 

@@ -1,11 +1,11 @@
 import { Euler, Matrix4, Vector3 } from 'three'
-import { AUDIO, DISGUISE, INSPECTION, OUTLAWS, PASSENGERS, STATION } from '../config.js'
+import { AUDIO, CHARACTER, DISGUISE, INSPECTION, OUTLAWS, PASSENGERS, STATION } from '../config.js'
 import { onRebase } from '../origin.js'
 import { player } from '../player.js'
 import { mulberry32 } from '../textures.js'
 import { createCrowd } from './crowd.js'
 import { makeOutlaw, makeSheriff, shareTraits } from './character.js'
-import { lineStops, makeDossier, makeLineStamp } from '../inspect/dossier.js'
+import { lineStops, makeDossier } from '../inspect/dossier.js'
 import { BONE, makeLook, partsFor } from './look.js'
 import { mulAffine, newBones, newPose, partMatrix, poseBones } from './rig.js'
 
@@ -40,6 +40,8 @@ const rowZ = (i) => -5.45 + i * 1.21
 const gapZ = (i) => rowZ(i) - 0.62 // standing room in front of bench row i
 const SEAT_X = 0.93
 const IN = INSPECTION
+const BD = CHARACTER.body
+export const EYE_Y = BD.hipY + 0.05 + BD.neck + BD.headY + 0.2 // eye height at scale 1 (big heads on short bodies)
 const GOALS = ['present', 'hatLift', 'cuffed', 'struggle', 'drag', 'protest', 'cross', 'shake', 'nod', 'hold'] // pose channels eased toward p.goal
 const slipR = (() => {
   const m = new Matrix4().makeRotationFromEuler(new Euler(0.32, 0, 0.34)).elements
@@ -130,6 +132,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       sheriff: false,
       noYield: false,
       free: false, // scripted off the platform (the arrest leaves by the end steps)
+      ticketOut: 0, // 0..1 the ticket shown in the left hand
+      hatOff: null, // the hat shot off: { u, v, y, vu, vv, vy, rx, rz, wx, wz, t, landed } (station space)
     })
   }
   const slipPart = { type: 'box', bone: 0, x: 0, y: 0, z: 0, sx: 0, sy: 0, sz: 0, r: null, slot: 0 }
@@ -184,6 +188,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     p.sheriff = !!look.sheriff
     p.noYield = false
     p.free = false
+    p.ticketOut = 0
+    p.hatOff = null
     return p
   }
   function kill(p) {
@@ -266,7 +272,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
   for (const u of STATION.lamps) obstacles.push(STATION.benchV + 0.35, u, 0.35)
   for (const u of STATION.benches) for (const du of [-0.7, 0, 0.7]) obstacles.push(STATION.benchV + 0.1, u + du, 0.42)
   obstacles.push(SB.v0 - 0.6, SB.u0 - 2, 0.9, SB.v0 - 0.5, SB.u1 + 2, 0.7, STP.v1 - 0.6, STP.u0 + 2.45, 0.6)
-  for (const du of [-0.3, 0.3]) obstacles.push(IN.table.v, IN.table.u + du, 0.4) // the inspection table
+  for (const du of [-0.5, 0, 0.5]) obstacles.push(IN.table.v, IN.table.u + du, 0.4) // the inspection table
 
   // --- Spaces: root matrices and world positions ---
   function rootOf(p, out) {
@@ -467,8 +473,6 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     populate(st)
   })
 
-  const lineStamp = makeLineStamp(rand) // the railway's stamp (inspect/notice.js shows it)
-
   // A station's crowd: its outlaws first (2-4, all but maybe one in disguise), then
   // honest travellers, some of whom share a trait or two with a poster.
   function populate(st) {
@@ -494,7 +498,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       sh.state = 'guard'
       st.sheriff = sh
     }
-    const line = { stamp: lineStamp, stops: lineStops(st), here: st.name }
+    const line = { stops: lineStops(st), here: st.name }
     // Outlaws spawn first, so a full pool never leaves a poster without its passenger;
     // where each one waits is random (freeSpot), so they are spread through the crowd.
     const looks = outlaws.slice()
@@ -1045,7 +1049,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     // Walk cycle from the distance covered.
     const moving = p.speed > 0.05 && (p.state === 'walk' || p.state === 'queue' || p.state === 'iqueue' || p.state === 'script')
     pose.walk += ((moving ? Math.min(1, p.speed / 0.9) : 0) - pose.walk) * Math.min(1, dt * 7)
-    const stride = 0.62 * p.look.scale
+    const stride = CHARACTER.body.stride * p.look.scale
     const before = Math.floor(pose.phase / Math.PI)
     pose.phase += (p.speed * dt * Math.PI) / stride
     if (Math.floor(pose.phase / Math.PI) !== before) {
@@ -1086,7 +1090,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     let pitch = 0
     if (p.ctlYaw !== null) goal = p.ctlYaw
     else if (full && p.dist < PG.look.range) {
-      worldPos(p, 1.6 * p.look.scale, w3)
+      worldPos(p, EYE_Y * p.look.scale, w3)
       const dx = cam.x - w3.x
       const dz = cam.z - w3.z
       const bodyYaw = p.space === 'st' ? (stations.toRender(p.st, p.z, p.x, 0, T), T.yaw + p.yaw) : train.cars[p.ci].yaw + p.yaw
@@ -1156,6 +1160,76 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
   }
 
+  // --- A hat shot off (Phase 6): it flies and spins free, lands on the boards ---
+  const hatR = new Matrix4()
+  const hatE = new Euler()
+  const HAT_G = 14 // m/s^2: a little floaty, so the flip reads
+  function hatTick(p, dt) {
+    const h = p.hatOff
+    if (h.landed >= 1) return
+    h.t += dt
+    h.vy -= HAT_G * dt
+    h.u += h.vu * dt
+    h.v += h.vv * dt
+    h.y += h.vy * dt
+    h.rx += h.wx * dt
+    h.rz += h.wz * dt
+    const floor = STP.top + 0.05
+    if (h.y < floor) {
+      h.y = floor
+      if (h.vy < -1.5 && h.bounces < 1) {
+        h.bounces++
+        h.vy *= -0.32
+        h.vu *= 0.5
+        h.vv *= 0.5
+        h.wx *= 0.4
+        h.wz *= 0.4
+        h.onLand?.(p, false)
+      } else {
+        // Settle on its brim (or upside down, whichever is nearer).
+        h.vy = h.vu = h.vv = 0
+        h.wx = h.wz = 0
+        const flip = Math.abs(wrap(h.rx)) > Math.PI / 2 ? Math.PI : 0
+        h.rx += (wrap(h.rx - flip) * -1) * Math.min(1, dt * 10)
+        h.rz += -wrap(h.rz) * Math.min(1, dt * 10)
+        h.landed = Math.min(1, (h.landed ?? 0) + dt * 3)
+        if (h.landed >= 1) h.onLand?.(p, true)
+      }
+    }
+    p.posed = false
+  }
+  function hatBone(p) {
+    const h = p.hatOff
+    const s = p.look.scale
+    stations.toRender(p.st, h.u, h.v, h.y, T)
+    hatR.makeRotationFromEuler(hatE.set(h.rx, T.yaw + h.ry, h.rz, 'YXZ'))
+    hatR.scale(v3.set(s, s, s))
+    const m = hatR.elements
+    const hy = p.look.hatY ?? 0.5
+    // The hat's middle sits at the hat point: move the bone back down its own up axis.
+    m[12] = T.x - m[4] * hy
+    m[13] = T.y - m[5] * hy
+    m[14] = T.z - m[6] * hy
+    p.bones[BONE.hat].copy(hatR)
+  }
+  // Shoot p's hat off: from its place on the head, away along (du, dv) (station space).
+  function shootHat(p, du, dv, onLand) {
+    if (p.hatOff || p.look.hat === 'none' || p.space !== 'st') return false
+    worldPos(p, 0, w3) // feet (render space)
+    v3.setFromMatrixPosition(p.bones[BONE.hat])
+    const hy = p.look.hatY ?? 0.5
+    const hb = p.bones[BONE.hat].elements
+    const hx = v3.x + hb[4] * hy
+    const hyW = v3.y + hb[5] * hy
+    const hz = v3.z + hb[6] * hy
+    stations.toLocal(p.st, hx, hz, tmpL)
+    const n = Math.hypot(du, dv) || 1
+    const sp = 1.6 + rand() * 0.8
+    p.hatOff = { u: tmpL.u, v: tmpL.v, y: hyW - p.st.y, vu: (du / n) * sp + (rand() - 0.5) * 0.6, vv: (dv / n) * sp, vy: 3.6 + rand(), rx: 0, ry: p.yaw, rz: 0, wx: (rand() < 0.5 ? -1 : 1) * (9 + rand() * 5), wz: (rand() - 0.5) * 6, t: 0, landed: 0, bounces: 0, onLand }
+    p.posed = false
+    return true
+  }
+
   // --- Drawing ---
   let frame = 0
   function draw(p, dt) {
@@ -1167,6 +1241,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     p.fadeMid = 1 - smooth((p.dist - (PG.lod.mid - PG.lod.band)) / PG.lod.band)
     rootOf(p, root)
     poseBones(pose, root, p.bones, p.look.build)
+    if (p.hatOff && p.space === 'st') hatBone(p)
     const arr = p.space === 'st' ? null : p.local
     const parts = p.parts
     for (let i = 0; i < parts.length; i++) {
@@ -1183,6 +1258,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       else if (part.tag === 'tooth') fade *= smooth((pose.talk - 0.15) / 0.3) // the gold glints only with the mouth open
       else if (part.tag === 'watch') fade *= pose.watch
       else if (part.tag === 'bag' || part.tag === 'cane') fade *= 1 - smooth((pose.sit - 0.35) / 0.35) // set down while sitting
+      if (part.tag === 'ticket') fade *= p.ticketOut // held out at the inspection spot
       if (part.tag === 'bag') fade *= (1 - p.bagOff) * (1 - pose.hatHand) // on the inspection table, or set down to hold the hat
       if (part.tag === 'bag' || part.tag === 'cane') fade *= 1 - smooth(Math.max(pose.present, pose.cuffed) * 2) // set down: showing both hands, or cuffed
       const out = arr ?? crowd.arrays[part.type]
@@ -1255,6 +1331,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       if (!p.alive) continue
       behave(p, dt)
       if (!p.alive) continue
+      if (p.hatOff) hatTick(p, dt)
       const full = p.lod === 0
       life(p, dt, full)
       // Doors open for passengers walking through them.
@@ -1313,7 +1390,6 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     pool,
     crowd,
     // --- Inspection (inspect/inspection.js, inspect/arrest.js) ---
-    lineStamp,
     get iq() {
       return iq
     },
@@ -1330,7 +1406,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     },
     // Dossier for a passenger made without one (dev showcase).
     ensureDossier(p) {
-      if (!p.dossier) p.dossier = makeDossier(rand, p.look, { stamp: lineStamp, stops: lineStops(p.st ?? stations.current), here: (p.st ?? stations.current).name })
+      if (!p.dossier) p.dossier = makeDossier(rand, p.look, { stops: lineStops(p.st ?? stations.current), here: (p.st ?? stations.current).name })
       return p.dossier
     },
     // Hand a passenger to a script (fn(p, dt) each frame). keep: they hold their place
@@ -1456,12 +1532,18 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       })
       return kinds.map((k, i) => `${k} u=${(-42 + i * 2.2).toFixed(1)}`)
     },
+    shootHat,
+    // The hat back on (dusted off and put on again).
+    hatOn(p) {
+      p.hatOff = null
+      p.posed = false
+    },
     // Dev: put an outlaw of this disguise kind ('plain', 'beard', ...; 'honest' for anyone)
     // on the inspection spot, at the front of the line.
     devQueue(kind = 'honest') {
       const st = stations.current
       const look = kind === 'honest' ? makeLook(rand) : makeOutlaw(rand, kind)
-      look.dossier = makeDossier(rand, look, { stamp: lineStamp, stops: lineStops(st), here: st.name })
+      look.dossier = makeDossier(rand, look, { stops: lineStops(st), here: st.name })
       const p = spawn(look)
       if (!p) return null
       p.space = 'st'

@@ -4,6 +4,7 @@ import * as synth from './synth.js'
 
 // Inspection sound (Phase 6). One-shots through the audio manager with their caps,
 // cooldowns and pitch variation (AUDIO.sounds), 3-5 variants each:
+//   gunshot, ricochet, thwack (a hat shot off), spin (reload), dryfire;
 //   cuffs, clasp (bag), rummage (search), rip (fake beard), whoosh (hat), stamp
 //   (decisions), tick (last seconds of the timer), scuffle (struggle; boots),
 //   voice (answers: wordless syllables) and grunts (ow, effort, protest, huff) on
@@ -27,6 +28,13 @@ export function createInspectAudio() {
     audio.register('stamp', list(synth.stampThump, 3), { ...S.stamp })
     audio.register('tick', list(synth.tick, 2), { ...S.tick })
     audio.register('scuffle', list(synth.scuffle, 4), { bus: 'effects', ...S.scuffle })
+    await idle()
+    audio.register('gunshot', list(synth.gunshot, 4), { bus: 'effects', ...S.gunshot })
+    await idle()
+    audio.register('ricochet', list(synth.ricochet, 3), { bus: 'effects', ...S.ricochet })
+    audio.register('thwack', list(synth.thwack, 3), { bus: 'effects', ...S.thwack })
+    audio.register('spin', [audio.makeBuffer([synth.spin(sr)])], { bus: 'effects', ...S.spin })
+    audio.register('dryfire', [audio.makeBuffer([synth.dryfire(sr)])], { bus: 'effects', ...S.dryfire })
     await idle()
     audio.register('voice', Array.from({ length: 5 }, (_, v) => audio.makeBuffer([synth.voice(sr, v, 'talk')])), { ...S.voice })
     await idle()
