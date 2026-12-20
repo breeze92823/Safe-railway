@@ -129,3 +129,10 @@
 .gus-skip { pointer-events: auto; }
 .gus-stack.mid { bottom: calc(var(--safe-b) + 50%); }
 .gus-stack.mid .gus-skip { display: none; }
+
+/* Phase 17: the tutorial's step line ("STEP 2 of 7: Release the brake" + the one thing to do + a progress bar), above the captions. */
+.gus-steps { position: relative; width: 100%; padding: 6px 12px 9px; border-radius: 14px; background: rgba(34, 22, 14, 0.82); border: 2px solid var(--brass); text-align: left; pointer-events: none; overflow: hidden; }
+.gus-steps.hidden { display: none; }
+.gus-steps b { display: block; font-size: clamp(13px, 3.8vw, 15px); color: #ffe9a8; }
+.gus-steps span { display: block; font-size: clamp(11px, 3.3vw, 13px); color: #f3e4c4; }
+.gus-steps i { position: absolute; left: 0; bottom: 0; height: 4px; width: var(--p, 0%); background: #e2b04e; transition: width 0.4s; }

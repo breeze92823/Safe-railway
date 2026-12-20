@@ -1293,7 +1293,7 @@ export const MUSIC = {
 }
 
 // Adaptive quality (perf.js): sustained low frame rate steps the preset down.
-export const ADAPTIVE = { targetFps: 50, coarseTargetFps: 42, window: 4, warmup: 8 }
+export const ADAPTIVE = { targetFps: 50, coarseTargetFps: 42, window: 4, warmup: 8, up: { margin: 1.3, window: 30, cooldown: 45 } } // up (Phase 17d): after a step down, a preset is given back only when the rate holds 1.3x the target for 30 s, 45 s after the last change
 
 // --- Physics (physics.js, player.js) ------------------------------------------
 export const PHYSICS = {

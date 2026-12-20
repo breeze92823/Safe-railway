@@ -70,6 +70,43 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
   let chipOn = false
   let chipP = -1
 
+  // --- The step list (Phase 17): the lessons in the order they come, shown as "STEP 2 of 7" with the one thing to do now. It only READS
+  // the flags the hints already keep, so it never changes what Gus does; it is DOM only and rewrites text when the step changes. ---
+  const STEPS = [
+    { id: 'coal', title: 'Feed the fire', how: 'Open the firebox door (G), hold C and let go in the green', done: () => !!(S.seen & B.coal) || known(B.coal) },
+    { id: 'brake', title: 'Release the brake', how: 'Hold Z until the brake lever is off', done: () => S.released || known(B.throttle) },
+    { id: 'go', title: 'Open the throttle', how: 'Hold E and pull away from the depot', done: () => S.rolled },
+    { id: 'stop', title: 'Stop at Dry Creek', how: 'Brake early with X and stop on the platform mark', done: () => run.legsDone >= 1 && stations.stopped },
+    { id: 'arrest', title: 'Catch the outlaw', how: 'Read the Wanted board, inspect passengers, arrest the match', done: () => S.arrested },
+    { id: 'rope', title: 'Beat the bandits', how: 'Climb out, take the lasso (2) and rope a rider', done: () => S.att.down > 0 || (S.arrested && !S.att.on && run.legsDone >= 1 && S.attSeen) },
+    { id: 'end', title: 'Reach the end of the line', how: 'Keep her moving and stop at the last station', done: () => false },
+  ]
+  const stepEl = document.createElement('div')
+  stepEl.className = 'gus-steps hidden'
+  stepEl.innerHTML = '<b></b><span></span><i></i>'
+  const stepHead = stepEl.children[0]
+  const stepHow = stepEl.children[1]
+  const stepBar = stepEl.children[2]
+  gus.stack.insertBefore(stepEl, gus.stack.firstChild)
+  let stepNow = -2
+  function refreshStep() {
+    if (!S.active) {
+      if (stepNow !== -2) {
+        stepNow = -2
+        stepEl.classList.add('hidden')
+      }
+      return
+    }
+    let i = 0
+    while (i < STEPS.length - 1 && STEPS[i].done()) i++
+    if (i === stepNow) return
+    stepNow = i
+    stepEl.classList.remove('hidden')
+    stepHead.textContent = `STEP ${i + 1} of ${STEPS.length}: ${STEPS[i].title}`
+    stepHow.textContent = STEPS[i].how
+    stepBar.style.setProperty('--p', `${Math.round((i / STEPS.length) * 100)}%`)
+  }
+
   function glow(key) {
     if (S.glowKey === key) return
     if (S.glowEl) S.glowEl.classList.remove('hint-glow')
@@ -149,6 +186,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     cab.setHint(0)
     chipSet(false)
     gus.skip.classList.add('hidden')
+    refreshStep()
     if (S.gusP) {
       passengers.despawn(S.gusP)
       S.gusP = null
@@ -210,6 +248,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
   director.onWarn(() => {
     if (!S.active) return
     S.att.on = true
+    S.attSeen = true
     S.att.t = 0
     S.att.helpT = T.attack.give
     S.att.lassoUsed = false
@@ -247,6 +286,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       return
     }
     S.t += dt
+    refreshStep()
     const speed = Math.abs(train.speed)
     const inCab = riding.inCab
     const p = sim.pressure

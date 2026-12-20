@@ -9,7 +9,24 @@
         var q = new URLSearchParams(location.search)
         var inGame = false
         try { inGame = !!sessionStorage.getItem('ifr-in-game') } catch (e) {}
-        if (q.has('crew') || q.has('roomId') || q.has('play') || q.has('nohub') || inGame) {
+        // A brand-new player (no saved run or skipped lesson on this device) goes straight into the tutorial run, not the hub.
+        // Signed in on a fresh device we cannot know yet: they land here too, and main.js sends them on to the hub once the
+        // account's save says the tutorial is already done (sessionStorage 'ifr-landed-new').
+        var fresh = true
+        try {
+          for (var i = 0; i < localStorage.length; i++) {
+            var k = localStorage.key(i)
+            if (k && k.indexOf('ifr-save-v1:') === 0) {
+              var v = JSON.parse(localStorage.getItem(k) || '{}')
+              var ob = (v && v.onboarding) || (v && v.base && v.base.onboarding)
+              if (ob && ob.done) fresh = false
+            }
+          }
+        } catch (e) {}
+        if (fresh && !q.has('crew') && !q.has('roomId')) {
+          try { sessionStorage.setItem('ifr-landed-new', '1') } catch (e) {}
+        }
+        if (fresh || q.has('crew') || q.has('roomId') || q.has('play') || q.has('nohub') || inGame) {
           try { sessionStorage.setItem('ifr-in-game', '1') } catch (e) {}
           return
         }

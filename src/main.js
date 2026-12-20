@@ -135,8 +135,10 @@ let track = null
 let particles = null
 let perf = null
 let presetName = ''
+let ceiling = null // Phase 17d: the preset the player chose, while adaptive quality has stepped below it
 
-function applyPreset(name) {
+function applyPreset(name, auto = false) {
+  if (!auto) ceiling = null // a choice of the player's own
   const next = graphicsPreset(name)
   presetName = GRAPHICS_PRESETS[name] ? name : Object.keys(GRAPHICS_PRESETS).find((k) => graphicsPreset(k) === next) ?? name
   renderer.shadowMap.enabled = next.shadows
@@ -541,7 +543,29 @@ function refreshDaily() {
   const day = dayOf(saves.now())
   passengers?.setDaily(saves.progress.ledger.dailyDay === day ? null : dailyFor(day, currentRoute().legs))
 }
+let landedNew = (() => {
+  try {
+    return sessionStorage.getItem('ifr-landed-new') === '1'
+  } catch {
+    return false
+  }
+})()
+function checkLanded(p) {
+  // A fresh-device landing (index.html sent a "new player" straight here): the FIRST time the save is known, an account that has
+  // already done the tutorial goes on to the hub; a real new player stays for the tutorial run. Never again (the payout also sets `done`).
+  if (!landedNew || !saves.synced) return
+  landedNew = false
+  try {
+    sessionStorage.removeItem('ifr-landed-new')
+    if (p.onboarding.done && !crewNet) {
+      sessionStorage.removeItem('ifr-in-game')
+      location.replace(`./hub.html${location.search}`)
+    }
+  } catch {}
+}
+checkLanded(saves.progress)
 saves.onChange((p) => {
+  checkLanded(p)
   refreshDaily()
   loadout.apply(p)
   tryAnnounce()
@@ -695,8 +719,19 @@ installTouch({ day: () => lighting.toggleDayNight(), respawn: () => respawnPlaye
 const ORDER = ['Ultra', 'High', 'Medium', 'Low']
 perf.onLow(() => {
   const i = ORDER.indexOf(presetName)
-  if (i >= 0 && i < ORDER.length - 1) applyPreset(ORDER[i + 1])
+  if (i >= 0 && i < ORDER.length - 1) {
+    ceiling ??= presetName
+    applyPreset(ORDER[i + 1], true)
+  }
 })
+perf.onHigh(
+  () => {
+    const i = ORDER.indexOf(presetName)
+    if (i > 0) applyPreset(ORDER[i - 1], true)
+    if (ORDER[i - 1] === ceiling) ceiling = null // back where the player put it
+  },
+  () => ceiling !== null && ORDER.indexOf(presetName) > ORDER.indexOf(ceiling),
+)
 
 // --- Loop -------------------------------------------------------------------
 const clock = new Clock()

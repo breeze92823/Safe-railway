@@ -288,7 +288,7 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
       if (inspection.engaged) hSta = clock
       if (hzApi) {
         hzApi.fill(v)
-        iceFlag = v.wx === 3 ? 1 : 0
+        iceFlag = v.ice ? 1 : 0
       }
       v.humans = 1
       const grace = clock < AI.idleBack

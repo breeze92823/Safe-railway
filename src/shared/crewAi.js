@@ -28,7 +28,7 @@ export function newView() {
     attackOn: false, attackId: 0, attackRiders: 0, attackDowns: 0,
     bossPhase: 0, // Phase 16c: 0 no boss, 1 escorts, 2 duel, 3 finish (the AI shoots him in 2 and 3, but never lands the last point)
     // Phase 15: what a human sees of a special bandit or event (the HUD cue, the chip's metres, the sky): kind 0 none 1 uncoupler 2 dynamite 3 herd 4 sand
-    hzKind: 0, hzId: 0, hzT: 0, hzPlanted: false, hzDist: -1, wx: 0,
+    hzKind: 0, hzId: 0, hzT: 0, hzPlanted: false, hzDist: -1, wx: 0, ice: 0,
     // Phase 16b: the bridge speed limit as a human reads it off the sign: metres to its start (1e9 = no sign in view), to its end, the limit (m/s)
     limDist: 1e9, limEnd: -1, limSpeed: 0,
     fallen: 0, // bit per seat lying off the train

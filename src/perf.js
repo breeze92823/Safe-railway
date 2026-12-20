@@ -1,3 +1,4 @@
+import { createAdaptive } from './adaptive.js'
 import { ADAPTIVE, COARSE_POINTER } from './config.js'
 
 // Frame-rate counter overlay (fps, frame time, draw calls, triangles, preset) and
@@ -29,17 +30,21 @@ export function createPerf(renderer) {
   let frames = 0
   let time = 0
   let worst = 0
-  let low = 0
-  let warm = ADAPTIVE.warmup
+  let warm = 0
   let visible = false
   let preset = ''
   let lowListener = null
+  let highListener = null
+  let canUp = () => false
   const target = COARSE_POINTER ? ADAPTIVE.coarseTargetFps : ADAPTIVE.targetFps
+  const adapt = createAdaptive({ target, window: ADAPTIVE.window, warmup: ADAPTIVE.warmup, up: ADAPTIVE.up })
+  const log = [] // the steps taken (dev: __game.perf.log): { at, kind, fps, preset }
+  let clock = 0
   let calls = 0
   let tris = 0
 
   document.addEventListener('visibilitychange', () => {
-    warm = Math.max(warm, 3) // a tab switch is not slowness
+    adapt.hold(3) // a tab switch is not slowness
   })
 
   return {
@@ -49,12 +54,18 @@ export function createPerf(renderer) {
     },
     setPreset(name) {
       preset = name
-      warm = ADAPTIVE.warmup
-      low = 0
+      adapt.reset()
     },
     onLow(fn) {
       lowListener = fn
     },
+    // Phase 17d: the way back up. `can()` says whether there is a notch to give back (main.js: only after an automatic step down, never above the
+    // player's own choice).
+    onHigh(fn, can) {
+      highListener = fn
+      canUp = can
+    },
+    log,
     // Call at the start of each frame, before rendering.
     begin() {
       renderer.info.reset()
@@ -69,15 +80,15 @@ export function createPerf(renderer) {
       if (time < 1) return
       const fps = frames / time
       if (visible) el.textContent = `${fps.toFixed(0)} fps · ${(worst * 1000).toFixed(0)} ms max · ${calls} draws · ${(tris / 1000).toFixed(0)}k tris · ${preset}`
-      if (warm > 0) warm -= time
-      else if (fps < target) {
-        low += time
-        if (low >= ADAPTIVE.window) {
-          low = 0
-          warm = ADAPTIVE.warmup
-          lowListener?.()
-        }
-      } else low = 0
+      clock += time
+      const act = adapt.sample(time, fps, canUp())
+      if (act === 'down') {
+        log.push({ at: Math.round(clock), kind: 'down', fps: Math.round(fps), preset })
+        lowListener?.()
+      } else if (act === 'up') {
+        log.push({ at: Math.round(clock), kind: 'up', fps: Math.round(fps), preset })
+        highListener?.()
+      }
       frames = 0
       time = 0
       worst = 0

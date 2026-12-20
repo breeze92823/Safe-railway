@@ -695,6 +695,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     }
     v.hzDist = hk === 'dynamite' ? hz.bundle - train.s : hk === 'herd' ? hz.herdAt - train.s : -1
     v.wx = hk === 'sand' ? 3 : hz.weather
+    v.ice = hz.weather === 3 ? 1 : 0 // snow only (wx 3 also means a sandstorm for the AI's aim, which must not ice the roofs)
     let mask = 0
     let humans = 0
     for (let s = 0; s < seatsMax; s++) {
@@ -774,6 +775,10 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     devHazard: (kind) => hz.devStart(kind, hzc),
     features: feat,
     boss,
+    // Snow makes the roofs icy (Phase 17: the room's AI bodies slow on them too, like the solo AI's).
+    get ice() {
+      return hz.weather === 3 ? 1 : 0
+    },
     // The train's last car index (the engine is car 0): poses are bounded to it.
     maxCar: 3, // engine, tender, two coaches
     get time() {
