@@ -52,6 +52,15 @@ export function newPose() {
     nod: 0, // 0..1 nodding yes
     hold: 0, // 0..1 the right hand reaching out at waist height (the sheriff's grip)
     tick: 0, // s, drives the shakes and jerks
+    // Bandits (Phase 7).
+    ride: 0, // 0..1 astride a horse (the root sits on the saddle)
+    aim: 0, // 0..1 the gun arm held out at (aimYaw, aimPitch), body relative
+    aimYaw: 0,
+    aimPitch: 0,
+    aimHand: 1, // 1: the right hand holds the gun, -1: the left
+    cower: 0, // 0..1 hunched forward, arms over the head (passengers in an attack)
+    flail: 0, // 0..1 arms and legs flung about (a tumble from the saddle)
+    splay: 0, // 0..1 legs straight out (sat or lying in the dust)
   }
 }
 
@@ -65,6 +74,45 @@ function joint(bones, i, parent, tx, ty, tz, rx, ry, rz, order = 'XYZ') {
   L.elements[13] = ty
   L.elements[14] = tz
   bones[i].multiplyMatrices(bones[parent], L)
+}
+// Re-poses a joint already posed, blending its local rotation toward (rx, ry, rz) by k
+// (the overrides above: cowering, flailing, aiming). The local rotation is recovered
+// from parent^-1 x bone, then eased in Euler angles.
+// An arm chain (shoulder, elbow, hand) is re-posed as a whole: the old locals are taken
+// first (parent^-1 x bone), then each joint is rebuilt from its blended angles.
+const Pinv = new Matrix4()
+const LOC = [new Matrix4(), new Matrix4(), new Matrix4()]
+const eb = new Euler()
+const ANG = new Float32Array(9)
+function blendArm(bones, sh, el, hd, sx, a, k) {
+  if (k < 0.999) {
+    Pinv.copy(bones[B.spine]).invert()
+    LOC[0].multiplyMatrices(Pinv, bones[sh])
+    Pinv.copy(bones[sh]).invert()
+    LOC[1].multiplyMatrices(Pinv, bones[el])
+    Pinv.copy(bones[el]).invert()
+    LOC[2].multiplyMatrices(Pinv, bones[hd])
+    for (let j = 0; j < 3; j++) {
+      eb.setFromRotationMatrix(LOC[j], 'XYZ')
+      ANG[j * 3] = eb.x + (a[j * 3] - eb.x) * k
+      ANG[j * 3 + 1] = eb.y + (a[j * 3 + 1] - eb.y) * k
+      ANG[j * 3 + 2] = eb.z + (a[j * 3 + 2] - eb.z) * k
+    }
+  } else ANG.set(a)
+  joint(bones, sh, B.spine, sx, BD.shoulderY, 0, ANG[0], ANG[1], ANG[2])
+  joint(bones, el, sh, 0, -BD.upper, 0, ANG[3], ANG[4], ANG[5])
+  joint(bones, hd, el, 0, -BD.fore, 0, ANG[6], ANG[7], ANG[8])
+}
+const ARM = new Float32Array(9)
+function arm(a0, a1, a2, b0, c0) {
+  ARM[0] = a0
+  ARM[1] = a1
+  ARM[2] = a2
+  ARM[3] = b0
+  ARM[4] = ARM[5] = 0
+  ARM[6] = c0
+  ARM[7] = ARM[8] = 0
+  return ARM
 }
 
 const B = BONE
@@ -104,7 +152,11 @@ export function poseBones(pose, root, bones, build) {
   const onL = Math.max(0, -cs)
   const onR = Math.max(0, cs)
   const dip = w * (limpL * onL + limpR * onR)
-  const hy = HIP_Y + bob - sit * SIT_DROP - (pose.climb >= 0 ? 0.04 : 0) - dip * 0.055
+  const ride = smooth(pose.ride)
+  const cow = smooth(pose.cower)
+  const fl = pose.flail
+  const aimK = smooth(pose.aim)
+  const hy = (HIP_Y + bob - sit * SIT_DROP - (pose.climb >= 0 ? 0.04 : 0) - dip * 0.055) * (1 - ride) + ride * 0.04 - cow * sit * 0.1
   // Struggle: sharp twists and jerks (two incommensurate sines); dragged: lean back.
   const tk = pose.tick
   const st = pose.struggle
@@ -115,8 +167,11 @@ export function poseBones(pose, root, bones, build) {
   // Spine: lean, breathing, a counter twist to the hips.
   const breath = Math.sin(pose.breath) * 0.018
   const cross = smooth(pose.cross)
-  joint(bones, B.spine, B.hips, 0, 0.05, 0, pose.lean + climbLean + breath - sit * 0.06 + w * 0.05 - drag * 0.32 + st * 0.12 * Math.sin(tk * 6.1) - cross * 0.05, -w * 0.16 * sn + pose.aside * 0.5 + jerk * 0.45, -w * 0.03 * sn + jerk * 0.12)
-  joint(bones, B.neck, B.spine, 0, BD.neck, 0.0, -breath * 0.6 - climbLean * 0.6 + drag * 0.2, 0, 0)
+  // Aiming twists the spine part of the way round; the arm swings the rest.
+  const twist = Math.max(-0.85, Math.min(0.85, pose.aimYaw * 0.55)) * aimK
+  const flS = fl * Math.sin(tk * 8.3)
+  joint(bones, B.spine, B.hips, 0, 0.05, 0, pose.lean + climbLean + breath - sit * 0.06 + w * 0.05 - drag * 0.32 + st * 0.12 * Math.sin(tk * 6.1) - cross * 0.05 + cow * 0.8 - flS * 0.3, -w * 0.16 * sn + pose.aside * 0.5 + jerk * 0.45 + twist, -w * 0.03 * sn + jerk * 0.12 + fl * 0.3 * Math.sin(tk * 5.1))
+  joint(bones, B.neck, B.spine, 0, BD.neck, 0.0, -breath * 0.6 - climbLean * 0.6 + drag * 0.2 + cow * 0.35, 0, 0)
   const shake = pose.shake * 0.38 * Math.sin(tk * 11)
   const nod = pose.nod * 0.22 * Math.max(0, Math.sin(tk * 8))
   joint(bones, B.head, B.neck, 0, BD.headY, 0.01, pose.lookPitch + pose.watch * 0.45 - w * 0.04 + nod - jerk * 0.15, pose.lookYaw - pose.aside * 0.4 + shake - jerk * 0.3, cross * 0.08, 'YXZ')
@@ -125,8 +180,9 @@ export function poseBones(pose, root, bones, build) {
   // Arms. Left: swing, watch. Right: swing, grab rail, wave.
   const sw = 0.4 * w
   const spread = 0.09 * build + idle * 0.03
-  const sitArm = sit * -0.22
-  const sitElbow = sit * -1.25
+  const reins = Math.max(sit, ride)
+  const sitArm = reins * -0.22 - ride * 0.25
+  const sitElbow = reins * -1.25
   const watch = smooth(pose.watch)
   const wave = smooth(pose.wave)
   const grab = smooth(pose.grab)
@@ -155,6 +211,23 @@ export function poseBones(pose, root, bones, build) {
   const re = ((-0.18 - 0.22 * w * (1 - sn) * 0.5 + sitElbow) * (1 - wave) - grab * 0.35) * keep * (1 - hl) * (1 - hh) * (1 - hd) - pr * 0.95 - cf * 0.3 - pt * 0.45 * (1 + Math.sin(tk * 7.2 + 2)) - cross * 0.3 - hl * 1.25 - hh * 1.35 - hd * 0.35
   joint(bones, B.elbowR, B.shoulderR, 0, -BD.upper, 0, re, 0, wave * keep * (0.35 + 0.45 * waveT) + cross * 1.45)
   joint(bones, B.handR, B.elbowR, 0, -BD.fore, 0, pr * 0.8, 0, 0)
+  // Cowering: both arms up over the head, hands clasped on the hat.
+  if (cow > 0.001) {
+    if (!(aimK > 0.5 && pose.aimHand < 0)) blendArm(bones, B.shoulderL, B.elbowL, B.handL, sx, arm(-2.5, 0, 0.55, -1.75, 0), cow)
+    if (!(aimK > 0.5 && pose.aimHand > 0)) blendArm(bones, B.shoulderR, B.elbowR, B.handR, -sx, arm(-2.5, 0, -0.55, -1.75, 0), cow)
+  }
+  // Flailing (a tumble): arms flung about.
+  if (fl > 0.001) {
+    blendArm(bones, B.shoulderL, B.elbowL, B.handL, sx, arm(-1.4 + 0.9 * Math.sin(tk * 9.1), 0, 1.6 + 0.5 * Math.sin(tk * 7.3), -0.6 - 0.5 * Math.sin(tk * 11), 0), fl)
+    blendArm(bones, B.shoulderR, B.elbowR, B.handR, -sx, arm(-1.4 + 0.9 * Math.sin(tk * 9.1 + 2.1), 0, -1.6 - 0.5 * Math.sin(tk * 7.3 + 2.1), -0.6 - 0.5 * Math.sin(tk * 11 + 2.1), 0), fl)
+  }
+  // Aiming: the gun arm held straight out at the target (rz swings it toward +X, the left).
+  if (aimK > 0.001) {
+    const left = pose.aimHand < 0
+    const th = Math.max(left ? -0.5 : -1.75, Math.min(left ? 1.75 : 0.5, pose.aimYaw - twist))
+    if (left) blendArm(bones, B.shoulderL, B.elbowL, B.handL, sx, arm(-1.5 - pose.aimPitch, 0, th, -0.08, 0.1), aimK)
+    else blendArm(bones, B.shoulderR, B.elbowR, B.handR, -sx, arm(-1.5 - pose.aimPitch, 0, th, -0.08, 0.1), aimK)
+  }
   // A hat taken off rides in the right hand, crown forward, brim up at the chest.
   // (The hat's parts sit ~0.27 m up the hat bone, so the bone is pulled back by that, rotated.)
   if (pose.hatHand > 0.5) joint(bones, B.hat, B.handR, 0, -0.07 - BD.hatUp * Math.cos(HAT_TILT), 0.04 - BD.hatUp * Math.sin(HAT_TILT), HAT_TILT, 0, 0)
@@ -163,15 +236,19 @@ export function poseBones(pose, root, bones, build) {
   const bentL = 0.08 + idle * (0.06 + 0.06 * shiftS)
   const bentR = 0.08 + idle * (0.06 - 0.06 * shiftS)
   // A bad leg swings less and stays stiff at the knee.
-  const thighL = -sn * 0.5 * w * (1 - 0.35 * limpL) - sit * 1.5 - liftL * 1.15 + liftR * 0.25
-  const thighR = sn * 0.5 * w * (1 - 0.35 * limpR) - sit * 1.5 - liftR * 1.15 + liftL * 0.25
-  const kneeL = w * (0.12 + 0.75 * Math.max(0, cs)) * (1 - 0.65 * limpL) + sit * 1.5 + liftL * 1.45 + bentL * (1 - w)
-  const kneeR = w * (0.12 + 0.75 * Math.max(0, -cs)) * (1 - 0.65 * limpR) + sit * 1.5 + liftR * 1.45 + bentR * (1 - w)
-  joint(bones, B.hipL, B.hips, BD.hipX * build, -0.04, 0, thighL, 0, 0.02 + sit * 0.04)
-  joint(bones, B.kneeL, B.hipL, 0, -BD.thigh, 0, kneeL, 0, 0)
+  const splay = smooth(pose.splay)
+  const kickL = fl * 0.7 * Math.sin(tk * 10.3)
+  const kickR = fl * 0.7 * Math.sin(tk * 9.1 + 1.7)
+  const thighL = (-sn * 0.5 * w * (1 - 0.35 * limpL) - sit * 1.5 - liftL * 1.15 + liftR * 0.25) * (1 - ride) - ride * 1.0 + kickL
+  const thighR = (sn * 0.5 * w * (1 - 0.35 * limpR) - sit * 1.5 - liftR * 1.15 + liftL * 0.25) * (1 - ride) - ride * 1.0 + kickR
+  const kneeL = ((w * (0.12 + 0.75 * Math.max(0, cs)) * (1 - 0.65 * limpL) + sit * 1.5 + liftL * 1.45 + bentL * (1 - w)) * (1 - ride) + ride * 1.45) * (1 - splay) + splay * 0.1 + Math.abs(kickL) * 0.8
+  const kneeR = ((w * (0.12 + 0.75 * Math.max(0, -cs)) * (1 - 0.65 * limpR) + sit * 1.5 + liftR * 1.45 + bentR * (1 - w)) * (1 - ride) + ride * 1.45) * (1 - splay) + splay * 0.1 + Math.abs(kickR) * 0.8
+  const spreadL = 0.02 + sit * 0.04 + ride * 0.62 + splay * 0.2 + fl * 0.35
+  joint(bones, B.hipL, B.hips, BD.hipX * build, -0.04, 0, thighL, 0, spreadL)
+  joint(bones, B.kneeL, B.hipL, 0, -BD.thigh, 0, kneeL, 0, -ride * 0.45)
   joint(bones, B.footL, B.kneeL, 0, -BD.shin, 0, -(kneeL + thighL) * 0.85 * (1 - w * 0.6), 0, 0)
-  joint(bones, B.hipR, B.hips, -BD.hipX * build, -0.04, 0, thighR, 0, -0.02 - sit * 0.04)
-  joint(bones, B.kneeR, B.hipR, 0, -BD.thigh, 0, kneeR, 0, 0)
+  joint(bones, B.hipR, B.hips, -BD.hipX * build, -0.04, 0, thighR, 0, -spreadL)
+  joint(bones, B.kneeR, B.hipR, 0, -BD.thigh, 0, kneeR, 0, ride * 0.45)
   joint(bones, B.footR, B.kneeR, 0, -BD.shin, 0, -(kneeR + thighR) * 0.85 * (1 - w * 0.6), 0, 0)
 
   // Coat tails hang from the back of the hips, swinging with the spring and the legs.

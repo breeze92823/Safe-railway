@@ -42,7 +42,7 @@ const SEAT_X = 0.93
 const IN = INSPECTION
 const BD = CHARACTER.body
 export const EYE_Y = BD.hipY + 0.05 + BD.neck + BD.headY + 0.2 // eye height at scale 1 (big heads on short bodies)
-const GOALS = ['present', 'hatLift', 'cuffed', 'struggle', 'drag', 'protest', 'cross', 'shake', 'nod', 'hold'] // pose channels eased toward p.goal
+const GOALS = ['present', 'hatLift', 'cuffed', 'struggle', 'drag', 'protest', 'cross', 'shake', 'nod', 'hold', 'cower'] // pose channels eased toward p.goal
 const slipR = (() => {
   const m = new Matrix4().makeRotationFromEuler(new Euler(0.32, 0, 0.34)).elements
   return new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]])
@@ -133,6 +133,11 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       noYield: false,
       free: false, // scripted off the platform (the arrest leaves by the end steps)
       ticketOut: 0, // 0..1 the ticket shown in the left hand
+      cowerDelay: 0, // Phase 7: s before ducking / sitting up (staggered)
+      cowerWant: 0,
+      alightThen: null,
+      yellT: 0,
+      extra: null, // extra parts (a revealed outlaw's gun) added by redress()
       hatOff: null, // the hat shot off: { u, v, y, vu, vv, vy, rx, rz, wx, wz, t, landed } (station space)
     })
   }
@@ -190,6 +195,10 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     p.free = false
     p.ticketOut = 0
     p.hatOff = null
+    p.cowerWant = 0
+    p.cowerDelay = 0
+    p.alightThen = null
+    p.extra = null
     return p
   }
   function kill(p) {
@@ -394,6 +403,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
 
   // --- A stop ---
   const stop = { st: null, alighting: 0, boarding: 0, boarded: 0, told: false, timer: 0 }
+  const alarm = { on: false }
   const listeners = { leftBehind: [] }
 
   stations.onArrive((st) => {
@@ -873,7 +883,12 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       p.yaw = Math.PI / 2
       p.door = null
       stop.alighting = Math.max(0, stop.alighting - 1)
-      go(p, [3.3, p.z + (SB.door - p.z) * 0.5, SB.v0 - 0.4, SB.door, SB.v0 + 1.4, SB.door], 'gone')
+      if (p.alightThen) {
+        const fn = p.alightThen
+        p.alightThen = null
+        p.state = 'idle'
+        fn(p)
+      } else go(p, [3.3, p.z + (SB.door - p.z) * 0.5, SB.v0 - 0.4, SB.door, SB.v0 + 1.4, SB.door], 'gone')
     }
   }
 
@@ -922,6 +937,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
           else if (then === 'reseat') beginSit(p, p.seat.side * SEAT_X, FL, rowZ(p.seat.row) + 0.06, Math.PI)
           else if (then === 'queue') toQueue(p)
           else if (then === 'iqueue') toIQ(p)
+          else if (then === 'script' && p.script) p.state = 'script'
           else p.state = 'idle'
         }
         break
@@ -1103,9 +1119,29 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     // Inspection channels ease toward their goals (cuffs snap faster than a huff).
     pose.tick += dt
     const g = p.goal
+    // An attack (Phase 7): those seated aboard duck below the windows and cower, yelling
+    // now and then; they sit up again once it has been quiet a while.
+    if (p.space === 'car' && !p.script) {
+      const want = alarm.on && (p.state === 'seated' || p.state === 'sitDown') ? 1 : 0
+      if (want !== p.cowerWant) {
+        p.cowerWant = want
+        p.cowerDelay = want ? rand() * 0.9 : rand() * 1.5
+      }
+      if (p.cowerDelay > 0) p.cowerDelay -= dt
+      else g.cower = p.cowerWant
+      if (pose.cower > 0.5 && alarm.on) {
+        p.yellT -= dt
+        if (p.yellT <= 0) {
+          p.yellT = 3 + rand() * 7
+          if (p.dist < 18) sfx.play('cower', worldPos(p, 1.2, w3), { rate: p.look.female ? 1.25 : 0.95 })
+        }
+      }
+    } else if (p.goal.cower && !alarm.on) p.goal.cower = 0
     for (let i = 0; i < GOALS.length; i++) {
       const k = GOALS[i]
+      const before = pose[k]
       pose[k] += clamp(g[k] - pose[k], -dt * 4, dt * 4)
+      if (before !== pose[k]) p.posed = false // a far seated passenger still redraws while it changes
     }
     // Blink.
     p.blinkT -= dt
@@ -1484,6 +1520,42 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       return out
     },
     releaseSeat,
+    // --- Bandit attacks (Phase 7) ---
+    // Duck and cower (on) or sit up again (off).
+    setAlarm(on) {
+      alarm.on = on
+    },
+    get alarm() {
+      return alarm.on
+    },
+    // Redress a passenger (the parts change: a disguise thrown off, a gun drawn). The face
+    // is repainted into their atlas cell. extra(look) returns parts to add.
+    redress(p, look, extra = null) {
+      crowd.free(p.idx, p.parts)
+      p.look = look
+      p.parts = partsFor(look)
+      if (extra) for (const q of extra(look)) p.parts.push(q)
+      p.idx = crowd.alloc(p.parts)
+      crowd.faces.paint(p.idx, look)
+      p.local = new Float32Array(p.parts.length * 16)
+      p.posed = false
+      return p.idx >= 0
+    },
+    // A coach passenger stands up into the aisle (scripted from then on).
+    standAisle(p, fn) {
+      releaseSeat(p)
+      p.script = fn
+      p.goal.cower = 0
+      p.pose.cower = 0
+      beginStand(p, Math.sign(p.x || 1) * 0.35, p.z - 0.5, Math.PI, 'script')
+    },
+    // Off the train at the station platform by the nearest end door, then fn(p) once on
+    // the platform (station space).
+    alight(p, then) {
+      p.script = null
+      p.alightThen = then
+      exitCoach(p)
+    },
     get count() {
       return pool.filter((p) => p.alive).length
     },
@@ -1504,6 +1576,22 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
         p.y = FL
         beginSit(p, p.seat.side * SEAT_X, FL, rowZ(p.seat.row) + 0.06, Math.PI, true)
       }
+    },
+    // Dev: seat a disguised outlaw in coach 1 (to test a reveal). Returns them.
+    devSeatOutlaw(kind = 'beard') {
+      const p = spawn(makeOutlaw(rand, kind))
+      if (!p) return null
+      p.space = 'car'
+      p.ci = coaches[0]
+      if (!takeSeat(p, 0, 0) && !takeSeat(p, 1, 0)) {
+        kill(p)
+        return null
+      }
+      p.ci = coaches[p.seat.k]
+      p.y = FL
+      p.dossier = makeDossier(rand, p.look, { stops: lineStops(stations.current), here: stations.current.name })
+      beginSit(p, p.seat.side * SEAT_X, FL, rowZ(p.seat.row) + 0.06, Math.PI, true)
+      return p
     },
     // Dev: the outlaws alive, with what they wear and where they are.
     outlaws() {

@@ -426,6 +426,108 @@ export const ARREST = {
   cuffColor: '#b8bcc0',
 }
 
+// --- Bandits (Phase 7: bandits/, combat/) -----------------------------------------------
+// No money, bounties or ammo shop yet (Phases 9-10): any price or reward is Wins/money only.
+
+// Riders: bandits on horseback (bandits/riders.js). Track space: s along the line, d across
+// (+ = the right of the line, where the telegraph poles stand).
+export const BANDITS = {
+  max: 6, // riders at once
+  health: 3, // hits to bring a rider down (a head shot counts double)
+  headShot: 2,
+  hurt: 2, // at or under this health a rider peels off to regroup
+  // Lanes: clear of the cars (half width ~1.6 m) and of the poles on the right (5.2 m).
+  lane: { left: [-4.6, -9], right: [7.2, 11] }, // m from the track centre (min, max)
+  spread: 4.5, // m kept between riders along the train
+  peel: 24, // m out from the line while regrouping
+  regroup: [4, 7], // s away before riding back in
+  swapEvery: [9, 18], // s between a rider's side swaps (behind the last car, never ahead of the engine)
+  spawn: { ahead: [-20, 100], out: [60, 110] }, // m along (vs the engine) and out from the line on arrival
+  fire: { every: [2.2, 4], burst: [1, 3], gap: 0.32, range: 34, aimTime: 0.45 }, // s between bursts, shots a burst
+  accuracy: { exposed: 0.18, window: 0.1, ducked: 0.03, inside: 0.01, roofDucked: 0.06, far: 30 }, // hit odds by your cover; halves by `far` m (standing on a roof against 6 riders: down in ~15 s)
+  damage: [11, 17], // player HP a hit
+  hitFlash: 0.14, // s a hit rider flashes white
+  tumble: { time: 1.6, rolls: [2, 3], dazed: 5, despawn: 160 }, // s in the air and rolling, rolls, s seeing stars, m behind = recycled
+  colors: {
+    duster: ['#4a3b2c', '#5a4632', '#3a332c', '#6b5a44', '#2e2a26'],
+    bandana: ['#9a1f1a', '#7a1414', '#1f2f5a', '#2a2a2a', '#5a3a1a'],
+    hat: ['#2a2018', '#3a2c20', '#1e1a16', '#4a3a28'],
+    shirt: ['#6a3a2a', '#4a4a3a', '#7a6a4a', '#3a4a5a'],
+    bandolier: '#5a3a20',
+    shell: '#d6a33c',
+    gun: '#2a2a2e',
+    grip: '#6a3a1c',
+  },
+}
+
+// Horses (bandits/horse.js): gaits by speed, LODs by distance, springs on mane and tail.
+export const HORSE = {
+  top: 17, // m/s full gallop
+  burst: 19.5, // m/s for a few seconds when catching up
+  burstTime: 4,
+  accel: 4.5, // m/s^2
+  gaits: { trot: 4, canter: 8, gallop: 12 }, // m/s where each gait is fully in
+  stride: { trot: 2.2, canter: 3.6, gallop: 5.6 }, // m per cycle
+  maxHz: 2.6, // the legs never cycle faster than this
+  lod: { full: 34, mid: 90, impostor: 95 }, // m: full rig under, simpler rig under, flat sprite beyond
+  loose: { run: [4, 8], veer: 0.35, fade: 220 }, // a riderless horse: s galloping on, rad/s turning away, m out = gone
+  coats: ['#6b3f22', '#4a2a18', '#8a5a32', '#2a1e18', '#b08050', '#d8d0c4', '#5a4a40'],
+  manes: ['#1e1612', '#2a1e16', '#e8e0d0', '#3a2a1c'],
+  saddle: '#5a3418',
+  blanket: ['#9a3a2a', '#2a4a6a', '#c8a050', '#4a6a3a'],
+  hoof: '#2a2420',
+  dust: { every: 1, low: 2 }, // hoof dust: footfalls per puff (Low: every other, nearest 2 horses only)
+}
+
+// The attack director (bandits/director.js): 1-4 attacks per run, between stations.
+export const ATTACKS = {
+  perRun: [1, 4],
+  length: [45, 90], // s
+  riders: [2, 6],
+  warn: [4, 6], // s of warning (dust on the horizon, a shout, the bugle)
+  firstAfter: [40, 90], // s after a departure before one may start
+  stationClear: 400, // m from any station
+  minSpeed: 4, // m/s: the train must be rolling
+  gap: [70, 150], // s between attacks
+  run: 600, // s a "run" lasts for the 1-4 count (until runs exist: Phase 9)
+  banner: 2.6, // s of "Bandits beaten!"
+}
+
+// An outlaw let through at a station (bandits/reveal.js).
+export const REVEAL = {
+  after: [60, 180], // s after departure
+  health: 3,
+  fire: { every: [1.6, 2.8], burst: [1, 2], gap: 0.4 },
+  accuracy: 0.35, // hit odds standing in the same coach (halved ducking)
+  attackAfter: [30, 60], // s: the gang he signals rides in
+  throwSpeed: 3.2, // m/s the disguise parts fly
+}
+
+// The player in a fight (combat/): the sidearm, health, getting knocked down.
+export const COMBAT = {
+  health: 100,
+  regenAfter: 5, // s out of fire before healing
+  regen: 12, // HP/s
+  getUp: 3.2, // s knocked down
+  getUpHealth: 60,
+  kick: 9, // view kick on a hit (look units)
+  vibrate: { hit: 40, down: [80, 60, 140] },
+  range: 120, // m the revolver reaches
+  hitFlash: 0.35, // s of red at the screen edge
+  showFor: 6, // s the health bar stays after the last hit (in a fight it always shows)
+  calm: 4, // s after an attack before passengers sit up
+}
+
+// Bandit-side effects (combat/effects.js): pooled, with Low and High versions.
+export const EFFECTS = {
+  flashes: 8, // bandit muzzle flash sprites
+  flashTime: 0.06,
+  cracks: 24, // window crack decals (cleared at the next stop)
+  tracers: 6, // High only
+  tracerTime: 0.09,
+  hats: 6, // flying bandit hats
+}
+
 // --- Walking on the moving train (train/riding.js, train/deck.js) ------------------
 // The rider lives in the frame of the car under their feet (car space), so the
 // train's motion never makes them slide or jitter; jumps hand over between cars.
@@ -478,6 +580,8 @@ export const PARTICLES = {
   dust: { life: 1.6, size: [0.8, 3.2], colorA: '#c99a68', colorB: '#d9b48a', alpha: 0.35 },
   spark: { life: 0.55, size: [0.22, 0.06], rise: -14, colorA: '#ffd890', colorB: '#ff5a1a', alpha: 1 },
   water: { life: 0.75, size: [0.16, 0.4], rise: -20, colorA: '#e6f4fa', colorB: '#9cc8de', alpha: 0.8 }, // tower splash droplets (rise < 0 = they fall)
+  chip: { life: 0.7, size: [0.14, 0.1], rise: -16, colorA: '#c89a60', colorB: '#7a5432', alpha: 1 }, // wood splinters off a bullet hit
+  glint: { life: 0.5, size: [0.12, 0.05], rise: -12, colorA: '#f2fbff', colorB: '#a8d0e0', alpha: 0.9 }, // glass bits
   // Smoke colour by boiler zone: tint mixed into the smoke, density (alpha x) and size x.
   smokeByZone: {
     cold: { tint: '#d8d4ce', mix: 0.85, alpha: 0.45, size: 0.6 },
@@ -538,13 +642,31 @@ export const AUDIO = {
     tick: { max: 1, cooldown: 0.5, gain: 0.35, pitch: 0.02, bus: 'interface' },
     scuffle: { max: 2, cooldown: 0.12, gain: 0.55, pitch: 0.12 },
     voice: { max: 1, cooldown: 0.15, gain: 0.7, pitch: 0.06, bus: 'voice', priority: 1 }, // answers: syllable babble
-    gunshot: { max: 4, cooldown: 0.08, gain: 0.95, pitch: 0.05 }, // at most 4 at once (quality bar)
+    gunshot: { max: 4, cooldown: 0.08, gain: 0.95, pitch: 0.05, group: 'gun', rank: 1 }, // at most 4 at once (quality bar); yours outrank the bandits' in the group
     ricochet: { max: 2, cooldown: 0.1, gain: 0.5, pitch: 0.12 },
     thwack: { max: 2, cooldown: 0.1, gain: 0.7, pitch: 0.1 },
     spin: { max: 1, cooldown: 0.5, gain: 0.5, pitch: 0.04 },
     dryfire: { max: 1, cooldown: 0.12, gain: 0.6, pitch: 0.05 },
     grunt: { max: 2, cooldown: 0.18, gain: 0.75, pitch: 0.08, bus: 'voice', priority: 1 }, // struggle, protest, ow, huff
+    // Bandits (Phase 7). Every gun shares the 'gun' group: 4 shots at once at most.
+    bshot: { max: 4, cooldown: 0.06, gain: 0.85, pitch: 0.07, group: 'gun' }, // a bandit's six-gun (rougher, more crack)
+    hoof: { max: 6, cooldown: 0.02, gain: 0.55, pitch: 0.1 },
+    snort: { max: 1, cooldown: 0.8, gain: 0.5, pitch: 0.1 },
+    whinny: { max: 1, cooldown: 2, gain: 0.6, pitch: 0.08 },
+    yell: { max: 2, cooldown: 0.5, gain: 0.7, pitch: 0.1, bus: 'voice' }, // bandit yee-haws (no ducking: they are many)
+    bgrunt: { max: 2, cooldown: 0.15, gain: 0.8, pitch: 0.1, bus: 'voice' }, // bandits hit
+    thud: { max: 2, cooldown: 0.1, gain: 0.7, pitch: 0.1 }, // a body in the dust, a shot into a horse's saddle
+    glass: { max: 2, cooldown: 0.08, gain: 0.55, pitch: 0.1 },
+    wood: { max: 3, cooldown: 0.05, gain: 0.6, pitch: 0.12 },
+    whiz: { max: 2, cooldown: 0.1, gain: 0.4, pitch: 0.15 }, // a near miss past your ear
+    hurt: { max: 1, cooldown: 0.25, gain: 0.8, pitch: 0.06, bus: 'voice', priority: 1 }, // you, hit
+    cower: { max: 2, cooldown: 0.6, gain: 0.5, pitch: 0.12, bus: 'voice' }, // passengers yelling
+    bugle: { max: 1, cooldown: 3, gain: 0.75, pitch: 0, bus: 'interface', priority: 2 }, // bandits incoming
+    shout: { max: 1, cooldown: 2, gain: 0.8, pitch: 0.05, bus: 'voice', priority: 1 }, // "Bandits!"
   },
+  gallop: { gain: 0.5, range: 160 }, // far-off gallop rumble loop (the 3 nearest horses get real hoofbeats)
+  hoofRange: 45, // m: hoofbeats only from horses this near
+  hoofVoices: 3, // horses at once that play hoofbeats
   // Cab loops (gain 0 when idle): positioned at the engine.
   loops: { whistle: 0.75, safety: 0.55, squeal: 0.4, hiss: 0.35, roar: 0.45 },
   vibrate: { warning: [120, 70, 120], burst: [300, 100, 300], hammer: 18, clean: 12, land: 22 },
@@ -566,6 +688,9 @@ export const MUSIC = {
   travel: { gain: 0.5 },
   tension: { gain: 0.42 }, // low strings while boiler pressure is in the red
   station: { gain: 0.5, guitar: 0.55, harmonica: 0.32 }, // fingerpicked guitar and harmonica at a station (replaces the travel layer)
+  drums: { gain: 0.55 }, // bandit attack: kick, snare and toms on the beat clock
+  brass: { gain: 0.4 }, // bandit attack: brass stabs on the chord tones
+  fightBpm: 112, // attack tempo floor: the fight drives the beat even if the train is slow
   // Chord progression (one chord per bar): root note (MIDI) + chord tones.
   progression: [
     { root: 43, tones: [55, 59, 62, 67, 71] }, // G

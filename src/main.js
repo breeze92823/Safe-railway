@@ -30,6 +30,14 @@ import { createPassengers } from './passengers/passengers.js'
 import { createHud } from './hud.js'
 import { createWanted } from './station/wanted.js'
 import { createInspection } from './inspect/inspection.js'
+import { createInspectAudio } from './audio/inspectAudio.js'
+import { createBanditAudio } from './audio/banditAudio.js'
+import { createGun } from './combat/gun.js'
+import { createEffects } from './combat/effects.js'
+import { createCombat } from './combat/combat.js'
+import { createRiders } from './bandits/riders.js'
+import { createDirector } from './bandits/director.js'
+import { createReveal } from './bandits/reveal.js'
 import { createPerf } from './perf.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
@@ -174,7 +182,20 @@ const passengers = createPassengers({ scene, stations, train, riding, camera, sf
 // --- Wanted board (Phase 5): posters of this station's outlaws; E or READ POSTERS opens them ---
 const wanted = createWanted({ scene, stations, hud, sfx: stationAudio })
 // --- Inspection (Phase 6): papers, the question, hat, beard, baggage; Board / Refuse / Arrest ---
-const inspection = createInspection({ scene, camera, renderer, lighting, canvas: renderer.domElement, stations, passengers, wanted, hud, particles, quality, train })
+const inspectSfx = createInspectAudio()
+const gun = createGun({ camera, scene, particles, sfx: inspectSfx }) // the one revolver (inspection and fights)
+const inspection = createInspection({ scene, camera, renderer, lighting, canvas: renderer.domElement, stations, passengers, wanted, hud, particles, quality, train, gun, sfx: inspectSfx })
+// --- Bandits (Phase 7): riders, the chase, the fight aboard, outlaws revealing themselves ---
+const banditSfx = createBanditAudio()
+const effects = createEffects({ scene, camera, particles, train, quality, sfx: banditSfx })
+const riders = createRiders({ scene, camera, train, terrain, particles, effects, sfx: banditSfx, quality })
+let reveal = null
+const folks = { raycast: (o, d, max) => reveal?.raycast(o, d, max) ?? null, hit: (f, d) => reveal?.hit(f, d) }
+const combat = createCombat({ camera, canvas: renderer.domElement, gun, riding, train, terrain, stations, effects, sfx: banditSfx, riders, folks, inspection })
+riders.setTarget(combat)
+const director = createDirector({ riders, combat, passengers, stations, train, effects, sfx: banditSfx, hud, music })
+reveal = createReveal({ passengers, stations, train, camera, combat, sfx: { play: (n, p, o) => (banditSfx.play(n, p, o) || inspectSfx.play(n, p, o)) }, hud, particles, arrest: inspection.arrest, director })
+reveal.setEffects(effects)
 onKey('KeyE', () => wanted.read()) // (at the inspection spot, E is Use: inspection.js takes it first)
 const SM = STATION.music
 let stationMusic = false
@@ -242,6 +263,8 @@ if (import.meta.env.DEV || DEV_MODE) {
   // U: paint the outlaws' coats red (to check the posters against the crowd).
   let marked = false
   onKey('KeyU', () => passengers.markOutlaws((marked = !marked)))
+  // Y: a bandit attack now (with its warning).
+  onKey('KeyY', () => director.now())
 }
 installTouch({ day: () => lighting.toggleDayNight(), respawn })
 
@@ -280,6 +303,10 @@ renderer.setAnimationLoop(() => {
   passengers.update(dt)
   wanted.update()
   inspection.update(dt)
+  reveal.update(dt)
+  director.update(dt)
+  riders.update(dt)
+  combat.update(dt)
   player.offSurface = player.riding || stations.groundAt(player.position.x, player.position.z) < player.position.y - 0.3 ? 'sand' : 'wood'
   hud.update(dt)
 
@@ -288,7 +315,9 @@ renderer.setAnimationLoop(() => {
   playerGroup.rotation.y = player.facing
 
   updateCamera(camera, dt)
-  inspection.afterCamera(dt, getYaw()) // the revolver in hand, and its aim zoom
+  combat.afterCamera() // knocked down: the view drops and tips
+  gun.update(dt, getYaw(), Math.abs(inputState.move.x) + Math.abs(inputState.move.z) > 0.1) // the revolver in hand, and its aim zoom
+  effects.update(dt)
 
   // Streaming: track pieces and terrain around the train and the player.
   nearTimer -= dt
@@ -359,5 +388,5 @@ if (import.meta.env.DEV) {
     const pitch = -Math.atan2(b.y - eye, Math.hypot(b.x - a.x, b.z - a.z)) // + looks down
     inputState.look.dy += (pitch - getPitch()) / (CAMERA.lookSensitivity * getCameraSensitivity())
   }
-  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, engineSim: train.engineSim }
+  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, engineSim: train.engineSim }
 }

@@ -161,6 +161,32 @@ function finish(c) {
 
 // --- Outlaws -------------------------------------------------------------------------
 
+// The outlaw under the disguise (Phase 7: one let through throws it off aboard): the
+// true face, plain trail clothes, a cowboy hat (unless the bald head was the secret).
+export function unmask(look) {
+  const c = { ...look, face: { ...look.face }, items: {}, disguise: null }
+  const kind = look.disguise?.kind
+  if (kind === 'lady') {
+    c.female = false
+    c.hat = 'cowboy'
+    c.scale = Math.min(c.scale, PASSENGERS.height[1])
+  }
+  if (kind === 'preacher' || kind === 'doctor') {
+    c.tails = false
+    c.coat = K.doctor
+    c.hat = 'cowboy'
+    c.hatColor = '#3a2c20'
+  }
+  if (kind === 'hat') c.hat = 'none'
+  if (c.hat === 'bonnet') c.hat = 'cowboy'
+  c.bag = 'none'
+  c.watch = false
+  c.vest = true
+  c.items.heavyBoots = look.items.heavyBoots
+  if (kind === 'bandana') c.items.bandana = 'up' // the bandana stays up: a bandit's habit
+  return finish(c)
+}
+
 // The true-face setup each disguise needs, then the disguise itself.
 const SETUP = {
   beard(c, rand) {

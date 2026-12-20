@@ -75,7 +75,7 @@ function build() {
     panner.rolloffFactor = P.rolloff
     panner.maxDistance = P.maxDistance
     const stereo = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain()
-    slots.push({ input, panner, stereo, source: null, end: 0, start: 0, name: '', priority: 0, routed: null, bus: null })
+    slots.push({ input, panner, stereo, source: null, end: 0, start: 0, name: '', group: null, rank: 0, priority: 0, routed: null, bus: null })
   }
   return true
 }
@@ -99,8 +99,10 @@ export function setSpatial(on) {
 export const isSpatialPreset = () => spatial
 
 // Registers a sound: buffers is an array of variants (AudioBuffer).
-export function register(name, buffers, { bus = 'effects', max = 4, cooldown = 0.03, gain = 1, pitch = 0.05, priority = 0 } = {}) {
-  sounds.set(name, { buffers, bus, max, cooldown, gain, pitch, priority, last: -1 })
+// group: sounds sharing one cap (every gun: 'gun'), the group's cap being the members' max;
+// a member of higher rank takes the oldest lower-ranked voice when the group is full.
+export function register(name, buffers, { bus = 'effects', max = 4, cooldown = 0.03, gain = 1, pitch = 0.05, priority = 0, group = null, rank = 0 } = {}) {
+  sounds.set(name, { buffers, bus, max, cooldown, gain, pitch, priority, group, rank, last: -1 })
 }
 
 // Wraps channel data (one Float32Array per channel) into an AudioBuffer.
@@ -153,6 +155,24 @@ export function play(name, opts = {}) {
   let active = 0
   for (const s of slots) if (s.name === name && s.end > now) active++
   if (active >= snd.max) return false
+  if (snd.group) {
+    let inGroup = 0
+    let victim = null
+    for (const s of slots) {
+      if (s.group !== snd.group || s.end <= now) continue
+      inGroup++
+      if (s.rank < snd.rank && (!victim || s.start < victim.start)) victim = s
+    }
+    if (inGroup >= snd.max) {
+      if (!victim) return false
+      try {
+        victim.source?.stop()
+      } catch {
+        // Already stopped.
+      }
+      victim.end = now
+    }
+  }
   const slot = freeSlotFor(snd.priority, now)
   if (!slot) return false
 
@@ -191,6 +211,8 @@ export function play(name, opts = {}) {
   slot.start = when
   slot.end = when + buffer.duration / rate
   slot.name = name
+  slot.group = snd.group
+  slot.rank = snd.rank
   slot.priority = snd.priority
   snd.last = when
   if (snd.priority > 0) duck()

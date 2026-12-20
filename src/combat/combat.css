@@ -1,0 +1,311 @@
+/* Fight interface (combat/ui.js). The pad by the right thumb puts FIRE, ZOOM and RELOAD
+   exactly where they are at the inspection spot (inspect.css .insp-pad), with JUMP and
+   DUCK beside them (you need both on a roof). Tap targets >= 44 px; text readable at
+   360 px; nothing hover-only. Keys only with a mouse (no .touch-ui); pad only on touch. */
+.cmb {
+  position: fixed;
+  inset: 0;
+  z-index: 19;
+  pointer-events: none;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: #fff6e6;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
+.cmb * {
+  box-sizing: border-box;
+}
+.cmb .hidden {
+  display: none !important;
+}
+/* Drawn aboard: the jump / run / duck cluster makes way for the fight pad. */
+body.armed .touch-cluster {
+  display: none !important;
+}
+
+/* Crosshair. */
+.cmb-cross {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border: 2px solid rgba(255, 246, 230, 0.85);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  transition: transform 0.08s, border-color 0.08s;
+}
+.cmb-cross::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: #fff6e6;
+}
+.cmb-cross.hot {
+  border-color: #ff4a32;
+  transform: scale(1.35);
+}
+.cmb-cross.no {
+  border-color: #9a9a9a;
+  border-style: dashed;
+}
+.cmb-label {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 22px);
+  transform: translateX(-50%);
+  padding: 3px 10px;
+  border-radius: 9px;
+  background: rgba(26, 16, 10, 0.6);
+  font-size: clamp(13px, 3.4vmin, 16px);
+  white-space: nowrap;
+}
+
+/* Buttons (same look as the inspection pad). */
+.cmb-btn {
+  pointer-events: auto;
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 2px solid rgba(255, 236, 200, 0.45);
+  border-radius: 50%;
+  background: rgba(46, 28, 18, 0.7);
+  color: #fff6e6;
+  font: 600 13px / 1 'Fredoka', system-ui, sans-serif;
+  touch-action: none;
+  cursor: pointer;
+}
+.cmb-btn:active,
+.cmb-btn.on {
+  background: rgba(196, 140, 50, 0.92);
+}
+.cmb-pad {
+  position: absolute;
+  right: calc(var(--safe-r) + 14px);
+  bottom: calc(var(--safe-b) + 18px);
+  width: 176px;
+  height: 176px;
+  display: none;
+}
+.touch-ui .cmb-pad {
+  display: block;
+}
+.cmb-pad .fire {
+  right: 0;
+  bottom: 0;
+  width: 92px;
+  height: 92px;
+  font-size: 18px;
+  background: rgba(150, 36, 24, 0.8);
+}
+.cmb-pad .fire.hot {
+  background: rgba(210, 48, 30, 0.95);
+  border-color: #fff;
+}
+.cmb-pad .jump {
+  right: 100px;
+  bottom: 6px;
+  width: 70px;
+  height: 70px;
+}
+.cmb-pad .zoom {
+  right: 14px;
+  bottom: 102px;
+  width: 58px;
+  height: 58px;
+  font-size: 12px;
+}
+.cmb-pad .reload {
+  right: 96px;
+  bottom: 96px;
+  width: 50px;
+  height: 50px;
+  font-size: 22px;
+}
+.cmb-pad .duck {
+  right: 176px;
+  bottom: 10px;
+  width: 58px;
+  height: 58px;
+  font-size: 12px;
+}
+/* Draw / holster (touch): above the pad (or the jump cluster). */
+.cmb-gun {
+  right: calc(var(--safe-r) + 22px);
+  bottom: calc(var(--safe-b) + 214px);
+  width: 56px;
+  height: 56px;
+  font-size: 12px;
+  display: none;
+}
+.touch-ui .cmb-gun {
+  display: flex;
+}
+.cmb-gun.drawn {
+  background: rgba(120, 30, 20, 0.75);
+}
+
+/* Six chambers. */
+.cmb-ammo {
+  position: absolute;
+  right: calc(var(--safe-r) + 18px);
+  bottom: calc(var(--safe-b) + 18px);
+  display: flex;
+  gap: 5px;
+  padding: 6px 9px;
+  border-radius: 12px;
+  background: rgba(26, 16, 10, 0.6);
+}
+.touch-ui .cmb-ammo {
+  bottom: calc(var(--safe-b) + 280px);
+}
+.cmb-ammo .ch {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid #c9a040;
+}
+.cmb-ammo .ch.on {
+  background: #e8c060;
+}
+.cmb-ammo.reloading .ch {
+  animation: cmb-blink 0.2s ease-in-out infinite alternate;
+}
+@keyframes cmb-blink {
+  to {
+    opacity: 0.3;
+  }
+}
+
+/* Health: a short bar at the top centre (clear of the platform toolbar top-left). */
+.cmb-health {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--safe-t) + 52px);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: rgba(26, 16, 10, 0.6);
+  font-size: 14px;
+  transition: opacity 0.3s;
+}
+.cmb-health.off {
+  opacity: 0;
+}
+.cmb-health .bar {
+  width: clamp(110px, 32vw, 200px);
+  height: 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+.cmb-health .fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #d8402a, #f0a040);
+  transform-origin: left center;
+  transition: transform 0.15s;
+}
+.cmb-health.low .fill {
+  background: #e02a1a;
+  animation: cmb-blink 0.35s ease-in-out infinite alternate;
+}
+
+/* Hit: red at the screen edge. */
+.cmb-hurt {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at center, rgba(180, 0, 0, 0) 52%, rgba(190, 10, 0, 0.55) 100%);
+  opacity: 0;
+}
+/* Knocked down. */
+.cmb-down {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 6px;
+  background: radial-gradient(ellipse at center, rgba(20, 10, 6, 0.35) 30%, rgba(10, 4, 2, 0.85) 100%);
+  font-size: clamp(22px, 6vmin, 34px);
+  font-weight: 700;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transition: opacity 0.4s;
+}
+.cmb-down.on {
+  opacity: 1;
+}
+.cmb-down .s {
+  font-size: clamp(14px, 3.6vmin, 18px);
+  font-weight: 500;
+}
+.cmb-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-b) + 18px);
+  transform: translateX(-50%);
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: rgba(26, 16, 10, 0.6);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.cmb-hint kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+  font: inherit;
+}
+.touch-ui .cmb-hint {
+  display: none;
+}
+.cmb-toast {
+  position: absolute;
+  left: 50%;
+  top: 30%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: rgba(26, 16, 10, 0.72);
+  font-size: clamp(14px, 3.8vmin, 18px);
+  white-space: nowrap;
+}
+
+/* Drawn aboard: the touch context button (STEP OFF, CLIMB...) moves up over the pad, the gun button and the chambers. */
+body.armed .climb:not(.pull) {
+  bottom: calc(var(--safe-b) + 314px);
+}
+/* Short screens (phones in landscape): the gun button and the context button sit left of the pad. */
+@media (max-height: 500px) {
+  .cmb-gun {
+    right: calc(var(--safe-r) + 250px);
+    bottom: calc(var(--safe-b) + 22px);
+  }
+  .touch-ui .cmb-ammo {
+    bottom: calc(var(--safe-b) + 204px);
+  }
+  body.armed .climb:not(.pull) {
+    right: calc(var(--safe-r) + 250px);
+    bottom: calc(var(--safe-b) + 92px);
+  }
+}

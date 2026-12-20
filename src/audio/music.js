@@ -1,12 +1,15 @@
 import { MUSIC } from '../config.js'
 import * as audio from './audio.js'
-import { bowed, harmonica, pluck, strum } from './synth.js'
+import { bowed, brass, harmonica, kick, pluck, snare, strum, tom } from './synth.js'
 
 // Layered music. One beat clock, one key, one tempo for every layer; a layer
 // switched on or off only fades on the next bar line, so layers never drift out
 // of sync and nothing restarts on events. Notes are scheduled a little ahead on
 // the audio clock (MUSIC.lookahead) from a timer, independent of frame rate.
 //
+// Phase 7 adds the bandit attack: a drums layer (kick, snare, toms) and a brass layer
+// (stabs on the chord tones), both on the same beat clock; the fight holds the tempo
+// up (MUSIC.fightBpm) so a slow train still gets a driving beat.
 // Phase 4 adds the station layer (fingerpicked guitar and harmonica), which takes
 // over from the travel layer while the train pulls in, waits and pulls out.
 // Phase 2 adds the tension layer (low strings) while boiler pressure is in the red;
@@ -114,9 +117,17 @@ export function request(name, source, on) {
 }
 
 // Tempo follows the train: 0..speedForMax m/s -> bpm.min..max.
+let fight = false
 export function setSpeed(speed) {
   const t = Math.max(0, Math.min(1, speed / MUSIC.speedForMax))
   targetBpm = MUSIC.bpm.min + (MUSIC.bpm.max - MUSIC.bpm.min) * t
+  if (fight) targetBpm = Math.max(targetBpm, MUSIC.fightBpm)
+}
+// A bandit attack: drums and brass in on the next bar line, the tempo driven up.
+export function setFight(on) {
+  fight = on
+  setLayer('drums', on)
+  setLayer('brass', on)
 }
 
 function scheduleBeat(t) {
@@ -213,6 +224,60 @@ function stationParts(bar, inBar, t, beatDur, layer) {
   }
 }
 
+// --- Bandit attack: drums and brass (Phase 7) ---
+let fightKit = null
+async function renderFight(ctx) {
+  const sr = ctx.sampleRate
+  const idle = () => new Promise((r) => setTimeout(r, 0))
+  const kit = { kick: [], snare: [], tom: [], brass: new Map() }
+  for (let v = 0; v < 3; v++) {
+    kit.kick.push(audio.makeBuffer([kick(sr, v)]))
+    kit.snare.push(audio.makeBuffer([snare(sr, v)]))
+  }
+  await idle()
+  for (const m of [45, 50, 55]) kit.tom.push(audio.makeBuffer([tom(sr, m)]))
+  await idle()
+  const beat = 60 / MUSIC.fightBpm
+  for (const chord of MUSIC.progression) {
+    for (const m of [chord.tones[0], chord.tones[1], chord.tones[2], chord.root + 12]) {
+      for (const len of [0.5, 1.5]) {
+        const key = `${m}:${len}`
+        if (!kit.brass.has(key)) {
+          kit.brass.set(key, audio.makeBuffer([brass(sr, m, len * beat * 0.9, m)]))
+          await idle()
+        }
+      }
+    }
+  }
+  return kit
+}
+const pickOf = (list) => list[Math.floor(Math.random() * list.length)]
+
+// Gallop rhythm: kick on 1 and the "and" of 2, snare on 2 and 4, a tom fill into every 4th bar.
+function drumParts(bar, inBar, t, beatDur, layer) {
+  if (!fightKit) return
+  const K = fightKit
+  if (inBar === 0 || inBar === 2) note(pickOf(K.kick), layer, t, inBar === 0 ? 0.95 : 0.75)
+  if (inBar === 1) note(pickOf(K.kick), layer, t + beatDur * 0.5, 0.55)
+  if (inBar === 1 || inBar === 3) note(pickOf(K.snare), layer, t, 0.7)
+  // Galloping ghost notes on the snare (da-da-DUM).
+  note(pickOf(K.snare), layer, t + beatDur * 0.75, 0.16)
+  if (bar % 4 === 3 && inBar === 3) for (let k = 0; k < 3; k++) note(K.tom[2 - k], layer, t + (beatDur * k) / 3, 0.6)
+}
+
+// Brass: a long chord stab on the bar line, short pushes on the off-beat of 3 (two bars in four).
+function brassParts(bar, inBar, t, beatDur, layer) {
+  if (!fightKit) return
+  const chord = MUSIC.progression[bar % MUSIC.progression.length]
+  const B = fightKit.brass
+  if (inBar === 0) {
+    for (const m of [chord.tones[0], chord.tones[1], chord.tones[2]]) note(B.get(`${m}:1.5`), layer, t, 0.4)
+  }
+  if (inBar === 2 && bar % 2 === 1) {
+    for (const m of [chord.tones[1], chord.root + 12]) note(B.get(`${m}:0.5`), layer, t + beatDur * 0.5, 0.35)
+  }
+}
+
 function tick() {
   const ctx = audio.context()
   if (!ctx || ctx.state !== 'running') return
@@ -241,6 +306,11 @@ export function start() {
     station = await renderStation(ctx)
     addLayer('station', MUSIC.station.gain, stationParts)
     if (pending.get('station')) setLayer('station', true)
+    fightKit = await renderFight(ctx)
+    addLayer('drums', MUSIC.drums.gain, drumParts)
+    addLayer('brass', MUSIC.brass.gain, brassParts)
+    if (pending.get('drums')) setLayer('drums', true)
+    if (pending.get('brass')) setLayer('brass', true)
   })
 }
 

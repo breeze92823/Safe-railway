@@ -1,0 +1,148 @@
+import { Vector3 } from 'three'
+import { ATTACKS, COMBAT, REVEAL } from '../config.js'
+
+// The attack director (Phase 7). 1-4 bandit attacks per run (a run is ATTACKS.run
+// seconds until runs exist), each at a random time between stations: the train must be
+// rolling and well clear of any station. An attack is warned a few seconds ahead (dust
+// rising on the horizon where they come from, a passenger's shout, the bugle sting, the
+// tension strings), then rides in: 2-6 riders, 45-90 s, the drums and brass layers on the
+// beat. It ends when the last rider falls ("Bandits beaten!") or the time runs out (the
+// rest ride off). An outlaw revealing himself aboard signals one ahead of schedule.
+//
+// It also keeps the fight state that others follow: combat (the health bar, the gun
+// allowed at a stop), the passengers' cowering, the music. Several sources may hold it
+// (an attack, each revealed outlaw): on while any does.
+
+const rr = (a, b) => a + Math.random() * (b - a)
+
+export function createDirector({ riders, combat, passengers, stations, train, effects, sfx, hud, music }) {
+  const st = {
+    phase: 'idle', // idle | warn | attack
+    t: 0,
+    next: rr(...ATTACKS.firstAfter), // s until the next attack may start
+    length: 0,
+    planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)),
+    done: 0,
+    runT: 0,
+    signalled: false,
+    calmT: -1,
+    riders: 0,
+    downs: 0,
+  }
+  const sources = new Set()
+  const v3 = new Vector3()
+
+  function request(source, on) {
+    const before = sources.size > 0
+    if (on) sources.add(source)
+    else sources.delete(source)
+    const now = sources.size > 0
+    if (now === before) return
+    combat.fighting = now
+    music.setFight(now)
+    music.request('tension', 'fight', now)
+    if (now) {
+      passengers.setAlarm(true)
+      st.calmT = -1
+    } else st.calmT = COMBAT.calm // they sit up a little after it goes quiet
+  }
+
+  // The gang coming: dust on the horizon, the shout, the bugle, the gun out.
+  function warn() {
+    st.phase = 'warn'
+    st.t = 0
+    st.length = rr(...ATTACKS.warn)
+    st.riders = riders.spawn(Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)))
+    st.downs = 0
+    if (riders.centre(v3)) {
+      for (let i = 0; i < 4; i++) effects.cloud(v3.x + (Math.random() - 0.5) * 30, v3.y, v3.z + (Math.random() - 0.5) * 30, 16 + Math.random() * 10, st.length + 4, 0, 0)
+    }
+    sfx.play('bugle', null)
+    setTimeout(() => sfx.play('shout', null, { rate: 0.95 + Math.random() * 0.2 }), 600)
+    hud.banner('Bandits!', 'Riders coming in fast', 'bad', 2.4)
+    combat.alarm()
+    music.request('tension', 'warn', true)
+    request('attack', true)
+  }
+  function start() {
+    st.phase = 'attack'
+    st.t = 0
+    st.length = rr(...ATTACKS.length)
+    music.request('tension', 'warn', false)
+  }
+  function end(beaten) {
+    if (st.phase === 'idle') return
+    const was = st.phase
+    st.phase = 'idle'
+    st.t = 0
+    st.done++
+    st.next = rr(...ATTACKS.gap)
+    music.request('tension', 'warn', false)
+    riders.retreat()
+    request('attack', false)
+    if (was === 'attack' || beaten) hud.banner('Bandits beaten!', beaten ? 'Every last one in the dust' : 'They turned tail and rode off', 'good', ATTACKS.banner)
+  }
+
+  riders.onDown(() => {
+    st.downs++
+  })
+  // A stop: an attack still going breaks off; the glazier sees to the windows.
+  stations.onArrive(() => {
+    if (st.phase !== 'idle') end(false)
+    effects.clearCracks()
+  })
+  stations.onDepart(() => {
+    if (st.phase === 'idle') st.next = Math.max(st.next, rr(...ATTACKS.firstAfter))
+  })
+
+  function canStart() {
+    return Math.abs(train.speed) > ATTACKS.minSpeed && Math.abs(stations.offset) > ATTACKS.stationClear && !stations.stopped
+  }
+
+  return {
+    request,
+    // An outlaw revealed aboard: his gang rides in a little later.
+    signal() {
+      st.signalled = true
+      if (st.phase === 'idle') st.next = Math.min(st.next, rr(...REVEAL.attackAfter))
+    },
+    update(dt) {
+      st.runT += dt
+      if (st.runT > ATTACKS.run) {
+        st.runT = 0
+        st.done = 0
+        st.planned = Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49))
+      }
+      if (st.calmT >= 0 && (st.calmT -= dt) < 0) passengers.setAlarm(sources.size > 0)
+      st.t += dt
+      switch (st.phase) {
+        case 'idle':
+          st.next -= dt
+          if (st.next <= 0 && (st.done < st.planned || st.signalled)) {
+            if (canStart()) {
+              st.signalled = false
+              warn()
+            } else st.next = 2
+          }
+          break
+        case 'warn':
+          if (st.t > st.length) start()
+          break
+        case 'attack':
+          if (riders.active === 0) end(true)
+          else if (st.t > st.length) end(false)
+          break
+      }
+    },
+    // Dev (Y): an attack now (with its warning).
+    now() {
+      if (st.phase !== 'idle') return st.phase
+      warn()
+      return `${st.riders} riders`
+    },
+    stop: () => end(false),
+    get state() {
+      return { phase: st.phase, t: +st.t.toFixed(1), next: +st.next.toFixed(1), done: st.done, planned: st.planned, riders: riders.list, fight: [...sources] }
+    },
+  }
+}

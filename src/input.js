@@ -52,9 +52,17 @@ function recomputeMove() {
   if (held.has('KeyS') || held.has('ArrowDown')) z -= 1
   if (held.has('KeyD') || held.has('ArrowRight')) x += 1
   if (held.has('KeyA') || held.has('ArrowLeft')) x -= 1
-  inputState.move.x = Math.max(-1, Math.min(1, x + touch.x))
-  inputState.move.z = Math.max(-1, Math.min(1, z + touch.z))
+  const k = stunned ? 0 : 1
+  inputState.move.x = Math.max(-1, Math.min(1, x + touch.x)) * k
+  inputState.move.z = Math.max(-1, Math.min(1, z + touch.z)) * k
   inputState.sprint = held.has('ShiftLeft') || held.has('ShiftRight') || touch.sprint
+}
+
+// Knocked down (combat/combat.js): no walking until back on your feet; held keys count again after.
+let stunned = false
+export function setStunned(on) {
+  stunned = on
+  recomputeMove()
 }
 
 // Joystick vector, each axis -1..1 (analog: a half tilt walks at half speed).

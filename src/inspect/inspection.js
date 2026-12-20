@@ -7,7 +7,6 @@ import { createInspectAudio, voiceRate } from '../audio/inspectAudio.js'
 import { vibrate } from '../audio/engineAudio.js'
 import { BONE } from '../passengers/look.js'
 import { FACE } from '../passengers/faces.js'
-import { createAim } from './aim.js'
 import { createArrest } from './arrest.js'
 import { createBaggage } from './baggage.js'
 import { createNotice } from './notice.js'
@@ -36,13 +35,13 @@ const KIND_TEXT = { plain: 'with no disguise', beard: 'wearing a fake beard', ha
 const RANGE = 6 // m the crosshair reaches
 const SPOT_BUSY = new Set(['approach', 'cuff', 'struggle']) // an arrest still on the spot
 
-export function createInspection({ scene, camera, renderer, lighting, canvas, stations, passengers, wanted, hud, particles, quality, train }) {
-  const sfx = createInspectAudio()
+export function createInspection({ scene, camera, renderer, lighting, canvas, stations, passengers, wanted, hud, particles, quality, train, gun, sfx: sharedSfx }) {
+  const sfx = sharedSfx ?? createInspectAudio()
   const sharp = createSharpFace({ scene, renderer })
   const baggage = createBaggage({ scene, stations, sfx })
   const arrest = createArrest({ scene, passengers, particles, sfx, quality })
   const notice = createNotice({ scene, stations })
-  const aim = createAim({ camera, scene, particles, sfx })
+  const aim = gun.aim // the shared revolver (combat/gun.js)
   const ui = createInspectUi({
     fire: () => fire(),
     use: () => use(),
@@ -138,7 +137,7 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     ui.setWho(session ? `Passenger ${session.decided + 1} of ${session.decided + remaining()}` : 'Passenger')
     ui.show(true)
     ui.hideBubble()
-    aim.setDrawn(true)
+    gun.request('inspect', true)
     request('tension', 'inspect', true)
     sfx.play('voice', headPos(p), { rate: voiceRate(p.look), gain: 0.5 })
     p.talkFor = 0.6 // "Afternoon."
@@ -157,7 +156,7 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     if (baggage.isOpen) baggage.close()
     if (ui.papersOpen) ui.papers(false)
     ui.show(false)
-    aim.setDrawn(false)
+    gun.request('inspect', false)
     aim.setAiming(false)
     ui.setZoom(false)
     request('tension', 'inspect', false)
@@ -472,6 +471,7 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     if (kind === 'board') {
       if (t) outlaw ? t.letThrough++ : t.honestBoarded++
       if (outlaw && session) session.notes.push(`${p.look.outlaw.name} boarded as "${name}", ${KIND_TEXT[p.look.outlaw.kind]}.`)
+      if (outlaw) p.letThrough = true // Phase 7: reveals themselves 1-3 minutes after departure (bandits/reveal.js)
       ui.stamp('BOARD', 'good')
       sfx.play('stamp', null)
       sfx.play('chime', null)
@@ -613,11 +613,8 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     }
   }
 
-  // After the first-person camera: the revolver and the aim zoom.
-  function afterCamera(dt, yaw) {
-    const moving = Math.abs(inputState.move.x) + Math.abs(inputState.move.z) > 0.1
-    aim.update(dt, yaw, moving)
-  }
+  // After the first-person camera: the revolver and its aim zoom (now combat/gun.js, main.js).
+  function afterCamera() {}
 
   // At night the inspection is lit as if by the inspector's lantern.
   let baseExposure = renderer.toneMappingExposure
@@ -669,5 +666,6 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
         .map((p) => ({ name: p.dossier.name, outlaw: p.look.outlaw ? `${p.look.outlaw.name} (${p.look.outlaw.kind})` : null, state: p.state, forged: p.dossier.forged, bad: p.dossier.bad, flag: p.dossier.flag, nerves: +p.dossier.nerves.toFixed(2), answer: p.dossier.answer }))
     },
     ui,
+    arrest, // Phase 7: outlaws beaten aboard are cuffed at the next stop
   }
 }

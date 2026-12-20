@@ -884,6 +884,11 @@ export function voice(sr, seed, kind = 'talk') {
     effort: { dur: 0.3, f0: 115, syl: [0.26, 0.28], gap: 0, glide: -0.1, breath: 0.65 },
     protest: { dur: 1.0, f0: 160, syl: [0.07, 0.13], gap: 0.05, glide: 0.25, breath: 0.3 },
     huff: { dur: 0.55, f0: 105, syl: [0.18, 0.22], gap: 0, glide: -0.3, breath: 1.4 },
+    // Phase 7: a bandit's whoop, a passenger's cry, the alarm shout, a bandit hit.
+    yell: { dur: 0.75, f0: 150, syl: [0.22, 0.5], gap: 0, glide: 0.6, breath: 0.25 },
+    cower: { dur: 0.7, f0: 210, syl: [0.3, 0.68], gap: 0, glide: -0.25, breath: 0.35 },
+    shout: { dur: 0.8, f0: 140, syl: [0.2, 0.38], gap: 0.02, glide: 0.35, breath: 0.2 },
+    hit: { dur: 0.35, f0: 120, syl: [0.3, 0.33], gap: 0, glide: -0.55, breath: 0.5 },
   }[kind]
   const len = Math.floor(sr * P.dur)
   const out = new Float32Array(len)
@@ -985,4 +990,208 @@ export function dryfire(sr) {
   noiseHit(d, sr, 0, 0.006, 0.0012, 0.8, rand)
   partial(d, sr, 0, 2400, 0.01, 0.4)
   return normalize(d, 0.6)
+}
+
+
+// --- Bandits (Phase 7) ---------------------------------------------------------------------
+
+// A bandit's six-gun: more crack and less body than yours, heard from out in the open.
+export function banditShot(sr, variant) {
+  const rand = mulberry32(5100 + variant)
+  const len = Math.floor(sr * 1.1)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.015, 0.0018, 1, rand)
+  const body = noise(len, rand)
+  biquad(body, sr, 'bandpass', 900 + variant * 160, 0.6)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] += body[i] * (Math.exp(-t / 0.035) * 0.8 + Math.exp(-t / 0.45) * 0.18) // a long open-air echo
+  }
+  partial(d, sr, 0, 80 + variant * 9, 0.07, 0.6)
+  // The slap back off the coaches.
+  noiseHit(d, sr, 0.11 + variant * 0.02, 0.05, 0.012, 0.25, rand)
+  biquad(d, sr, 'highpass', 70, 0.7)
+  return normalize(d, 0.9)
+}
+
+// A hoofbeat on hard sand: a dull knock and a scatter of grit.
+export function hoof(sr, variant) {
+  const rand = mulberry32(5200 + variant)
+  const len = Math.floor(sr * 0.16)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 500 + variant * 90, 1.1)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.018)
+  partial(d, sr, 0, 95 + variant * 12, 0.03, 1.1)
+  partial(d, sr, 0.002, 230 + variant * 20, 0.012, 0.4)
+  const grit = noise(len, rand)
+  biquad(grit, sr, 'highpass', 2500, 0.7)
+  for (let i = 0; i < len; i++) d[i] += grit[i] * 0.08 * Math.exp(-i / sr / 0.05)
+  return normalize(d, 0.8)
+}
+
+// A horse's snort: a blast of breath through the nostrils, a flutter.
+export function snort(sr, variant) {
+  const rand = mulberry32(5300 + variant)
+  const dur = 0.5
+  const len = Math.floor(sr * dur)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 700 + variant * 120, 0.7)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] *= Math.sin(Math.PI * Math.min(1, t / dur)) ** 0.6 * (0.6 + 0.4 * Math.sin(t * 2 * Math.PI * 38))
+  }
+  return normalize(d, 0.6)
+}
+
+// A whinny: a high voiced neigh that wobbles down.
+export function whinny(sr, variant) {
+  const rand = mulberry32(5400 + variant)
+  const dur = 1.1
+  const len = Math.floor(sr * dur)
+  const d = new Float32Array(len)
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const f = (900 - 520 * (t / dur) + 60 * variant) * (1 + 0.06 * Math.sin(2 * Math.PI * 17 * t))
+    ph += (2 * Math.PI * f) / sr
+    const env = Math.min(1, t / 0.05) * Math.exp(-t / 0.5)
+    d[i] = (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + 0.25 * Math.sin(3 * ph) + (rand() - 0.5) * 0.4) * env
+  }
+  biquad(d, sr, 'bandpass', 1400, 0.6)
+  return normalize(d, 0.55)
+}
+
+// A body hitting the dust: a soft heavy thump.
+export function thud(sr, variant) {
+  const rand = mulberry32(5500 + variant)
+  const len = Math.floor(sr * 0.3)
+  const d = noise(len, rand)
+  biquad(d, sr, 'lowpass', 350 + variant * 60, 0.9)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.05)
+  partial(d, sr, 0, 60 + variant * 7, 0.08, 1.2)
+  return normalize(d, 0.85)
+}
+
+// A window cracking: a sharp tick and a short tinkle of shards.
+export function glassCrack(sr, variant) {
+  const rand = mulberry32(5600 + variant)
+  const len = Math.floor(sr * 0.5)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.01, 0.0015, 0.9, rand)
+  for (let k = 0; k < 7 + variant; k++) partial(d, sr, 0.01 + rand() * 0.25, 3000 + rand() * 4000, 0.02 + rand() * 0.03, 0.25 * (1 - k / 12))
+  biquad(d, sr, 'highpass', 900, 0.7)
+  return normalize(d, 0.6)
+}
+
+// A bullet into the planks: a woody thock and a splintering crackle.
+export function woodHit(sr, variant) {
+  const rand = mulberry32(5700 + variant)
+  const len = Math.floor(sr * 0.22)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 1100 + variant * 180, 1.2)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / 0.02)
+  partial(d, sr, 0, 320 + variant * 40, 0.025, 0.8)
+  for (let k = 0; k < 5; k++) noiseHit(d, sr, 0.015 + rand() * 0.08, 0.004, 0.001, 0.3, rand)
+  return normalize(d, 0.75)
+}
+
+// A near miss: a short tearing whizz past the ear.
+export function whiz(sr, variant) {
+  const rand = mulberry32(5800 + variant)
+  const dur = 0.22
+  const len = Math.floor(sr * dur)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 2600 + variant * 500, 2.5)
+  for (let i = 0; i < len; i++) {
+    const t = i / len
+    d[i] *= Math.sin(Math.PI * t) ** 2
+  }
+  return normalize(d, 0.5)
+}
+
+// Brass: a bright stab (sawtooth-ish with a quick swell and growl). midi, seconds.
+export function brass(sr, midi, dur, seed = 0) {
+  const f = 440 * Math.pow(2, (midi - 69) / 12)
+  const len = Math.floor(sr * (dur + 0.15))
+  const d = new Float32Array(len)
+  const harmonics = Math.min(16, Math.floor(7000 / f))
+  let ph = 0
+  const det = 1 + (seed % 3) * 0.002
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    ph += (2 * Math.PI * f * det * (1 + 0.003 * Math.sin(2 * Math.PI * 6 * t))) / sr
+    // Brightness rises with the swell (a brass "blat").
+    const env = Math.min(1, t / 0.03) * (t > dur ? Math.exp(-(t - dur) / 0.05) : 1 - 0.3 * Math.min(1, t / dur))
+    let v = 0
+    for (let h = 1; h <= harmonics; h++) v += (Math.sin(ph * h) / h) * Math.min(1, env * 2 * (1.2 - h / harmonics))
+    d[i] = v * env
+  }
+  biquad(d, sr, 'lowpass', 2600, 0.8)
+  biquad(d, sr, 'peaking', 1100, 1.2, 4)
+  return normalize(d, 0.6)
+}
+
+// The bugle-like warning sting: a rising four-note call on one brass note set.
+export function bugle(sr) {
+  const notes = [[0, 67, 0.16], [0.18, 72, 0.16], [0.36, 76, 0.16], [0.56, 79, 0.7]]
+  const len = Math.floor(sr * 1.5)
+  const d = new Float32Array(len)
+  notes.forEach(([at, m, dur], k) => {
+    const n = brass(sr, m, dur, k)
+    const o = Math.floor(at * sr)
+    for (let i = 0; i < n.length && o + i < len; i++) d[o + i] += n[i]
+  })
+  return normalize(d, 0.75)
+}
+
+// Drums for the attack layer.
+export function kick(sr, variant) {
+  const len = Math.floor(sr * 0.4)
+  const d = new Float32Array(len)
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    ph += (2 * Math.PI * (48 + 90 * Math.exp(-t / 0.03) + variant * 2)) / sr
+    d[i] = Math.sin(ph) * Math.exp(-t / 0.16)
+  }
+  noiseHit(d, sr, 0, 0.005, 0.001, 0.4, mulberry32(5900 + variant))
+  return normalize(d, 0.9)
+}
+export function snare(sr, variant) {
+  const rand = mulberry32(5950 + variant)
+  const len = Math.floor(sr * 0.3)
+  const d = noise(len, rand)
+  biquad(d, sr, 'highpass', 1200, 0.7)
+  for (let i = 0; i < len; i++) d[i] *= Math.exp(-i / sr / (0.07 + variant * 0.01)) * 0.7
+  partial(d, sr, 0, 190 + variant * 8, 0.06, 0.8)
+  return normalize(d, 0.75)
+}
+export function tom(sr, midi) {
+  const f = 440 * Math.pow(2, (midi - 69) / 12)
+  const len = Math.floor(sr * 0.5)
+  const d = new Float32Array(len)
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    ph += (2 * Math.PI * f * (1 + 0.5 * Math.exp(-t / 0.02))) / sr
+    d[i] = Math.sin(ph) * Math.exp(-t / 0.22)
+  }
+  noiseHit(d, sr, 0, 0.01, 0.002, 0.25, mulberry32(Math.floor(f)))
+  return normalize(d, 0.8)
+}
+
+// Far-off gallop rumble (loop): many hooves blurred together into a drumming roll.
+export function gallopLoop(sr) {
+  const rand = mulberry32(6000)
+  const dur = 2.4
+  const len = Math.floor(sr * dur)
+  const d = new Float32Array(len)
+  const hits = Math.floor(dur * 14)
+  for (let k = 0; k < hits; k++) {
+    const at = (k / hits) * dur + (rand() - 0.5) * 0.03
+    partial(d, sr, Math.max(0, at), 80 + rand() * 50, 0.03, 0.5 + rand() * 0.5)
+    noiseHit(d, sr, Math.max(0, at), 0.02, 0.006, 0.25, rand)
+  }
+  biquad(d, sr, 'lowpass', 600, 0.7)
+  return normalize(seamless(d, sr, 0.2), 0.7)
 }
