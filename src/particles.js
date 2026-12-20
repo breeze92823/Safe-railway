@@ -39,7 +39,7 @@ const fragment = /* glsl */ `
     #include <colorspace_fragment>
   }`
 
-const KINDS = ['smoke', 'steam', 'dust', 'spark']
+const KINDS = ['smoke', 'steam', 'dust', 'spark', 'water']
 
 export function createParticles(scene, renderer) {
   const cap = PARTICLES.capacity
@@ -133,7 +133,7 @@ export function createParticles(scene, renderer) {
       next.mix = 0
       next.alpha = 1
     },
-    // kind: 'smoke' | 'steam' | 'dust' | 'spark'
+    // kind: 'smoke' | 'steam' | 'dust' | 'spark' | 'water'
     emit(kind, x, y, z, vx, vy, vz, sizeMul = 1) {
       const k = KINDS.indexOf(kind)
       const i = cursor

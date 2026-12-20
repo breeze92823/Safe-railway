@@ -1,12 +1,14 @@
 import { MUSIC } from '../config.js'
 import * as audio from './audio.js'
-import { bowed, pluck, strum } from './synth.js'
+import { bowed, harmonica, pluck, strum } from './synth.js'
 
 // Layered music. One beat clock, one key, one tempo for every layer; a layer
 // switched on or off only fades on the next bar line, so layers never drift out
 // of sync and nothing restarts on events. Notes are scheduled a little ahead on
 // the audio clock (MUSIC.lookahead) from a timer, independent of frame rate.
 //
+// Phase 4 adds the station layer (fingerpicked guitar and harmonica), which takes
+// over from the travel layer while the train pulls in, waits and pulls out.
 // Phase 2 adds the tension layer (low strings) while boiler pressure is in the red.
 // Phase 1 has the calm travel layer: boom-chick rhythm guitar (bass on 1 and 3,
 // strums on 2 and 4 with an upstroke), and a picked arpeggio over the second
@@ -71,6 +73,7 @@ function tensionParts(bar, inBar, t, beatDur, layer) {
 }
 
 function note(buffer, layer, when, gain) {
+  if (!buffer) return
   const ctx = audio.context()
   const src = ctx.createBufferSource()
   src.buffer = buffer
@@ -90,13 +93,13 @@ export function addLayer(name, gain, parts) {
   layers.set(name, { gain: node, level: gain, on: false, want: false, parts })
 }
 
-// Switch a layer; it takes effect on the next bar line.
+// Switch a layer; it takes effect on the next bar line (remembered until the layer exists).
 export function setLayer(name, on) {
   const l = layers.get(name)
   if (l) l.want = on
-  if (name === 'tension') pendingTension = on
+  pending.set(name, on)
 }
-let pendingTension = false
+const pending = new Map()
 
 // Tempo follows the train: 0..speedForMax m/s -> bpm.min..max.
 export function setSpeed(speed) {
@@ -146,6 +149,58 @@ function travelParts(bar, inBar, t, beatDur, layer) {
   }
 }
 
+// --- Station layer: a Travis-style fingerpicked guitar (alternating bass, chord
+// tones on the off-beats) and a harmonica answering every other phrase. Same key,
+// progression and beat clock as the rest. ---
+// Harmonica melody per progression bar: [beat, midi, beats].
+const MELODY = [
+  [[0, 71, 1], [1, 74, 1], [2, 79, 2]],
+  [[0, 76, 1.5], [1.5, 74, 0.5], [2, 72, 2]],
+  [],
+  [[2, 74, 0.5], [2.5, 71, 0.5], [3, 67, 1]],
+  [[0, 71, 1], [1, 76, 1.5], [2.5, 74, 0.5], [3, 71, 1]],
+  [[0, 72, 2], [2, 67, 2]],
+  [[0, 69, 1], [1, 74, 1], [2, 78, 2]],
+  [[0, 76, 1], [1, 72, 1], [2, 69, 2]],
+]
+let station = null
+async function renderStation(ctx) {
+  const sr = ctx.sampleRate
+  const beat = 60 / MUSIC.bpm.min
+  const harp = new Map()
+  for (const bar of MELODY) {
+    for (const [, m, b] of bar) {
+      const key = `${m}:${b}`
+      if (!harp.has(key)) {
+        harp.set(key, audio.makeBuffer([harmonica(sr, m, b * beat * 0.92)]))
+        await new Promise((r) => setTimeout(r, 0))
+      }
+    }
+  }
+  return { harp }
+}
+
+function stationParts(bar, inBar, t, beatDur, layer) {
+  if (!station || !notes) return
+  const prog = MUSIC.progression
+  const k = bar % prog.length
+  const chord = prog[k]
+  const G = MUSIC.station.guitar
+  // Alternating bass on every beat: root, fifth, root, fifth.
+  note(notes.bass.get(inBar % 2 ? chord.root + 7 : chord.root), layer, t, (inBar === 0 ? 0.8 : 0.62) * G)
+  // Pinch on beat 1, then chord tones on the off-beats.
+  const tones = chord.tones
+  if (inBar === 0) note(notes.pick.get(tones[tones.length - 1] + 12), layer, t + 0.004, 0.32 * G)
+  const tone = tones[(inBar * 2 + (bar & 1)) % tones.length] + 12
+  note(notes.pick.get(tone), layer, t + beatDur / 2, (inBar === 3 ? 0.22 : 0.28) * G)
+  // Harmonica: phrases in bars 0-1 and 4-7 of every other pass round the progression.
+  const pass = Math.floor(bar / prog.length)
+  if (pass % 2 === 0 && (k === 2 || k === 3)) return
+  for (const [b, m, len] of MELODY[k]) {
+    if (b >= inBar && b < inBar + 1) note(station.harp.get(`${m}:${len}`), layer, t + (b - inBar) * beatDur, MUSIC.station.harmonica)
+  }
+}
+
 function tick() {
   const ctx = audio.context()
   if (!ctx || ctx.state !== 'running') return
@@ -165,13 +220,19 @@ export function start() {
   audio.onReady(async (ctx) => {
     notes = await renderNotes(ctx)
     addLayer('travel', MUSIC.travel.gain, travelParts)
-    setLayer('travel', true)
+    setLayer('travel', pending.get('travel') ?? true)
     nextTime = ctx.currentTime + 0.1
     timer = setInterval(tick, 25)
     strings = await renderStrings(ctx)
     addLayer('tension', MUSIC.tension.gain, tensionParts)
-    if (pendingTension) setLayer('tension', true)
+    if (pending.get('tension')) setLayer('tension', true)
+    station = await renderStation(ctx)
+    addLayer('station', MUSIC.station.gain, stationParts)
+    if (pending.get('station')) setLayer('station', true)
   })
 }
 
 export const isRunning = () => timer !== null
+
+// Dev: which layers are on (or switching on at the next bar line).
+export const layerStates = () => Object.fromEntries([...layers].map(([n, l]) => [n, { on: l.on, want: l.want, gain: +l.gain.gain.value.toFixed(3) }]))

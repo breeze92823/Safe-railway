@@ -126,13 +126,14 @@ export function createHud(actions) {
   const echoText = el('span', '', echo)
   const readout = el('div', 'readout hidden', col)
   const rows = {}
-  for (const [k, label] of [['coal', 'Coal'], ['tank', 'Tank'], ['water', 'Boiler water'], ['platform', 'Platform'], ['green', 'Green run']]) {
+  for (const [k, label] of [['coal', 'Coal'], ['tank', 'Tank'], ['water', 'Boiler water'], ['platform', 'Station'], ['green', 'Green run']]) {
     el('span', '', readout, label)
     rows[k] = el('b', '', readout)
   }
 
   // --- Prompt, keys, crosshair ---
   const prompt = el('div', 'prompt hidden', root)
+  const prompt2 = el('div', 'prompt second hidden', root)
   const keys = el(
     'div',
     'keys hidden',
@@ -159,6 +160,7 @@ export function createHud(actions) {
 
   // --- Touch: context button and cab panel ---
   const climb = holdButton(root, 'climb hidden', '', () => actions.board())
+  const pull = holdButton(root, 'climb pull hidden', '', () => actions.pullDown(), () => actions.pullUp())
   const panel = el('div', 'cab-panel', root)
   const throttle = slider(panel, 'throttle', 'THR', -0.35, 1, (v) => actions.throttle(v))
   const brake = slider(panel, 'brake', 'BRK', 0, 1, (v) => actions.brake(v))
@@ -170,7 +172,7 @@ export function createHud(actions) {
   holdButton(grid, 'leave', 'LEAVE', () => actions.leave())
 
   // Last-shown values, so the DOM is only touched on change.
-  const last = { fill: -1, echo: '', echoP: -1, riding: null, prompt: null, hover: null, cross: null, ring: -2, sweet: null, door: null, valve: null, whistle: null, rows: {}, patch: null }
+  const last = { pull: null, fill: -1, echo: '', echoP: -1, riding: null, prompt: null, hover: null, cross: null, ring: -2, sweet: null, door: null, valve: null, whistle: null, rows: {}, patch: null }
 
   function setRow(k, text, low) {
     if (last.rows[k] === text) return
@@ -199,6 +201,17 @@ export function createHud(actions) {
         prompt.innerHTML = html
         climb.textContent = label
       }
+    },
+    // A second, hold-to-use context action (the water tower chain): desktop prompt + touch button.
+    setPull(html, label = '') {
+      if (last.pull === html) return
+      last.pull = html
+      show(prompt2, !!html)
+      show(pull, !!html)
+      if (html) {
+        prompt2.innerHTML = html
+        pull.textContent = label
+      } else actions.pullUp()
     },
     // zone: boiler zone or null to hide. p: pressure 0..1.
     setEcho(zone, p) {

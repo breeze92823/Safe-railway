@@ -139,6 +139,9 @@
   font-family: inherit;
   font-weight: 700;
 }
+.prompt.second {
+  bottom: calc(var(--safe-b) + 18% + 52px);
+}
 .touch-ui .prompt {
   display: none;
 }
@@ -365,6 +368,22 @@
 }
 .touch-ui .climb:not(.hidden) {
   display: flex;
+}
+/* The chain button sits above the context button (both can show at once). */
+.climb.pull {
+  bottom: calc(var(--safe-b) + var(--pad) + clamp(140px, 36vmin, 190px) + 62px);
+  min-width: 128px;
+  background: rgba(40, 70, 96, 0.65);
+}
+.climb.pull:active {
+  background: rgba(120, 190, 230, 0.85);
+}
+/* Short landscape screens: beside the context button rather than above it (clear of the pressure badge). */
+@media (max-height: 480px) {
+  .climb.pull {
+    bottom: calc(var(--safe-b) + var(--pad) + clamp(140px, 36vmin, 190px));
+    right: calc(var(--safe-r) + var(--pad) + 124px);
+  }
 }
 
 .cab-panel {

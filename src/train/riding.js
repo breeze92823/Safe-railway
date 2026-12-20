@@ -29,7 +29,7 @@ const CAB = TRAIN.cab
 const smooth = (t) => t * t * (3 - 2 * t)
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
 
-export function createRiding({ train, terrain, scene, hud, sfx }) {
+export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () => -Infinity }) {
   const cars = train.cars
   const r = RIDE.radius
   const rg = r * 0.6 // footprint for standing on an edge
@@ -197,7 +197,7 @@ export function createRiding({ train, terrain, scene, hud, sfx }) {
     player.riding = false
     let fy = wp.y
     if (grounded) {
-      const ground = terrain.heightAt(wp.x, wp.z)
+      const ground = Math.max(terrain.heightAt(wp.x, wp.z), groundAt(wp.x, wp.z)) // sand or a station platform
       fy = Math.max(ground, wp.y - 0.4) + 0.1
     }
     resetPlayer({ x: wp.x, y: fy, z: wp.z }, getYaw() + Math.PI)
@@ -727,6 +727,7 @@ export function createRiding({ train, terrain, scene, hud, sfx }) {
   return {
     update,
     action,
+    doors,
     leave: () => (inCab() ? action() : null),
     get inCab() {
       return inCab()

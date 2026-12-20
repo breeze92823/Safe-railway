@@ -210,9 +210,21 @@ function noise(len, rand) {
 // Adds a decaying sine partial into d.
 function partial(d, sr, start, f, decay, amp, attack = 0.001) {
   const s0 = Math.floor(start * sr)
-  for (let i = s0; i < d.length; i++) {
-    const t = (i - s0) / sr
-    d[i] += Math.sin(2 * Math.PI * f * t) * Math.exp(-t / decay) * amp * Math.min(1, t / attack)
+  const end = Math.min(d.length, s0 + Math.ceil(decay * 9.5 * sr)) // e^-9.5: silent from here
+  // A decaying phasor by recurrence (same result as sin * exp per sample, far cheaper).
+  const w = (2 * Math.PI * f) / sr
+  const k = Math.exp(-1 / (decay * sr))
+  const c = Math.cos(w) * k
+  const sn = Math.sin(w) * k
+  let re = amp
+  let im = 0
+  const aN = attack * sr
+  for (let i = s0; i < end; i++) {
+    const n = i - s0
+    d[i] += im * (n < aN ? n / aN : 1)
+    const r2 = re * c - im * sn
+    im = re * sn + im * c
+    re = r2
   }
 }
 
@@ -556,4 +568,154 @@ export function roofWindLoop(sr, variant) {
     d[i] *= flutter * gust
   }
   return normalize(seamless(d, sr, 0.3), 0.75)
+}
+
+// --- Stations (Phase 4) ----------------------------------------------------------------------
+
+// Station bell: a hand bell rung three times (inharmonic partials, long ring).
+export function bell(sr) {
+  const rand = mulberry32(2100)
+  const len = Math.floor(sr * 3.2)
+  const d = new Float32Array(len)
+  const base = 820
+  for (let k = 0; k < 3; k++) {
+    const at = k * 0.42 + rand() * 0.02
+    const amp = 1 - k * 0.12
+    for (const [m, decay, a] of [[1, 1.4, 0.5], [2.0, 0.9, 0.3], [2.76, 0.6, 0.22], [5.4, 0.25, 0.12], [8.9, 0.1, 0.06]]) partial(d, sr, at, base * m * (1 + (rand() - 0.5) * 0.003), decay, a * amp, 0.002)
+    // Clapper tick.
+    const s0 = Math.floor(at * sr)
+    for (let i = 0; i < sr * 0.004 && s0 + i < len; i++) d[s0 + i] += (rand() * 2 - 1) * 0.3 * (1 - i / (sr * 0.004))
+  }
+  return normalize(d, 0.8)
+}
+
+// Chain rattle: a run of small iron links knocking together.
+export function chainRattle(sr, variant) {
+  const rand = mulberry32(2200 + variant)
+  const len = Math.floor(sr * 0.5)
+  const d = new Float32Array(len)
+  const links = 9 + variant * 2
+  for (let k = 0; k < links; k++) {
+    const at = Math.pow(rand(), 1.3) * 0.38
+    const f = 1900 + rand() * 1600
+    partial(d, sr, at, f, 0.012 + rand() * 0.01, 0.25 + rand() * 0.25)
+    partial(d, sr, at, f * 2.3, 0.006, 0.12)
+  }
+  biquad(d, sr, 'highpass', 900, 0.7)
+  return normalize(d, 0.7)
+}
+
+// Splash: a slap of water and falling drops.
+export function splash(sr, variant) {
+  const rand = mulberry32(2300 + variant)
+  const len = Math.floor(sr * 0.6)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 1200 + variant * 250, 0.5)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] *= Math.min(1, t / 0.006) * Math.exp(-t / 0.09) * 0.8
+  }
+  for (let k = 0; k < 7; k++) {
+    const at = 0.05 + rand() * 0.45
+    const f = 900 + rand() * 1400
+    // A drop: a short upward chirp.
+    const s0 = Math.floor(at * sr)
+    let ph = 0
+    for (let i = 0; i < sr * 0.03 && s0 + i < len; i++) {
+      const t = i / sr
+      ph += (2 * Math.PI * f * (1 + t * 25)) / sr
+      d[s0 + i] += Math.sin(ph) * Math.exp(-t / 0.008) * 0.25
+    }
+  }
+  return normalize(d, 0.75)
+}
+
+// Water gush loop: a heavy stream hitting water (low roar plus bubbling).
+export function gushLoop(sr, variant) {
+  const rand = mulberry32(2400 + variant)
+  const len = Math.floor(sr * 3.5)
+  const d = noise(len, rand)
+  const low = new Float32Array(d)
+  biquad(d, sr, 'bandpass', 1500 + variant * 200, 0.6)
+  biquad(low, sr, 'lowpass', 380, 0.7)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const wob = 0.75 + 0.25 * Math.sin(2 * Math.PI * 3.1 * t + variant) * Math.sin(2 * Math.PI * 0.7 * t)
+    d[i] = d[i] * 0.6 * wob + low[i] * 1.4
+  }
+  // Bubbles.
+  for (let k = 0; k < 60; k++) {
+    const at = rand() * 3.4
+    const f = 500 + rand() * 900
+    const s0 = Math.floor(at * sr)
+    let ph = 0
+    for (let i = 0; i < sr * 0.04 && s0 + i < len; i++) {
+      const t = i / sr
+      ph += (2 * Math.PI * f * (1 + t * 12)) / sr
+      d[s0 + i] += Math.sin(ph) * Math.exp(-t / 0.012) * 0.12
+    }
+  }
+  return normalize(seamless(d, sr, 0.3), 0.7)
+}
+
+// Crowd murmur loop: several voices of formant-filtered babble, no words. Rendered
+// one voice at a time (murmurVoice, summed into one buffer) so the work can be
+// spread over frames, then murmurFinish filters it and makes it loop.
+export const MURMUR_SECONDS = 5
+export function murmurVoice(sr, seed, out) {
+  const rand = mulberry32(2500 + seed * 13)
+  const len = out.length
+  const f0 = 95 + rand() * 120 // speaking pitch
+  let ph = 0
+  let syl = 0
+  let sylN = 1
+  let env = 0
+  let start = 0
+  const buf = new Float32Array(len)
+  // Formant changes per syllable: filter each syllable's span on its own.
+  for (let i = 0; i < len; i++) {
+    if (syl <= 0) {
+      if (i > start) biquad(buf.subarray(start, i), sr, 'bandpass', 350 + rand() * 1100, 1.2)
+      start = i
+      sylN = Math.floor((0.09 + rand() * 0.18) * sr)
+      syl = sylN
+      env = rand() < 0.22 ? 0 : 0.4 + rand() * 0.6
+    }
+    syl--
+    const t = 1 - syl / sylN
+    ph += (2 * Math.PI * f0 * (1 + 0.06 * Math.sin(t * 3))) / sr
+    buf[i] = (Math.sin(ph) + 0.5 * Math.sin(2 * ph) + (rand() - 0.5) * 0.4) * env * Math.sin(Math.PI * t)
+  }
+  biquad(buf.subarray(start), sr, 'bandpass', 700, 1.2)
+  for (let i = 0; i < len; i++) out[i] += buf[i]
+  return out
+}
+export function murmurFinish(sr, d) {
+  biquad(d, sr, 'lowpass', 2200, 0.7)
+  biquad(d, sr, 'highpass', 140, 0.7)
+  return normalize(seamless(d, sr, 0.5), 0.6)
+}
+
+// Harmonica note: a reed (rich odd and even harmonics) with a breathy attack,
+// a little scoop up into the pitch and vibrato as it holds.
+export function harmonica(sr, midi, dur) {
+  const rand = mulberry32(2600 + midi)
+  const f = 440 * Math.pow(2, (midi - 69) / 12)
+  const len = Math.floor(sr * (dur + 0.2))
+  const d = new Float32Array(len)
+  const amps = [1, 0.7, 0.55, 0.35, 0.28, 0.18, 0.12, 0.08]
+  let ph = 0
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const scoop = 1 - 0.018 * Math.exp(-t / 0.05)
+    const vib = 1 + 0.006 * Math.sin(2 * Math.PI * 5.6 * t) * Math.min(1, Math.max(0, (t - 0.25) / 0.3))
+    ph += (2 * Math.PI * f * scoop * vib) / sr
+    let v = 0
+    for (let h = 0; h < amps.length; h++) v += Math.sin(ph * (h + 1)) * amps[h]
+    const env = Math.min(1, t / 0.035) * (t > dur ? Math.exp(-(t - dur) / 0.06) : 1) * (0.85 + 0.15 * Math.sin(2 * Math.PI * 1.3 * t))
+    d[i] = v * env + (rand() - 0.5) * 0.08 * env
+  }
+  biquad(d, sr, 'peaking', 1600, 1.2, 5)
+  biquad(d, sr, 'lowpass', 5200, 0.7)
+  return normalize(d, 0.6)
 }

@@ -182,17 +182,103 @@ export const ENGINE = {
   stopSpeed: 0.05, // m/s counted as stopped
 }
 
-// Placeholder platform markers (platform.js) for testing a Smooth Stop. Real stations are Phase 4.
-export const PLATFORM = {
-  first: 650, // m ahead of the start
-  spacing: 3200, // m between markers
-  length: 30, // m between the posts: stop with the cab inside
-  side: 3.4, // m right of the track centre
-  width: 3, // m deep
-  height: 0.9,
+// --- Stations (station/) ------------------------------------------------------------
+// Station space: u = m along the line from the stop mark (+ = ahead, the way the
+// train runs), v = m across it (+ = left, the platform side; the water tower and
+// the telegraph poles are on the right, v < 0), y = m above the rail bed.
+// The stop mark is where the cab centre should come to rest: then the tender's
+// water hatch is under the tower spout and both coaches face the platform.
+export const STATION = {
+  first: 650, // m ahead of the start to the first stop mark
+  spacing: 3200, // m between stations
   flatSearch: 1500, // m searched forward for level track
-  devAhead: 320, // m ahead the dev key places one
-  colors: { board: '#8b6a45', edge: '#d9c39a', postA: '#c8322a', postB: '#f2ece0', sign: '#2b211b' },
+  devAhead: 320, // m ahead the dev key (L) puts the next station
+  drawRange: 700, // m from the train within which a station is drawn
+  window: 4, // m either side of the stop mark: stopping the cab in here is a Smooth Stop
+  stopSpeed: 0.05, // m/s counted as standing still
+  boardWindow: 7, // m: stopped this close to the mark, every coach step is at the platform
+  platform: { u0: -47, u1: -3, v0: 1.8, v1: 5.4, top: 0.45 },
+  building: { u0: -30, u1: -19, v0: 5.4, v1: 9.2, wall: 3.3, door: -24.5, roof: 4.7 },
+  porch: { v: 3.1, height: 2.9 }, // porch roof over the platform in front of the building
+  benches: [-41, -36.5, -28.2, -20.8, -13, -8.5], // u of each bench (backs to the building side)
+  benchV: 4.85,
+  lamps: [-45, -33, -16, -5], // u of the lamp posts (at benchV + 0.3)
+  posts: { v: -2.2 }, // striped Smooth Stop posts at u = +-window, right of the line
+  // Water tower, right of the line beside the tender's hatch.
+  tower: { v: -4.4, legs: 4.4, tankR: 1.75, tankH: 2.7, pivot: { v: -2.75, y: 6.1 }, arm: 3.45, reach: 1.8 },
+  hatch: { x: 0.6, y: 3.04, z: 2.3 }, // the tender's water hatch in tender car space (models.js)
+  music: { approach: 170, leave: 30, slow: 14 }, // station layer: within approach m and under slow m/s; off once the cab is leave m past the mark
+  murmur: { range: 45 }, // m the crowd murmur carries
+  names: ['Dry Creek', 'Coyote Wells', 'Red Mesa', 'Tumbleweed', 'Gila Bend', 'Sundown', 'Copper Flats', 'Rattlesnake Gap', 'Dusty Fork', 'Lone Pine'],
+  colors: {
+    plank: '#8c6643',
+    plankDark: '#6e4e33',
+    edge: '#d8b66e',
+    wall: '#a87e4e',
+    wallDark: '#8f6a40',
+    trim: '#efe2c4',
+    roof: '#5c3a2a',
+    roofDark: '#46291d',
+    door: '#2a1a12',
+    window: '#2b3540',
+    bench: '#7a4a2a',
+    iron: '#2f2a26',
+    lampGlass: '#ffd796',
+    sign: '#3a2415',
+    signText: '#f3e2b8',
+    crate: '#a87b4a',
+    barrel: '#6d4428',
+    hoop: '#3a3430',
+    tank: '#7b5638',
+    tankBand: '#33302c',
+    leg: '#6b4c33',
+    postA: '#c8322a',
+    postB: '#f2ece0',
+    can: '#9aa3a8',
+  },
+}
+
+// Water tower (station/tower.js): pull the spout chain to fill the tender.
+export const WATER = {
+  reach: 1.9, // m (horizontal) from the player to the chain that can grab it
+  pullTime: 0.55, // s the spout takes to swing down (and up again when let go)
+  fillRate: 0.11, // tank fraction per s while water runs into the hatch
+  hitWindow: 2.0, // m along the line the spout can reach: farther and it splashes the deck
+  stream: { radius: 0.13, scroll: 3.2 }, // falling water look
+  spray: { high: 34, low: 9 }, // splash droplets per s by preset (High / Low)
+  wet: { dry: 9 }, // s the wet patch on the tender takes to dry (High and Medium)
+}
+
+// Passengers (passengers/): a pooled crowd drawn with five instanced meshes.
+export const PASSENGERS = {
+  max: 48, // pooled passengers in the whole game
+  startSeated: 6,
+  waiting: [4, 8], // per station
+  alight: [1, 4], // leaving at each stop (when that many are aboard)
+  walkSpeed: [1.15, 1.45], // m/s
+  turnRate: 7, // 1/s heading eases toward the way they walk
+  queueGap: 0.8, // m between people queueing at a door
+  climbTime: 1.6, // s from the platform up the step to the coach end platform
+  sitTime: 0.9, // s to sit down or stand up
+  boardGap: 0.4, // s between two passengers at the same door
+  yield: { pause: 1.25, aside: 1.45, back: 1.8, hideCam: 0.34, squeeze: 2.5 }, // m: wait for the player, step aside in the aisle, step back in once clear, vanish if the camera is inside them; s waiting aside before squeezing past
+  watchdog: 3.5, // s stuck on one waypoint before they are moved on to it
+  lod: { full: 6, near: 13, mid: 38, band: 3 }, // full rigs: the closest `full` within `near` m; mid detail to `mid` m; fades over `band` m
+  step: { range: 16 }, // m: footsteps play only for full-rig passengers this close
+  look: { range: 4.5, max: 1.1 }, // m: full rigs turn their head to the player; max yaw (rad)
+  height: [0.9, 1.1], // body scale
+  palette: {
+    skin: ['#f3d0aa', '#e8b48a', '#c98e62', '#a8714a', '#7d5232', '#f0c8a0'],
+    hair: ['#2a1d14', '#4a2f1c', '#7a4a26', '#a8733e', '#c9a46a', '#8a8580', '#d8d2c8', '#1a1614'],
+    coat: ['#4a3426', '#2f3a4a', '#5a4a35', '#3d4a35', '#6b3a2a', '#2c2a2e', '#7a6648', '#46505a', '#58402e'],
+    shirt: ['#efe6d2', '#d8cfb8', '#c9d4dc', '#e8dcc0', '#b8a888'],
+    trousers: ['#3a3430', '#4a4038', '#2e3238', '#5a4c3c', '#6a5a48'],
+    dress: ['#6a2f3a', '#2f4a6a', '#5a6a3a', '#7a5a3a', '#4a3a5a', '#8a6a5a', '#3a5a5a'],
+    hat: ['#2a2420', '#4a3424', '#6a5038', '#8a7258', '#1c1a1a', '#c9b48a'],
+    tie: ['#8a2a22', '#2a3a6a', '#1c1a1a', '#6a5a2a', '#d8c8a8'],
+    bag: ['#6a4428', '#4a3020', '#7a5a3a', '#5a2a22', '#3a4a5a'],
+    boot: ['#2a1c14', '#3a2618', '#1a1410'],
+  },
 }
 
 // --- Walking on the moving train (train/riding.js, train/deck.js) ------------------
@@ -246,6 +332,7 @@ export const PARTICLES = {
   steam: { life: 0.9, size: [0.6, 2.6], colorA: '#ffffff', colorB: '#e8eef2', alpha: 0.6 },
   dust: { life: 1.6, size: [0.8, 3.2], colorA: '#c99a68', colorB: '#d9b48a', alpha: 0.35 },
   spark: { life: 0.55, size: [0.22, 0.06], rise: -14, colorA: '#ffd890', colorB: '#ff5a1a', alpha: 1 },
+  water: { life: 0.75, size: [0.16, 0.4], rise: -20, colorA: '#e6f4fa', colorB: '#9cc8de', alpha: 0.8 }, // tower splash droplets (rise < 0 = they fall)
   // Smoke colour by boiler zone: tint mixed into the smoke, density (alpha x) and size x.
   smokeByZone: {
     cold: { tint: '#d8d4ce', mix: 0.85, alpha: 0.45, size: 0.6 },
@@ -288,13 +375,22 @@ export const AUDIO = {
     creak: { max: 2, cooldown: 0.3, gain: 0.45, pitch: 0.1 },
     latch: { max: 2, cooldown: 0.15, gain: 0.4, pitch: 0.08 },
     rustle: { max: 1, cooldown: 0.12, gain: 0.3, pitch: 0.1 },
+    // Stations (station/, passengers/): passengers' steps never take the player's own step voices.
+    pstep: { max: 2, cooldown: 0.09, gain: 0.3, pitch: 0.1 },
+    bell: { max: 1, cooldown: 2.5, gain: 0.7, pitch: 0.01 },
+    chain: { max: 1, cooldown: 0.35, gain: 0.55, pitch: 0.08 },
+    spout: { max: 1, cooldown: 0.3, gain: 0.7, pitch: 0.06 },
+    splash: { max: 2, cooldown: 0.18, gain: 0.45, pitch: 0.12 },
+    seat: { max: 1, cooldown: 0.35, gain: 0.35, pitch: 0.1 },
   },
   // Cab loops (gain 0 when idle): positioned at the engine.
   loops: { whistle: 0.75, safety: 0.55, squeal: 0.4, hiss: 0.35, roar: 0.45 },
   vibrate: { warning: [120, 70, 120], burst: [300, 100, 300], hammer: 18, clean: 12, land: 22 },
   roll: { gain: 0.35, refSpeed: 20 }, // rolling rumble loop at the engine
   wind: { gain: 0.22 },
-  roofWind: { gain: 0.5, refSpeed: 22, ease: 0.4 }, // extra gusty wind while on a roof, by train speed
+  roofWind: { gain: 0.5, refSpeed: 22, ease: 0.4 },
+  murmur: { gain: 0.32, perPerson: 0.14 }, // crowd murmur loop at the platform: level per waiting passenger (max 1)
+  gush: { gain: 0.6 }, // water tower loop while it runs // extra gusty wind while on a roof, by train speed
   clatterRange: 90, // m: axles farther than this from the listener stay quiet
 }
 
@@ -307,6 +403,7 @@ export const MUSIC = {
   fade: 1.5, // beats a layer fades over
   travel: { gain: 0.5 },
   tension: { gain: 0.42 }, // low strings while boiler pressure is in the red
+  station: { gain: 0.5, guitar: 0.55, harmonica: 0.32 }, // fingerpicked guitar and harmonica at a station (replaces the travel layer)
   // Chord progression (one chord per bar): root note (MIDI) + chord tones.
   progression: [
     { root: 43, tones: [55, 59, 62, 67, 71] }, // G

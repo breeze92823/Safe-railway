@@ -1,10 +1,10 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
-import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, TRAIN, graphicsPreset, RENDER } from './config.js'
+import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, STATION, TRAIN, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { inputState, install as installInput, onKey } from './input.js'
 import { installTouch, onWorldTap } from './touch.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn, setSpawnProvider, shiftPlayer } from './player.js'
-import { addYaw, feel, getYaw, setCameraSensitivity, shiftCamera, syncYawToPlayer, update as updateCamera } from './camera.js'
+import { addYaw, feel, getCameraSensitivity, getPitch, getYaw, setCameraSensitivity, shiftCamera, syncYawToPlayer, update as updateCamera } from './camera.js'
 import * as physics from './physics.js'
 import { bodyCount, initPhysics, stepPhysics } from './physics.js'
 import { createLighting } from './lighting.js'
@@ -23,7 +23,10 @@ import { createEngineAudio } from './audio/engineAudio.js'
 import { createCab } from './train/cab.js'
 import { createRiding } from './train/riding.js'
 import { createRiderAudio } from './audio/riderAudio.js'
-import { createPlatforms } from './platform.js'
+import { createStations } from './station/station.js'
+import { createTower } from './station/tower.js'
+import { createStationAudio } from './audio/stationAudio.js'
+import { createPassengers } from './passengers/passengers.js'
 import { createHud } from './hud.js'
 import { createPerf } from './perf.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
@@ -113,7 +116,7 @@ terrain = createTerrain(scene)
 particles = createParticles(scene, renderer)
 createPlayerBody() // before the train: its tick runs first, then the train may shove the player
 const train = createTrain(scene, particles)
-const platforms = createPlatforms(scene)
+const stations = createStations({ scene, train })
 
 // Respawn (R, the touch button, the portal) = beside the line just ahead of the engine.
 setSpawnProvider(() => {
@@ -151,11 +154,22 @@ const hud = createHud({
   door: () => cab.toggleDoor(),
   whistle: (on) => cab.setWhistle(on),
   valve: () => cab.toggleValve(),
+  pullDown: () => tower?.pullDown(),
+  pullUp: () => tower?.pullUp(),
 })
-riding = createRiding({ train, terrain, scene, hud, sfx })
+riding = createRiding({ train, terrain, scene, hud, sfx, groundAt: stations.groundAt })
 const riderAudio = createRiderAudio({ particles, train })
-cab = createCab({ train, camera, particles, hud, sfx, platforms, riding })
+cab = createCab({ train, camera, particles, hud, sfx, platforms: stations, riding })
 onWorldTap((x, y) => cab.tap(x, y))
+
+// --- Stations (Phase 4): water tower, passengers, station sound and music ---
+const stationAudio = createStationAudio()
+const quality = () => Math.max(0, Math.min(1, (particles.scale - 0.35) / 0.65)) // 0 on Low .. 1 on High
+let tower = null
+tower = createTower({ scene, stations, train, riding, hud, particles, sfx: stationAudio, quality })
+const passengers = createPassengers({ scene, stations, train, riding, camera, sfx: stationAudio, hud, quality })
+const SM = STATION.music
+let stationMusic = false
 
 // --- Player avatar ----------------------------------------------------------
 // The Bloxity base rig (player.glb; procedural fallback if it fails), dressed
@@ -213,10 +227,10 @@ onKey('KeyN', () => lighting.toggleDayNight())
 onKey('KeyR', respawn)
 onKey('KeyT', respawn)
 if (import.meta.env.DEV || DEV_MODE) {
-  // Dev: K refill coal and water, O pressure to the green, L platform marker just ahead.
+  // Dev: K refill coal and water, O pressure to the green, L next station just ahead.
   onKey('KeyK', () => train.engineSim.refill())
   onKey('KeyO', () => train.engineSim.setPressure(0.6))
-  onKey('KeyL', () => platforms.placeAhead(train.s - TRAIN.cab.z))
+  onKey('KeyL', () => stations.placeAhead(train.s - TRAIN.cab.z))
 }
 installTouch({ day: () => lighting.toggleDayNight(), respawn })
 
@@ -250,7 +264,10 @@ renderer.setAnimationLoop(() => {
   riding.update(dt) // after the train: the rider is drawn on its swaying bodies
   cab.update(dt)
   riderAudio.update(dt)
-  platforms.update(dt, train.s, train.speed)
+  stations.update(dt, train.s, train.speed)
+  tower.update(dt, night)
+  passengers.update(dt)
+  player.offSurface = player.riding || stations.groundAt(player.position.x, player.position.z) < player.position.y - 0.3 ? 'sand' : 'wood'
   hud.update(dt)
 
   const p = player.renderPosition
@@ -276,6 +293,7 @@ renderer.setAnimationLoop(() => {
   night += ((lighting.isNight() ? 1 : 0) - night) * Math.min(1, dt / 2)
   train.setNight(night)
   cab.setNight(night)
+  stations.setNight(night)
   terrain.setNight(night)
   world.setNight(night)
   particles.setLight(1 - night * 0.75)
@@ -283,6 +301,14 @@ renderer.setAnimationLoop(() => {
   audio.updateListener(camera)
   trainAudio.update()
   music.setSpeed(Math.abs(train.speed))
+  // Station layer: in as the train slows on the approach, out once it has pulled away.
+  const off = stations.offset
+  const wantStation = off > -SM.approach && off < SM.leave && (Math.abs(train.speed) < SM.slow || Math.abs(off) < STATION.boardWindow)
+  if (wantStation !== stationMusic) {
+    stationMusic = wantStation
+    music.setLayer('station', wantStation)
+    music.setLayer('travel', !wantStation)
+  }
 
   postfx.render()
   perf.end(dt)
@@ -307,5 +333,16 @@ if (import.meta.env.DEV) {
     resetPlayer({ x, y, z }, facing)
     syncYawToPlayer()
   }
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, platforms, sim: train.sim, engineSim: train.engineSim }
+  // Stand at station (u, v, y) of the current station looking at (tu, tv, ty).
+  const stationView = (u, v, y, tu, tv, ty = 1.2) => {
+    const st = stations.current
+    const a = stations.toRender(st, u, v, y, {})
+    const b = stations.toRender(st, tu, tv, ty, {})
+    teleport(a.x, a.y + 0.1, a.z)
+    addYaw(Math.atan2(-(b.x - a.x), -(b.z - a.z)) - getYaw())
+    const eye = a.y + 0.1 + CAMERA.eyeHeight * player.dims.height
+    const pitch = -Math.atan2(b.y - eye, Math.hypot(b.x - a.x, b.z - a.z)) // + looks down
+    inputState.look.dy += (pitch - getPitch()) / (CAMERA.lookSensitivity * getCameraSensitivity())
+  }
+  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, sim: train.sim, engineSim: train.engineSim }
 }

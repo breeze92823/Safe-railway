@@ -19,6 +19,7 @@ export const player = {
   dims: { ...PLAYER_DIMS }, // height shrinks while ducking (riding.js)
   ducking: false, // set by riding.js from C / the DUCK button
   surface: 'sand', // what the feet stand on: sand | wood | metal | coal (footsteps)
+  offSurface: 'sand', // the same off the train (a station platform is wood): set by the station each frame
   onRoof: false,
   climbing: false, // on a ladder
   landImpact: 0, // m/s downward at the last touchdown; consumed by riderAudio.js

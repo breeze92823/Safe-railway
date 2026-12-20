@@ -65,7 +65,7 @@ export function createRiderAudio({ particles, train }) {
       const v = player.velocity
       const speed = Math.hypot(v.x, v.z)
       const walking = player.grounded && !player.climbing && speed > 0.4
-      const surface = player.riding ? player.surface : 'sand'
+      const surface = player.riding ? player.surface : player.offSurface
       if (walking) {
         const stride = F.stride.base + F.stride.perSpeed * speed
         const before = Math.floor(phase)

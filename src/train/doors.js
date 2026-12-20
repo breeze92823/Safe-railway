@@ -6,7 +6,7 @@ import { RIDE, TRAIN } from '../config.js'
 // call). A door swings open into its coach when the rider comes near it on the
 // same car and swings shut behind them, with a creak as it opens and a latch
 // as it closes. Doors never block: they are always open by the time the rider
-// reaches them (RIDE.door.range at walking speed).
+// reaches them (RIDE.door.range at walking speed). Passengers hold them open the same way (hold()).
 
 const W = 0.88 // door leaf width (opening 0.9)
 const H = 1.88
@@ -15,7 +15,7 @@ const FLOOR = 1.41 // coach floor top
 export function createDoors(train, scene, sfx) {
   const list = []
   train.cars.forEach((car, ci) => {
-    for (const d of car.def.deck.doors) list.push({ ci, z: d.z, e: d.e, open: 0, target: 0 })
+    for (const d of car.def.deck.doors) list.push({ ci, z: d.z, e: d.e, open: 0, target: 0, held: false })
   })
 
   const leaf = new BoxGeometry(W, H, 0.05)
@@ -38,12 +38,20 @@ export function createDoors(train, scene, sfx) {
   const D = RIDE.door
 
   return {
+    // Someone else (a passenger) at car ci, car-space z, wants a door near there open this frame.
+    hold(ci, z) {
+      for (let i = 0; i < list.length; i++) {
+        const d = list[i]
+        if (d.ci === ci && Math.abs(z - d.z) < D.range) d.held = true
+      }
+    },
     // ci: the car the rider stands on (-1 = not riding), (x, y, z) in its car space.
     update(dt, ci, x, y, z) {
       for (let i = 0; i < list.length; i++) {
         const d = list[i]
         const car = train.cars[d.ci]
-        const near = ci === d.ci && Math.abs(z - d.z) < D.range && Math.abs(x) < 1.3 && y < FLOOR + 1.2
+        const near = d.held || (ci === d.ci && Math.abs(z - d.z) < D.range && Math.abs(x) < 1.3 && y < FLOOR + 1.2)
+        d.held = false
         const target = near ? 1 : 0
         if (target !== d.target) {
           d.target = target

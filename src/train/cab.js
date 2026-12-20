@@ -460,11 +460,11 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
   platforms.onStop((r) => {
     if (r.kind === 'smooth') {
       const bonus = Math.round(sim.greenDistance * BOILER.greenBonus)
-      hud.banner('Smooth Stop!', `${r.distance < 3 ? 'Spot on' : 'Inside the posts'} - green-run bonus ${bonus} m`, 'good', 3.2)
+      hud.banner('Smooth Stop!', `${r.distance < 1.2 ? 'Spot on' : 'Inside the posts'} - green-run bonus ${bonus} m`, 'good', 3.2)
       sfx.play('chime', null)
       vibrate(AUDIO.vibrate.clean)
     } else if (r.kind === 'overshoot') hud.banner(`Overshot by ${Math.round(r.distance)} m`, 'Stopped: pull the throttle back into REV to back up', 'bad', 3)
-    else hud.banner(`${Math.round(r.distance)} m short`, 'Creep forward to the posts', '', 2.6)
+    else hud.banner(`${Math.round(r.distance)} m short`, 'Creep forward between the posts', '', 2.6)
   })
 
   // Chuffs and joints kick the needle.
