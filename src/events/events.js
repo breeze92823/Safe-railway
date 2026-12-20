@@ -273,6 +273,10 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
         break
       case 'limitEnter':
       case 'limit':
+      case 'boss':
+      case 'bossHp':
+      case 'bossPhase':
+      case 'bossEnd':
         extra?.(ev) // Phase 16b: the bridge speed limit (events/features.js)
         break
       default:
@@ -514,11 +518,13 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
 
   // ==== Weather: the run's night / rain and a sandstorm ====
   function applyWeather() {
-    const r = weather === 2 ? 1 : 0
+    const r = weather === 2 ? 1 : weather === 3 ? 0.55 : 0 // snow: the same grey-white thickening as rain, lighter
     const s = sandOn ? 1 : 0
     lighting.setWeather(r, s)
+    riding.setIce(weather === 3 ? 1 : 0)
+    train.sim.brakeScale = weather === 2 ? H.rain.brake : weather === 3 ? H.snow.brake : 1 // also in a crew run (the room's weather byte)
     sfx.weather(r, s)
-    rain.visible = r > 0 || rainK > 0.01
+    rain.visible = weather === 2 || weather === 3 || rainK > 0.01
   }
   function setWeather(w) {
     if (!enabled) w = 0
@@ -534,11 +540,12 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
       lighting.setNight(true)
       hud.banner('Night run', 'Lantern light only', '', 2.4)
     } else if (w === 2) hud.banner('Rain', 'The brake bites less: start braking early', '', 2.6)
+    else if (w === 3) hud.banner('Snow', 'Icy roofs and a weaker brake: take care up top', '', 2.8)
     applyWeather()
   }
 
   function updateRain(dt) {
-    const want = weather === 2 && enabled ? 1 : 0
+    const want = (weather === 2 || weather === 3) && enabled ? 1 : 0
     rainK += (want - rainK) * Math.min(1, dt / 2.5)
     if (rainK < 0.01 && !want) {
       rain.visible = false
@@ -548,9 +555,11 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
     const q = quality()
     rainN = q < 0.2 ? 140 : q < 0.75 ? 260 : RAIN_MAX
     rainGeo.setDrawRange(0, rainN * 2)
-    rainMat.opacity = 0.42 * rainK
+    const snowy = weather === 3
+    rainMat.opacity = (snowy ? 0.8 : 0.42) * rainK
+    rainMat.color.set(snowy ? '#f4f8ff' : '#b9c8d8')
     rain.position.copy(camera.position)
-    const fall = dt * (1 + Math.min(1, Math.abs(train.speed) / 30) * 0.2)
+    const fall = dt * (1 + Math.min(1, Math.abs(train.speed) / 30) * 0.2) * (snowy ? 0.2 : 1)
     for (let i = 0; i < rainN; i++) {
       const o = i * 6
       const dy = rainSpd[i] * fall
@@ -566,7 +575,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
     }
     rainGeo.attributes.position.needsUpdate = true
     // Thunder now and then (an ambience sound: a rare rumble, never ducking).
-    thunderT -= dt
+    thunderT -= snowy ? 0 : dt
     if (thunderT <= 0) {
       thunderT = 22 + Math.random() * 25
       sfx.play('thunder', null, { rate: 0.9 + Math.random() * 0.2 })

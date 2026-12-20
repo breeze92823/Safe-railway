@@ -48,7 +48,7 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   const rag = createRagdolls({ terrain, quality })
   const ragM = new Matrix4()
   let target = null // combat/combat.js (the player's side): set with setTarget
-  const listeners = { down: [], jumperHit: [] }
+  const listeners = { down: [], jumperHit: [], boss: [] }
 
   // --- Pools ---
   const horses = []
@@ -103,15 +103,18 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   }
 
   // --- Spawning and recycling ---
-  function spawnRider(along, side, out) {
+  function spawnRider(along, side, out, boss = false) {
     const h = horses.find((q) => !q.alive)
     const r = riders.find((q) => !q.alive)
     if (!h || !r) return null
     h.h = makeHorse(rand)
+    // The gang boss's horse is armoured: black, with a red blanket (Phase 16c).
+    if (boss) Object.assign(h.h, { coat: '#26262c', mane: '#0e0e10', muzzle: '#101012', blaze: false, socks: [], blanket: '#8a1414' })
     h.parts = horseParts(h.h)
     h.idx = crowd.alloc(h.parts)
     if (h.idx < 0) return null
     r.look = makeBandit(rand)
+    if (boss) Object.assign(r.look, { coat: '#1c1416', hat: 'wide', hatColor: '#0c0c0e', bandanaColor: '#b01818', scale: Math.max(r.look.scale, 1) * 1.12, bandolier: 2 })
     r.parts = banditParts(r.look)
     r.idx = crowd.alloc(r.parts)
     if (r.idx < 0) {
@@ -141,7 +144,8 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     h.fade = 1
     h.yaw = Math.PI - place(h)
     r.alive = true
-    r.paid = false // the $15 for dropping him is paid once (Phase 9)
+    r.paid = boss // the $15 for dropping him is paid once (Phase 9); the boss pays through shared/boss.js
+    r.boss = boss
     r.horse = h
     r.mount = true
     r.jumper = false
@@ -474,6 +478,14 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     if (!r.alive) return
     if (!r.mount) {
       if (r.onTrain) for (const fn of listeners.jumperHit) fn(r, head, dir)
+      return
+    }
+    if (r.boss) {
+      // The gang boss's health is the shared rules' business (shared/boss.js): this only shows the hit.
+      r.flashT = R.hitFlash
+      r.pose.flail = 0.4
+      sfx.play('bgrunt', headPos(r, w3), { rate: r.voice * 0.8 })
+      for (const fn of listeners.boss) fn('hit', r, head, dir, damage)
       return
     }
     r.health -= (head ? R.headShot : 1) * damage // Phase 10: the rifle hits twice as hard
@@ -1219,6 +1231,12 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
   // A tug pulls the rider out of the saddle toward (fromX, fromZ).
   function yank(r, fromX, fromZ) {
     if (!r?.alive || !r.mount) return false
+    if (r.boss) {
+      // The loop slips off the armour unless the rules let it land (the last point, a human's rope).
+      let landed = false
+      for (const fn of listeners.boss) landed = fn('rope', r) || landed
+      if (!landed) return false
+    }
     const h = r.horse
     const dx = fromX - h.x
     const dz = fromZ - h.z
@@ -1467,6 +1485,31 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
       if (!n) return null
       return out.multiplyScalar(1 / n)
     },
+    // Phase 16c: the gang boss. spawnBoss() puts him in the pack; onBoss(fn(kind, r, head, dir, damage)) hears 'hit' and 'rope'
+    // (fn returns true when a rope may land); felled(r) drops him; leave(r) rides him off.
+    spawnBoss() {
+      const side = rand() < 0.5 ? 1 : -1
+      return spawnRider(rr(...R.spawn.ahead), side, rr(...R.spawn.out) + 4, true)
+    },
+    onBoss(fn) {
+      listeners.boss.push(fn)
+    },
+    felled(r) {
+      if (!r?.alive || !r.mount) return
+      const h = r.horse
+      r.health = 0
+      fall(r, v3.set(Math.sign(r.x - (h?.x ?? 0)) || 1, 0, 0))
+    },
+    leave(r) {
+      if (r?.alive && r.mount) {
+        r.state = 'leave'
+        r.burst = 0
+      }
+    },
+    get boss() {
+      for (const r of riders) if (r.alive && r.boss) return r
+      return null
+    },
     onDown(fn) {
       listeners.down.push(fn)
     },
@@ -1482,8 +1525,8 @@ export function createRiders({ scene, camera, train, terrain, particles, effects
     },
     // Dev: knock rider i down (as if shot).
     down(i = -1) {
-      const r = i >= 0 ? riders[i] : riders.find((q) => q.alive && q.mount)
-      if (r?.alive && r.mount) fall(r, v3.set(0, 0, 1))
+      const r = i >= 0 ? riders[i] : riders.find((q) => q.alive && q.mount && !q.boss)
+      if (r?.alive && r.mount && !r.boss) fall(r, v3.set(0, 0, 1)) // the boss falls only by the rules (felled)
     },
     pool: riders,
     crowd,

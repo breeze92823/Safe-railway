@@ -1,5 +1,5 @@
 import { BoxGeometry, InstancedMesh, Matrix4, MeshStandardMaterial, Vector3 } from 'three'
-import { PLAYER_DIMS, RIDE, TRAIN } from '../config.js'
+import { HAZARDS, PLAYER_DIMS, RIDE, TRAIN } from '../config.js'
 import { inputState, isHeld, onKey } from '../input.js'
 import { onForcedLeave, player, resetPlayer, setRidingPose } from '../player.js'
 import { addYaw, feel, getYaw } from '../camera.js'
@@ -30,6 +30,7 @@ const smooth = (t) => t * t * (3 - 2 * t)
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
 
 export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () => -Infinity }) {
+  let ice = 0
   const cars = train.cars
   const r = RIDE.radius
   const rg = r * 0.6 // footprint for standing on an edge
@@ -417,7 +418,7 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
 
     const roof = st.grounded && st.ground?.roof
     if (st.grounded) {
-      const ease = 1 - Math.exp(-(st.knockT > 0 ? 1.6 : roof ? RIDE.roofTraction : RIDE.traction) * dt)
+      const ease = 1 - Math.exp(-(st.knockT > 0 ? 1.6 : roof ? RIDE.roofTraction * (1 - ice * (1 - HAZARDS.ice.traction)) : RIDE.traction) * dt)
       st.vx += (wx - st.vx) * ease
       st.vz += (wz - st.vz) * ease
       // Balance: the roof's sway pulls sideways, fading out at the edge.
@@ -768,8 +769,9 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
     // Knocked about on the train: a car-space impulse (m/s) and a hop; the footing stays loose for `time`.
     knock(vx, vz, up, time) {
       if (st.mode !== 'walk') return false
-      st.vx += vx
-      st.vz += vz
+      const kk = 1 + ice * (HAZARDS.ice.shove - 1) // a shove carries further on ice (Phase 16c)
+      st.vx += vx * kk
+      st.vz += vz * kk
       st.vy = Math.max(st.vy, up)
       st.grounded = false
       st.sinceGrounded = RIDE.coyoteTime + 1
@@ -779,6 +781,10 @@ export function createRiding({ train, terrain, scene, hud, sfx, groundAt = () =>
       return true
     },
     throwOff,
+    // Snow: 0..1 how icy the roofs are (looser footing, longer shoves).
+    setIce(k) {
+      ice = k
+    },
     // A scripted climb aboard from where the player is (rope, a horse): runs in the next tick.
     boardAt(ci, step, time, lift) {
       st.pending = { kind: 'board', ci, step, time, lift }

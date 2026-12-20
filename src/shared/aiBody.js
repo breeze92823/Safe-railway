@@ -1,4 +1,4 @@
-import { AI } from '../config.js'
+import { AI, HAZARDS } from '../config.js'
 import { ACT, JOB } from './crewAi.js'
 
 // The AI crew's bodies (Phase 14): where an AI stands and how it gets there, in CAR SPACE, the same
@@ -83,7 +83,8 @@ export function createAiBody(seat) {
     b.speed = 0
   }
   // Walks toward where the job is (or the idle corner), one step.
-  b.update = (dt, job, doing) => {
+  b.update = (dt, job, doing, ice = 0) => {
+    b.ice = ice
     if (!b.on) return
     const want = job ? ANCHOR[job] : IDLE[seat % 3]
     b.dest = want
@@ -104,7 +105,7 @@ export function createAiBody(seat) {
       const dy = q[2] - b.y
       const dz = q[3] - b.z
       const dist = Math.hypot(dx, dy, dz)
-      const sp = e[2] === 2 ? AI.body.ladder : AI.body.speed
+      const sp = (e[2] === 2 ? AI.body.ladder : AI.body.speed) * (b.ice && q[2] > 3 ? HAZARDS.ice.ai : 1) // icy roofs slow the walk (Phase 16c)
       const step = sp * budget
       if (dist > 1e-4) {
         const flat = Math.hypot(dx, dz)

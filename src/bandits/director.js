@@ -1,5 +1,5 @@
 import { Vector3 } from 'three'
-import { ATTACKS, COMBAT, REVEAL } from '../config.js'
+import { ATTACKS, BOSS, COMBAT, REVEAL } from '../config.js'
 
 // The attack director (Phase 7). 1-4 bandit attacks per run (a run is run/run.js
 // seconds until runs exist), each at a random time between stations: the train must be
@@ -53,11 +53,14 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
   }
 
   // The gang coming: dust on the horizon, the shout, the bugle, the gun out.
+  let bossHook = null // Phase 16c: () => escorts (> 0 when this attack is the gang boss's)
   function warn(count = 0) {
     st.phase = 'warn'
     st.t = 0
     st.length = rr(...ATTACKS.warn)
-    st.riders = riders.spawn(count || Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)))
+    const bossN = bossHook ? bossHook() : 0
+    st.riders = riders.spawn(bossN || count || Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)))
+    if (bossN) riders.spawnBoss()
     st.downs = 0
     if (riders.centre(v3)) {
       for (let i = 0; i < 4; i++) effects.cloud(v3.x + (Math.random() - 0.5) * 30, v3.y, v3.z + (Math.random() - 0.5) * 30, 16 + Math.random() * 10, st.length + 4, 0, 0)
@@ -73,7 +76,7 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
   function start() {
     st.phase = 'attack'
     st.t = 0
-    st.length = script?.fired ? script.length : rr(...ATTACKS.length)
+    st.length = script?.fired ? script.length : riders.boss ? BOSS.length : rr(...ATTACKS.length)
     music.request('tension', 'warn', false)
   }
   function end(beaten) {
@@ -119,6 +122,9 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     },
     setGuard(fn) {
       guard = fn
+    },
+    setBossHook(fn) {
+      bossHook = fn
     },
     // Phase 15: an attack is on, an outlaw fight is on, or one is about to start.
     get busy() {

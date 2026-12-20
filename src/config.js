@@ -135,6 +135,23 @@ export const CANYON = {
 // (terrain.js `shapeTheme`), the sky, the scenery kinds (instanced, one draw each) and a ring of far
 // silhouettes (one draw). A zone starts `start` m ahead and eases in over `ramp` m, like the canyon.
 // Bridge speed limits and tunnels (Phase 16b, shared/features.js: the room and the solo game run the SAME rules).
+// The gang boss (Phase 16c, shared/boss.js: the room and the solo game run the SAME rules). A named gang, an armoured horse and
+// three phases: escorts (the boss stays behind them), the duel (only the rider takes damage: the horse is armoured), the finish
+// (a rope or a shove from a HUMAN lands the last point). The room owns hp, phase and every dollar; clients own who and where.
+export const BOSS = {
+  chance: { 5: 0.3, 6: 0.4 }, // per run, rolled once; Routes 3-4 never have one
+  minRun: 90, // s of running before it may begin
+  hp: { 5: 30, 6: 40 }, // points (a revolver hit 1, a rifle hit 2)
+  escorts: { 5: 4, 6: 5 },
+  length: 120, // s: the gang rides off after this long
+  hitRate: 6, // hits a second one seat can land (the weapons' own rates are lower: this is only a cap)
+  phases: [1, 0.66, 0.33], // hp share at which phase 1, 2, 3 begin
+  bounty: { 5: 700, 6: 1100 }, // $ for the crew when he goes down (money only)
+  robCap: 150, // $: what an escape can take from the cash box at most
+  robShare: [0.12, 0.2],
+  names: ['The Cinder Kings', 'The Black Hollow Gang', 'The Ash Creek Riders', 'The Widowmakers'],
+  bosses: ['Big Jack Calloway', 'Red Hannah Vane', 'Tom Ironside', 'Silas "Hush" Boone'],
+}
 export const FEATURES = {
   warn: 3, // s of warning bell before a portal (the player's speed decides the distance)
   portalMin: 24, // m: the bell never rings closer than this
@@ -627,9 +644,11 @@ export const HAZARDS = {
   speedMin: 4, // m/s: the train must be rolling
   caps: { 1: 1, 2: 3, 3: 3, 4: 3, 5: 4, 6: 4 }, // hazards per run by route (each kind at most once)
   chance: { 1: { herd: 0.5 }, 2: { uncoupler: 0.6, dynamite: 0.6, herd: 0.35, sand: 0.3 }, 3: { uncoupler: 0.6, dynamite: 0.6, herd: 0.3 }, 4: { uncoupler: 0.6, dynamite: 0.6, herd: 0.25 }, 5: { uncoupler: 0.6, dynamite: 0.6, herd: 0.2 }, 6: { uncoupler: 0.7, dynamite: 0.6, herd: 0.2, sand: 0.2 } }, // per run
-  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 }, 3: { night: 0.2, rain: 0.2 }, 4: { night: 0.2, rain: 0.25 }, 5: { night: 0.2, rain: 0.15 }, 6: { night: 0.2, rain: 0.25 } }, // exclusive, rolled once per run (0 none, 1 night, 2 rain)
+  weather: { 1: { night: 0.25 }, 2: { night: 0.2, rain: 0.25 }, 3: { night: 0.2, rain: 0.2 }, 4: { night: 0.2, rain: 0.25 }, 5: { night: 0.15, rain: 0.1, snow: 0.35 }, 6: { night: 0.2, rain: 0.25, snow: 0.1 } }, // exclusive, rolled once per run (0 none, 1 night, 2 rain)
   need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800 }, // m of line to the next stop a hazard needs to start
   rain: { brake: 0.85 }, // the brake bites 15% less (the warning distances allow for it)
+  snow: { brake: 0.88 }, // snow (weather 3, Phase 16c): the brake bites 12% less, roofs are icy (ICE)
+  ice: { traction: 0.3, shove: 1.3, ai: 0.7 }, // roof walking traction x, shove knock x, the AI's roof walking speed x
   uncoupler: { ride: 7, pull: 10, grace: 0.6, share: 0.5, refundCap: 60, fine: 30, total: 90, reward: 5, hows: ['shot', 'roped', 'shoved'] },
   dynamite: { ride: 6, radius: 35, trigger: 12, brakeDecel: 1.0, margin: 1.4, near: 60, min: 220, max: 480, fuseMin: 9, fuseMax: 30, finePct: 0.08, fineCap: 45, stop: 3, pressure: 0.12, reward: 5, shootRange: 230, spook: 0.5, hows: ['bundle', 'down'] },
   herd: { cows: [4, 8], min: 180, max: 420, whistle: [100, 320], scatter: 3, wait: 4, finePct: 0.05, fineCap: 20, stop: 2.5, pressure: 0.04, hitSpeed: 2, timeout: 60 },

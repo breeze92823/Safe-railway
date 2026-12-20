@@ -41,10 +41,10 @@ export function createHazards({ route, rand = Math.random, host, enabled = true 
     const w = H.weather[rid] || {}
     const r = rand()
     let acc = 0
-    for (const k of ['night', 'rain']) {
+    for (const k of ['night', 'rain', 'snow']) {
       acc += w[k] || 0
       if (r < acc) {
-        weather = k === 'night' ? 1 : 2
+        weather = k === 'night' ? 1 : k === 'rain' ? 2 : 3
         break
       }
     }
@@ -67,7 +67,7 @@ export function createHazards({ route, rand = Math.random, host, enabled = true 
 
   // The one live incident (reused).
   const inc = { on: false, id: 0, kind: '', t: 0, seed: 0, at: 0, len: 0, phase: 0, fuse: 0, spooked: false, willSpook: false, spookAt: 0, cows: 0, waitT: 0, countered: false, how: '' }
-  const rainK = () => (weather === 2 ? H.rain.brake : 1)
+  const rainK = () => (weather === 2 ? H.rain.brake : weather === 3 ? H.snow.brake : 1)
 
   function finish(how, extra) {
     host.emit('hazEnd', extra ? { id: inc.id, kind: inc.kind, how, ...extra } : { id: inc.id, kind: inc.kind, how })

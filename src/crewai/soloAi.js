@@ -28,6 +28,7 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
   const tmpDrop = new Vector3()
   let remotes = null
   let voices = null
+  let bossApi = null // Phase 16c: { hit(seat, part, w) } from events/boss.js
   let hzApi = null // Phase 15: { counter(seat, m), fill(v) } from events/events.js (the shared hazard rules)
   let enabled = false
   let clock = 0
@@ -65,6 +66,8 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
   let downs = 0
   let runSerial = -1
   let wasRunning = false
+  let iceFlag = 0 // snow: the roofs are icy (Phase 16c)
+  const iceNow = () => iceFlag
   let boardT = 0
 
   stations.onPlace(() => {
@@ -206,6 +209,8 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
         // Phase 15: foiling an uncoupler / dynamiter goes through the very rules the crew room runs.
         case 'counter':
           return hzApi ? hzApi.counter(seat, m) : false
+        case 'bossHit':
+          return bossApi ? bossApi.hit(seat, m.part, m.w) : false
         case 'down': {
           if (!attackOn) return false
           const r = world.dropRider()
@@ -281,7 +286,10 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
         patchSum = hits
       }
       if (inspection.engaged) hSta = clock
-      if (hzApi) hzApi.fill(v)
+      if (hzApi) {
+        hzApi.fill(v)
+        iceFlag = v.wx === 3 ? 1 : 0
+      }
       v.humans = 1
       const grace = clock < AI.idleBack
       v.held[1] = grace || declared[0] === 1 || clock - hEng < AI.lease
@@ -346,6 +354,9 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
     attachHazards(api) {
       hzApi = api
     },
+    attachBoss(api) {
+      bossApi = api
+    },
     attach(r) {
       remotes = r
       voices = createRemoteSounds({ sfx, remotes: r, selfSeat: () => 0, aiSeat: isMine })
@@ -397,7 +408,7 @@ export function createSoloAi({ train, run, stations, passengers, inspection, rid
       wasRunning = running
       for (const s of SEATS) {
         const b = brain.brain(s)
-        bodies[s - 1].update(dt, b.job, b.act)
+        bodies[s - 1].update(dt, b.job, b.act, iceNow())
       }
     },
     // The job chip: 0 none, 1 engineer, 2 conductor, 3 marshal.

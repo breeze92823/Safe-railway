@@ -1,4 +1,4 @@
-import { AI, ATTACKS, CANYON, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, UPGRADES, WEAPONS } from '../config.js'
+import { AI, ATTACKS, BOSS, CANYON, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, UPGRADES, WEAPONS } from '../config.js'
 import { createEngineSim } from '../train/engine.js'
 import { createEconomy } from '../run/economy.js'
 import { routeById, tenderShovels } from '../routes.js'
@@ -6,6 +6,7 @@ import { gradeAt, heightAt } from './track.js'
 import { settleAi } from './crewAi.js'
 import { createHazards, KINDS as HZ_KINDS } from './hazards.js'
 import { clearOf, createLimits, featuresFor, nextSpan } from './features.js'
+import { createBoss } from './boss.js'
 
 // The crew train, headless (Phase 13b): everything the server decides about ONE run, with no
 // three.js, no DOM and no clock of its own. The browser's own train (train/train.js, station/,
@@ -186,13 +187,28 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   const rr = (a, b) => a + rand() * (b - a)
   const atk = { sinceEnd: 1e9, left: rr(...ATTACKS.firstAfter), planned: Math.round(rr(ATTACKS.perRun[0] - 0.49, ATTACKS.perRun[1] + 0.49)), done: 0, active: null, id: 0, rolled: 0 }
   const bridgeS = route.theme === 'canyon' ? routeStartS + CANYON.river.bridgeAt : null
-  function startAttack(riders = Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49))) {
-    const length = rr(...ATTACKS.length)
-    atk.active = { id: ++atk.id, riders, downs: 0, until: t + length + ATTACKS.warn[1] }
-    emit('attack', { id: atk.id, riders, length: Math.round(length) })
+  // The gang boss (Phase 16c, shared/boss.js) takes the first attack slot after BOSS.minRun s of running on a route that rolled one.
+  const boss = createBoss({
+    route,
+    rand,
+    enabled: !noHazards,
+    host: {
+      emit,
+      economy,
+      payee: (s) => payee(s),
+      isHuman: (s) => !aiRun[s],
+      onEnd: (beaten) => endAttack(beaten),
+    },
+  })
+  function startAttack(riders = Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)), isBoss = false) {
+    const length = isBoss ? BOSS.length : rr(...ATTACKS.length)
+    atk.active = { id: ++atk.id, riders, downs: 0, until: t + length + ATTACKS.warn[1], boss: isBoss }
+    emit('attack', isBoss ? { id: atk.id, riders, length: Math.round(length), boss: 1 } : { id: atk.id, riders, length: Math.round(length) })
+    if (isBoss) boss.start()
   }
   function endAttack(beaten) {
     if (!atk.active) return
+    if (boss.on) return boss.abort() // ends the fight, which calls back here
     emit('attackEnd', { id: atk.active.id, beaten, downs: atk.active.downs })
     atk.active = null
     atk.sinceEnd = 0
@@ -204,14 +220,17 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       if (t >= atk.active.until) endAttack(false)
       return
     }
-    if (atk.done >= atk.planned || tow.on || st.stopped || Math.abs(train.speed) < ATTACKS.minSpeed) return
+    if ((atk.done >= atk.planned && !boss.want(run.time)) || tow.on || st.stopped || Math.abs(train.speed) < ATTACKS.minSpeed) return
     if (hz.active || hz.quiet > 0) return // one bad thing at a time (Phase 15)
     if (atk.rolled < ATTACKS.stationClear) return // well clear of the station just left
     if (Math.abs(st.s0 - cabS) < ATTACKS.stationClear) return // and of the next
     if (bridgeS !== null && Math.abs(train.s - bridgeS) < CANYON.bridge.half + CREW.attackExclude) return // never on the bridge
     if (nextSpan(feat, train.s) < FEATURES.avoid * 3) return // nor in or just before a tunnel or on a limited bridge (Phase 16b)
     atk.left -= dt
-    if (atk.left <= 0) startAttack()
+    if (atk.left <= 0) {
+      if (boss.want(run.time)) startAttack(BOSS.escorts[route.id] ?? 4, true)
+      else startAttack()
+    }
   }
 
   // --- Special bandits and events (Phase 15, shared/hazards.js): one hazard at a time, shared with the attacks ---
@@ -339,6 +358,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     attackTick(dt, cabS)
     hazardTick(dt, cabS)
     limits.update(dt, { trainS: train.s, speed: train.speed, running: true })
+    boss.update(dt)
     const speed = Math.abs(train.speed)
     if (!run.departed && speed > RUN.departMin) run.departed = true
     if (tow.on || shock.left > 0) return
@@ -526,8 +546,20 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
         lastDefence[seat] = t
         economy.banditDown(payee(seat))
         emit('down', { seat })
-        if (a.downs >= a.riders) endAttack(true)
+        if (a.boss) boss.escortDown() // the boss's own fall is the boss rules' business, never a `down`
+        else if (a.downs >= a.riders) endAttack(true)
         return true
+      }
+      // Phase 16c: a hit on the gang boss ({ part: 'rider' | 'horse', w: 1 | 2 }) and the last point ({ how: 'rope' | 'shove' }, humans only).
+      case 'bossHit': {
+        if (!atk.active?.boss || onGround[seat]) return false
+        lastDefence[seat] = t
+        return boss.hit(seat, m.part === 'rider' ? 'rider' : 'horse', m.w === 2 ? 2 : 1)
+      }
+      case 'bossFinish': {
+        if (!atk.active?.boss || onGround[seat] || typeof m.how !== 'string') return false
+        lastDefence[seat] = t
+        return boss.finish(seat, m.how)
       }
       default:
         return false
@@ -611,6 +643,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     v.attackId = a ? a.id : 0
     v.attackRiders = a ? a.riders : 0
     v.attackDowns = a ? a.downs : 0
+    v.bossPhase = a?.boss && boss.on ? boss.state.phase : 0
     // Phase 15: only what a human sees (the cue, the chip's metres, the sky)
     const hk = hz.kind
     v.hzKind = hk ? HZ_KINDS.indexOf(hk) + 1 : 0
@@ -700,8 +733,10 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
     isFallen: (seat) => fallenAt[seat] >= 0,
     // Dev/test only: an attack now.
     devAttack: (riders = 3) => startAttack(riders),
+    devBoss: () => startAttack(BOSS.escorts[route.id] ?? 4, true),
     devHazard: (kind) => hz.devStart(kind, hzc),
     features: feat,
+    boss,
     // The train's last car index (the engine is car 0): poses are bounded to it.
     maxCar: 3, // engine, tender, two coaches
     get time() {

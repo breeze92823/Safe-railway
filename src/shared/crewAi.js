@@ -26,6 +26,7 @@ export function newView() {
     outlaws: -1, arrested: 0, wrong: 0,
     waiting: 0, // solo: passengers still on the platform to board (the engineer does not pull out on them)
     attackOn: false, attackId: 0, attackRiders: 0, attackDowns: 0,
+    bossPhase: 0, // Phase 16c: 0 no boss, 1 escorts, 2 duel, 3 finish (the AI shoots him in 2 and 3, but never lands the last point)
     // Phase 15: what a human sees of a special bandit or event (the HUD cue, the chip's metres, the sky): kind 0 none 1 uncoupler 2 dynamite 3 herd 4 sand
     hzKind: 0, hzId: 0, hzT: 0, hzPlanted: false, hzDist: -1, wx: 0,
     // Phase 16b: the bridge speed limit as a human reads it off the sign: metres to its start (1e9 = no sign in view), to its end, the limit (m/s)
@@ -66,6 +67,7 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
     loan: { c: 'loan' },
     fire: { c: 'fire', gun: 'revolver' },
     down: { c: 'down' },
+    bossHit: { c: 'bossHit', part: 'rider', w: 1 },
     arrestOk: { c: 'arrest', ok: true },
     arrestBad: { c: 'arrest', ok: false },
     rescue: { c: 'rescue', seat: 0 },
@@ -100,7 +102,7 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
   function assign() {
     urg[1] = v.running && !v.tow ? (v.stopped ? 1 : 2) : 0
     urg[2] = v.running && v.stopped && v.legsDone < v.legs && shared.stationDone !== v.legsDone ? 2.5 : 0
-    urg[3] = v.attackOn && v.attackDowns < v.attackRiders ? 4 : v.hzKind === 1 ? 4.5 : v.hzKind === 2 && v.hzPlanted && v.hzDist > 0 && v.hzDist < 125 ? 3 : 0
+    urg[3] = v.attackOn && (v.attackDowns < v.attackRiders || v.bossPhase >= 2) ? 4 : v.hzKind === 1 ? 4.5 : v.hzKind === 2 && v.hzPlanted && v.hzDist > 0 && v.hzDist < 125 ? 3 : 0
     // An AI that holds a job a human now holds, or that no longer has work, lets go (the human sees no jerk: the levers stay put).
     for (const b of brains) {
       if (!b.on || !b.job) continue
@@ -392,12 +394,14 @@ export function createCrewAi({ gate, rand = Math.random, level = AI.level, seats
       b.hits = 0
       b.reloadUntil = 0
     }
-    if (now < b.engageAt || now < b.shotAt || now < b.reloadUntil || v.attackDowns >= v.attackRiders) return
+    if (now < b.engageAt || now < b.shotAt || now < b.reloadUntil || (v.attackDowns >= v.attackRiders && v.bossPhase < 2)) return
     if (!send(b, M.fire)) return
     act(b, ACT.aim)
     b.shotAt = now + rr(L.shotGap[0], L.shotGap[1])
     if (++b.shots % WEAPONS.revolver.rounds === 0) b.reloadUntil = now + WEAPONS.revolver.reloadTime + 0.4
-    if (rand() < L.aim && ++b.hits >= AI.hitsPerDown) {
+    if (v.bossPhase >= 2) {
+      if (rand() < L.aim * 0.5) send(b, M.bossHit) // the armoured boss: half the accuracy, and only the rider counts
+    } else if (rand() < L.aim && ++b.hits >= AI.hitsPerDown) {
       b.hits = 0
       send(b, M.down)
     }

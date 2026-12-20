@@ -35,7 +35,7 @@ export function createJumpers({ riders, train, camera, passengers, reveal, direc
 
   // Which riders of a fresh pack are jumpers.
   function decide() {
-    const list = pool.filter((r) => r.alive && r.mount && !r.jumper)
+    const list = pool.filter((r) => r.alive && r.mount && !r.jumper && !r.boss) // the gang boss never jumps (his own phases)
     if (!list.length) return
     let n = 0
     if (list.length >= 4) n = 1 + (Math.random() < J.chance ? 1 : 0)
@@ -44,7 +44,7 @@ export function createJumpers({ riders, train, camera, passengers, reveal, direc
     for (let i = 0; i < n; i++) make(list[(list.length - 1 - i * 2 + list.length) % list.length])
   }
   function make(r) {
-    if (!r?.alive || !r.mount || r.jumper) return false
+    if (!r?.alive || !r.mount || r.jumper || r.boss) return false
     r.jumper = true
     r.jhealth = J.health
     r.jt = rr(...J.wait)

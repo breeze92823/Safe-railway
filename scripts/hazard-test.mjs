@@ -41,7 +41,7 @@ if (process.argv[1]?.endsWith('hazard-test.mjs')) {
   for (const route of [1, 2, 3, 4, 5, 6]) {
     const kinds = {}
     let total = 0
-    let weather = [0, 0, 0]
+    let weather = [0, 0, 0, 0]
     let maxPer = 0
     for (let seed = 1; seed <= N; seed++) {
       const { sim, log } = run({ route, seed })
@@ -72,12 +72,12 @@ if (process.argv[1]?.endsWith('hazard-test.mjs')) {
       const r = sim.run.result
       if (r) {
         const l = r.ledger
-        const sum = r.float + l.fares + l.bounties + l.bandits - l.wrongArrest - l.robbed - l.leftBehind - l.coal - l.water - l.shed - l.blast - l.herd - l.tow
+        const sum = r.float + l.fares + l.bounties + l.bandits - l.wrongArrest - l.robbed - l.leftBehind - l.coal - l.water - l.shed - l.blast - l.herd - (l.limit || 0) - l.tow
         assert.strictEqual(sum, r.cashBox, `seed ${seed}: books ${sum} vs ${r.cashBox}`)
         assert.ok(r.cashBox >= 0)
       }
     }
-    console.log(`route ${route}: ${total} hazards in ${N} runs`, kinds, 'weather clear/night/rain', weather, 'max per run', maxPer)
+    console.log(`route ${route}: ${total} hazards in ${N} runs`, kinds, 'weather clear/night/rain/snow', weather, 'max per run', maxPer)
   }
   console.log('hazard invariants ok')
 }

@@ -33,6 +33,7 @@ import { wireCrew } from './net/crewGame.js'
 import * as audio from './audio/audio.js'
 import * as music from './audio/music.js'
 import { createCanyonAudio } from './audio/canyonAudio.js'
+import { createBossWorld } from './events/boss.js'
 import { createFeatureWorld, spanAhead, stationBlocked } from './events/features.js'
 import { riverAt, themeMix, weight as canyonWeight, zoneAt } from './world/zones.js'
 import { createTrainAudio } from './audio/trainAudio.js'
@@ -456,12 +457,14 @@ const eventSfx = createEventAudio()
 const events = createEvents({ scene, camera, train, terrain, particles, sfx: eventSfx, bandit: banditSfx, hud, music, lighting, riders, combat, passengers, run, stations, director, riding, recover, lasso, player, quality, net: crewNet, getRoute: currentRoute, getSeat: () => (crewNet ? Math.max(0, crewNet.seat) : 0) })
 director.setGuard(() => events.blocksAttack || spanAhead(currentRoute(), train.s) < FEATURES.avoid * 3)
 const featureWorld = createFeatureWorld({ scene, train, run, riding, player, lighting, hud, sfx: eventSfx, getRoute: currentRoute, net: crewNet, quality })
-events.setExtra((ev) => featureWorld.handle(ev))
+const bossWorld = createBossWorld({ riders, director, run, hud, music, sfx: eventSfx, getRoute: currentRoute, net: crewNet, soloAi })
+events.setExtra((ev) => (ev.k.startsWith('boss') ? bossWorld.handle(ev) : featureWorld.handle(ev)))
 stations.setBlocked((s) => stationBlocked(currentRoute(), s))
-soloAi?.attachHazards({ counter: (seat, m) => events.counterFor(seat, m), fill: (v) => (events.fillView(v), featureWorld.fillView(v)) })
+soloAi?.attachHazards({ counter: (seat, m) => events.counterFor(seat, m), fill: (v) => (events.fillView(v), featureWorld.fillView(v), bossWorld.fillView(v)) })
 const crewGame = crewNet
   ? wireCrew({
       events,
+      bossWorld,
       net: crewNet, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, passengers, director, gun, lasso, recover, aiWorld,
       onJob: (j) => ((crewJob = j), jobChip.sync()),
       teleportTo: (x, y, z, yaw) => teleport(x, y, z, yaw),
@@ -683,6 +686,7 @@ function frame(stepDt) {
   if (!crewNet) events.setEnabled(!tutorial.active) // Old Gus's lesson stays as it was: no special bandits, no weather
   events.update(dt)
   featureWorld.update(dt)
+  bossWorld.update(dt)
   run.update(realDt) // the cash box and the run's flow (not slowed by hit-stop)
   if (!crewNet) tutorial.update(dt, realDt) // Old Gus: captions, hints, the scripted first run
   saves.update() // a due save goes out (async: never waits on the network)
@@ -840,5 +844,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { events, featureWorld, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { events, featureWorld, bossWorld, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }
