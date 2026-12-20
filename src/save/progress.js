@@ -265,7 +265,9 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
       const id = g.equipped[slot]
       if (p.equipped[slot] === SHOP.defaults[slot] && owns(p, id)) p.equipped[slot] = id
     }
-    const add = Math.min(g.wallet, left)
+    // Mirrors the server: an account that already had its tip gets none from a guest save.
+    const tipAgain = g.onboarding.rewarded && p.onboarding.rewarded ? ONBOARD.tip : 0
+    const add = Math.min(Math.max(0, g.wallet - tipAgain), left)
     p.wallet += add
     p.runs += g.runs
     p.bestPayout = Math.max(p.bestPayout, g.bestPayout)

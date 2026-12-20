@@ -35,7 +35,9 @@ function pull(p) {
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
 const MAX_PENDING = 8
 
-export function createEngineSim() {
+// opts (the server, one engine per room): { warning, brakeLag, coal } override the live BOILER / ENGINE
+// numbers for THIS sim only. The browser passes nothing and keeps reading the live tunables (loadout.js).
+export function createEngineSim(opts = {}) {
   const S = BOILER.start
   const sim = {
     pressure: S.pressure,
@@ -43,7 +45,7 @@ export function createEngineSim() {
     heat: S.heat, // 0..1
     water: S.water, // boiler level 0..1
     tank: S.tank, // tender water 0..1
-    coal: S.coal, // shovels left in the tender
+    coal: opts.coal ?? S.coal, // shovels left in the tender
     zone: zoneOf(S.pressure),
     // Controls: *Target is where the lever is pushed, the plain value is the lever itself (eased).
     throttleTarget: 0, // -1 (reverse notch) .. 1
@@ -148,7 +150,7 @@ export function createEngineSim() {
     const ease = 1 - Math.exp(-E.leverEase * dt)
     sim.throttle += (sim.throttleTarget - sim.throttle) * ease
     sim.brake += (sim.brakeTarget - sim.brake) * ease
-    sim.brakeForce += (sim.brake - sim.brakeForce) * (1 - Math.exp(-dt / E.brakeLag))
+    sim.brakeForce += (sim.brake - sim.brakeForce) * (1 - Math.exp(-dt / (opts.brakeLag ?? E.brakeLag)))
     // Snap when settled (no denormal tails).
     if (Math.abs(sim.throttleTarget - sim.throttle) < 1e-4) sim.throttle = sim.throttleTarget
     if (Math.abs(sim.brakeTarget - sim.brake) < 1e-4) sim.brake = sim.brakeTarget
@@ -205,7 +207,7 @@ export function createEngineSim() {
       if (zone === 'red') {
         if (sim.warning === 0) emit('warning')
         sim.warning += dt
-        if (sim.warning >= B.warning || sim.pressure >= 1) doBurst()
+        if (sim.warning >= (opts.warning ?? B.warning) || sim.pressure >= 1) doBurst()
       } else sim.warning = Math.max(0, sim.warning - dt * 2)
     } else if (sim.patch) {
       sim.patch.time -= dt
@@ -242,7 +244,7 @@ export function createEngineSim() {
     },
     // Dev helpers.
     refill() {
-      sim.coal = BOILER.start.coal
+      sim.coal = opts.coal ?? BOILER.start.coal
       sim.tank = 1
       sim.water = Math.max(sim.water, 0.85)
     },

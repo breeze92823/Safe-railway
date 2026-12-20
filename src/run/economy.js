@@ -151,7 +151,8 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share))),
 
     // The books at the end of the run -> the saveable result.
-    result({ aboard = 0, time = s.time, legs = route.legs } = {}) {
+    // seatIds: the seats the payout is split between (co-op: those who rode; default every tally slot).
+    result({ aboard = 0, time = s.time, legs = route.legs, seatIds = null } = {}) {
       const fullness = clamp(aboard / route.fullAt, 0, 1)
       const share = clamp((fullness - 0.5) / 0.5, 0, 1) // 0% at half full or less, 100% when full
       const bonus = Math.round(route.bonus * share)
@@ -160,17 +161,18 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
       const net = Math.max(0, gross - repay)
       const team = Math.round(net * cfg.split.team)
       const personal = net - team
-      const total = tally.reduce((a, b) => a + b, 0)
-      const n = tally.length
+      const ids = seatIds ?? Array.from(tally, (_, i) => i)
+      const total = ids.reduce((a, i) => a + tally[i], 0)
+      const n = ids.length
       const playersOut = []
       let given = 0
       for (let i = 0; i < n; i++) {
         const last = i === n - 1
-        const share_i = total > 0 ? tally[i] / total : 1 / n
+        const share_i = total > 0 ? tally[ids[i]] / total : 1 / n
         const personalPart = last ? personal - given : Math.round(personal * share_i)
         given += personalPart
         const teamPart = last ? team - Math.round(team / n) * (n - 1) : Math.round(team / n)
-        playersOut.push({ id: i, points: Math.round(tally[i]), team: teamPart, personal: personalPart, total: teamPart + personalPart })
+        playersOut.push({ id: ids[i], points: Math.round(tally[ids[i]]), team: teamPart, personal: personalPart, total: teamPart + personalPart })
       }
       return {
         version: 1,

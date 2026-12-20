@@ -1,7 +1,7 @@
 // Every tunable constant lives here; the rest of src/ holds no theme values.
 
 // --- Identity -------------------------------------------------------------
-export const GAME_SLUG = 'bowling-roll' // slug registered on bloxity.io (still the old game's registration)
+export const GAME_SLUG = 'totally-safe-railway-co' // slug registered on bloxity.io (the backend's GAME_SLUG in src/boxity.ts must match)
 export const GAME_TITLE = 'Iron Frontier Railway'
 
 // Forces the Bloxity SDK and avatar CDN to be treated as unavailable (see .env.example).

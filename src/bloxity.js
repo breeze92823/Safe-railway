@@ -272,6 +272,18 @@ export function toggleCustomizer() {
   }
 }
 
+// The player's Bloxity game token: the save server verifies it (POST /v1/auth/game-token/verify)
+// and takes the account from that, so it is sent as `Authorization: Bearer` and never logged.
+// '' for a guest or without the SDK.
+export function getToken() {
+  try {
+    const t = sdk()?.auth?.getToken?.()
+    return typeof t === 'string' ? t : ''
+  } catch {
+    return ''
+  }
+}
+
 // --- Game server ------------------------------------------------------
 // Bloxity hosting has no fixed socket URL: the matchmaker picks a pod with room (or wakes one) and
 // the SDK returns its endpoint (the dev channel reaches the dev backend, prod the prod one). Each

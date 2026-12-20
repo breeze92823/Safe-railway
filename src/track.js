@@ -40,20 +40,9 @@ export function curvatureAt(s) {
   return k
 }
 
-// Height of the rail bed (m) at arc length s, and its slope dh/ds (+ = climbing).
-const GR = TRACK.grades
-const TAU_G = Math.PI * 2
-export function heightAt(s) {
-  if (s <= 0) return 0
-  let raw = 0
-  for (const w of GR.waves) raw += w.amp * Math.sin(s / w.length + w.phase)
-  const t = s >= GR.ramp ? 1 : s / GR.ramp
-  const u = (raw * t * t * (3 - 2 * t)) / GR.step
-  return GR.step * (u - Math.sin(TAU_G * u) / TAU_G)
-}
-export function gradeAt(s) {
-  return (heightAt(s + 1) - heightAt(s - 1)) / 2
-}
+// Height of the rail bed and its slope: pure maths shared with the server (shared/track.js).
+import { heightAt, gradeAt } from './shared/track.js'
+export { heightAt, gradeAt }
 
 function append() {
   const k = last + 1

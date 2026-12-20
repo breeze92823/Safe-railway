@@ -235,7 +235,14 @@ function saveEndpoint() {
   }
   return saveUrl
 }
-const saves = createSaves({ endpoint: saveEndpoint })
+// Bloxity's game token proves who we are to the save server; local dev (no SDK) says `Dev <id>`.
+function saveAuth() {
+  const t = bloxity.getToken()
+  if (t) return `Bearer ${t}`
+  const dev = import.meta.env.DEV && new URLSearchParams(location.search).get('devUser')
+  return dev ? `Dev ${dev}` : ''
+}
+const saves = createSaves({ endpoint: saveEndpoint, auth: saveAuth })
 const saveMark = createSaveMark()
 let shop = null
 let combat = null

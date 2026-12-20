@@ -33,7 +33,7 @@ function writeJson(key, value) {
   }
 }
 
-export function createSaves({ endpoint }) {
+export function createSaves({ endpoint, auth = () => '' }) {
   const K = SAVE.key
   const keys = {
     guest: `${K}:guest`,
@@ -105,9 +105,12 @@ export function createSaves({ endpoint }) {
     const ctl = new AbortController()
     const timer = setTimeout(() => ctl.abort(), timeout)
     try {
+      // The server takes the account from the Bloxity game token (`auth()`), never from an id we send.
+      const a = auth()
+      if (!a) throw Object.assign(new Error('no token'), { status: 401 })
       const res = await fetch(url(path), {
         method: body ? 'POST' : 'GET',
-        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), Authorization: a },
         body: body ? JSON.stringify(body) : undefined,
         signal: ctl.signal,
         keepalive,
@@ -128,7 +131,7 @@ export function createSaves({ endpoint }) {
     setStatus('saving')
     const t0 = performance.now()
     try {
-      const res = await call('/api/railway/ops', { userId: st.who.id, ops: sent }, { keepalive })
+      const res = await call('/api/railway/ops', { ops: sent }, { keepalive })
       if (serial !== st.serial) return
       st.lastMs = Math.round(performance.now() - t0)
       const done = new Set()
@@ -147,7 +150,8 @@ export function createSaves({ endpoint }) {
     } catch (err) {
       if (serial !== st.serial) return
       // 4xx: the request itself is bad (it would fail forever): drop the batch, keep playing.
-      if (err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+      // A 401 (token missing or not yet valid) is not the batch's fault: keep it and retry like offline.
+      if (err.status >= 400 && err.status < 500 && err.status !== 401 && err.status !== 408 && err.status !== 429) {
         st.pending = st.pending.filter((o) => !sent.includes(o))
         persistCache()
         rebuild()
@@ -202,7 +206,7 @@ export function createSaves({ endpoint }) {
     setStatus('saving')
     const t0 = performance.now()
     try {
-      const res = await call(`/api/railway/save?userId=${encodeURIComponent(id)}`, null, { timeout: SAVE.loadTimeout * 1000 })
+      const res = await call('/api/railway/save', null, { timeout: SAVE.loadTimeout * 1000 })
       if (serial !== st.serial) return
       st.lastMs = Math.round(performance.now() - t0)
       st.base = migrate(res.progress)
