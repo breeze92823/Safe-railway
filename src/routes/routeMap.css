@@ -1,0 +1,220 @@
+/* Phase 11 route map (routes/routeMap.js). DOM only; relative units, 44 px+ targets, safe areas. */
+.rmap {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(env(safe-area-inset-top, 0px), 8px) max(env(safe-area-inset-right, 0px), 8px) max(env(safe-area-inset-bottom, 0px), 8px) max(env(safe-area-inset-left, 0px), 8px);
+  background: rgba(8, 5, 3, 0.74);
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: #fff6e6;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.rmap.hidden {
+  display: none;
+}
+.rmap-card {
+  width: min(100%, 560px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  background: linear-gradient(#4a3020, #2e1d12);
+  border: 3px solid #e2b04e;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+.rmap-head {
+  display: flex;
+  align-items: center;
+  padding: 10px 10px 4px 16px;
+}
+.rmap-title {
+  flex: 1;
+  font-size: clamp(19px, 5.4vw, 24px);
+  font-weight: 700;
+  color: #ffe9a8;
+}
+.rmap-close {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 2px solid #e8dcc0;
+  background: rgba(0, 0, 0, 0.3);
+  color: #fff6e6;
+  font: 700 26px/1 'Fredoka', system-ui, sans-serif;
+  cursor: pointer;
+}
+.rmap-note {
+  padding: 0 16px 8px;
+  font-size: clamp(12px, 3.5vw, 14px);
+  color: #e8d3b0;
+}
+.rmap-list {
+  overflow-y: auto;
+  padding: 0 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  -webkit-overflow-scrolling: touch;
+}
+.rmap-row {
+  display: grid;
+  grid-template-columns: 38px 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 2px solid rgba(226, 176, 78, 0.35);
+}
+.rmap-row.selected {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.12);
+}
+.rmap-row.locked,
+.rmap-row.later {
+  opacity: 0.62;
+}
+.rmap-row.later {
+  filter: grayscale(0.8);
+}
+.rmap-num {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 20px;
+  color: #2e1d12;
+  background: radial-gradient(circle at 35% 30%, #fff1b0, #e2b04e 60%, #9a6a1c);
+}
+.rmap-name {
+  font-size: clamp(16px, 4.6vw, 19px);
+  font-weight: 700;
+  color: #ffe9a8;
+}
+.rmap-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: clamp(12px, 3.4vw, 14px);
+  color: #f3e3c4;
+}
+.rmap-view {
+  font-size: clamp(11px, 3.2vw, 13px);
+  font-style: italic;
+  color: #d9c4a0;
+}
+.rmap-line {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 5px 0 3px;
+}
+.rmap-line i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e2b04e;
+  flex: none;
+}
+.rmap-line i.dep,
+.rmap-line i.end {
+  width: 12px;
+  height: 12px;
+  background: #fff1b0;
+  border: 2px solid #9a6a1c;
+}
+.rmap-line i + i {
+  margin-left: 18px;
+  position: relative;
+}
+.rmap-line i + i::before {
+  content: '';
+  position: absolute;
+  left: -18px;
+  top: 50%;
+  width: 18px;
+  height: 0;
+  border-top: 2px dashed rgba(226, 176, 78, 0.7);
+}
+.rmap-best {
+  font-size: clamp(12px, 3.4vw, 14px);
+  color: #ffe08a;
+}
+.rmap-rule {
+  font-size: clamp(11px, 3.2vw, 13px);
+  color: #ffb4a0;
+}
+.rmap-btn {
+  min-width: 92px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 2px solid #ffe08a;
+  background: linear-gradient(#e0553a, #b0321f);
+  color: #fff6e6;
+  font: 700 15px/1 'Fredoka', system-ui, sans-serif;
+  cursor: pointer;
+}
+.rmap-btn:disabled {
+  background: rgba(0, 0, 0, 0.35);
+  border-color: rgba(226, 176, 78, 0.4);
+  color: #cdb994;
+  cursor: default;
+}
+@media (max-width: 420px) {
+  .rmap-row {
+    grid-template-columns: 34px 1fr;
+  }
+  .rmap-btn {
+    grid-column: 1 / -1;
+  }
+}
+/* The "new route" banner (hud.banner is the small one: this is the one-off flourish). */
+.rmap-unlock {
+  position: fixed;
+  left: 50%;
+  top: max(env(safe-area-inset-top, 0px), 4%);
+  transform: translate(-50%, -20px) scale(0.9);
+  z-index: 90;
+  width: min(88vw, 340px);
+  padding: 10px 18px;
+  border-radius: 16px;
+  text-align: center;
+  background: linear-gradient(#7a2d1a, #4a1a10);
+  border: 3px solid #ffd166;
+  color: #fff6e6;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  box-shadow: 0 0 0 4px rgba(255, 209, 102, 0.25), 0 12px 40px rgba(0, 0, 0, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s, transform 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.rmap-unlock.on {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+.rmap-unlock b {
+  display: block;
+  font-size: clamp(13px, 3.6vw, 15px);
+  letter-spacing: 0.12em;
+  color: #ffd166;
+}
+.rmap-unlock span {
+  display: block;
+  font-size: clamp(22px, 6.4vw, 30px);
+  font-weight: 700;
+}
+.rmap-unlock small {
+  display: block;
+  font-size: clamp(12px, 3.4vw, 14px);
+  color: #f3e3c4;
+}

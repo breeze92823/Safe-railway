@@ -137,6 +137,7 @@ function scheduleBeat(t) {
   const bar = Math.floor(beat / bpb)
   const beatDur = 60 / bpm
   if (inBar === 0) {
+    variant = variantWant // the route's travel variant changes on a bar line too
     // Bar line: layers switch here, fading over MUSIC.fade beats.
     for (const l of layers.values()) {
       if (l.want !== l.on) {
@@ -154,9 +155,32 @@ function scheduleBeat(t) {
   }
 }
 
+// Phase 11: the travel layer has a canyon variant (same tempo, key and progression), swapped on a
+// bar line: the boom-chick thins out and a picked line answers itself, like an echo off the walls.
+let variant = 'desert'
+let variantWant = 'desert'
+export function setRoute(theme) {
+  variantWant = theme === 'canyon' ? 'canyon' : 'desert'
+}
+function canyonParts(bar, inBar, t, beatDur, layer, chord) {
+  const C = MUSIC.canyon
+  if (inBar === 0) note(notes.bass.get(chord.root), layer, t, 0.9 * C.bass)
+  if (inBar === 2) note(notes.bass.get(chord.root + 7), layer, t, 0.6 * C.bass)
+  const tones = chord.tones
+  const a = tones[(inBar * 2 + (bar & 1)) % tones.length] + 12
+  const b = tones[(inBar * 2 + 3) % tones.length] + 12
+  note(notes.pick.get(a), layer, t + beatDur / 2, C.pick)
+  note(notes.pick.get(a), layer, t + beatDur / 2 + beatDur * 0.75, C.pick * C.echo * 3) // the answer, softer
+  if (inBar === 1 || inBar === 3) {
+    note(notes.pick.get(b), layer, t + beatDur * 0.75, C.pick * 0.8)
+    note(notes.pick.get(b), layer, t + beatDur * 1.5, C.pick * C.echo * 2.4)
+  }
+}
+
 function travelParts(bar, inBar, t, beatDur, layer) {
   const prog = MUSIC.progression
   const chord = prog[bar % prog.length]
+  if (variant === 'canyon') return canyonParts(bar, inBar, t, beatDur, layer, chord)
   const sh = notes.strum.get(chord.tones.join(','))
   // Boom-chick.
   if (inBar === 0) note(notes.bass.get(chord.root), layer, t, 0.9)

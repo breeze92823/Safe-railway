@@ -1,4 +1,5 @@
-import { ECONOMY, SAVE, SHOP, UPGRADES } from '../config.js'
+import { SAVE, SHOP } from '../config.js'
+import { ROUTES, repChange, routeById, tenderShovels, unlocksAfter } from '../routes.js'
 
 // The saved progress (Phase 10), schema v1. Plain data and pure functions only (no DOM, no
 // storage), so the same rules run on the client, in scripts/save-test.mjs, and mirrored on the
@@ -10,7 +11,12 @@ import { ECONOMY, SAVE, SHOP, UPGRADES } from '../config.js'
 //   { id, kind: 'payout', run: <economy.result()>, player }   wallet += that player's share
 //   { id, kind: 'buy', item }                                   wallet -= price, item owned
 //   { id, kind: 'equip', slot, item }                           an owned item in its slot
+//   { id, kind: 'select', route }                              the route the next run uses (unlocked only)
 //   { id, kind: 'migrate', guestId, guest: <a guest save> }     a guest's progress joins the account
+//
+// Schema v2 (Phase 11) adds `routes: { unlocked: [1], best: { 1: $ }, selected: 1 }`: a payout for a
+// route that is not unlocked is refused, and the unlock itself is decided here (never sent by the
+// client). v1 saves migrate in place (see MIGRATIONS).
 //
 // Train upgrades belong to the train: `train[id] = { paid: { [who]: dollars } }`, so co-op can
 // later split one upgrade between the crew (Phase 13). Solo pays it all; 'me' stands for the
@@ -27,6 +33,7 @@ export function fresh() {
     owned: FREE.slice(),
     equipped: { ...SHOP.defaults },
     train: {},
+    routes: { unlocked: [1], best: {}, selected: 1 },
     rep: 0,
     runs: 0,
     bestPayout: 0,
@@ -41,6 +48,19 @@ export function fresh() {
 const MIGRATIONS = {
   // 0 -> 1: no earlier saves exist; kept as the pattern for the next schema change.
   0: (p) => p,
+  // 1 -> 2: routes. A v1 save that finished any run has finished Route 1, so Route 2 is open;
+  // best payouts per route are rebuilt from the kept history (and the saved best for Route 1).
+  1: (p) => {
+    const best = {}
+    for (const h of Array.isArray(p.history) ? p.history : []) {
+      const r = int(h?.route, 1, 6)
+      best[r] = Math.max(best[r] ?? 0, int(h?.paid ?? h?.net))
+    }
+    if (int(p.bestPayout) > 0) best[1] = Math.max(best[1] ?? 0, int(p.bestPayout))
+    const unlocked = [1]
+    if (int(p.runs) > 0 || best[1] > 0) unlocked.push(2)
+    return { ...p, routes: { unlocked, best, selected: 1 }, version: 2 }
+  },
 }
 export function migrate(raw) {
   let p = raw && typeof raw === 'object' ? { ...raw } : {}
@@ -63,7 +83,8 @@ export function migrate(raw) {
       out.train[id] = { paid }
     }
   }
-  out.rep = int(p.rep, -1e6, 1e6)
+  out.routes = cleanRoutes(p.routes)
+  out.rep = int(p.rep ?? 0, -1e6, 1e6)
   out.runs = int(p.runs)
   out.bestPayout = int(p.bestPayout)
   out.history = Array.isArray(p.history) ? p.history.slice(-SAVE.history).map(summary).filter(Boolean) : []
@@ -72,6 +93,16 @@ export function migrate(raw) {
   if (typeof p.guestId === 'string') out.guestId = p.guestId
   if (typeof p.migratedTo === 'string') out.migratedTo = p.migratedTo
   return out
+}
+
+function cleanRoutes(r) {
+  const known = new Set(ROUTES.map((x) => x.id))
+  const unlocked = new Set([1])
+  if (Array.isArray(r?.unlocked)) for (const id of r.unlocked) if (known.has(id)) unlocked.add(id)
+  const best = {}
+  if (r?.best && typeof r.best === 'object') for (const id of Object.keys(r.best)) if (known.has(+id)) best[+id] = int(r.best[id])
+  const selected = unlocked.has(r?.selected) ? r.selected : 1
+  return { unlocked: [...unlocked].sort((a, b) => a - b), best, selected }
 }
 
 export const owns = (p, id) => (ITEMS.get(id)?.train ? !!p.train[id] : p.owned.includes(id))
@@ -90,6 +121,8 @@ export function summary(r) {
   return {
     version: 1,
     route: int(r.route, 1, 6),
+    aboard: int(typeof r.bonus === 'object' ? r.bonus?.aboard : r.aboard, 0, 99),
+    tows: int(r.counts?.tows ?? r.tows, 0, 99),
     legs: int(r.legs, 0, 20),
     time: int(r.time, 0, 36000),
     float: int(r.float),
@@ -132,20 +165,26 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
   if (op.kind === 'payout') {
     let n = payoutOf(op.run, op.player ?? 0)
     if (n < 0) return { ok: false, reason: 'books' }
+    const run = summary(op.run)
+    if (!p.routes.unlocked.includes(run.route)) return { ok: false, reason: 'locked' }
     if (cap) n = Math.min(n, cap(op.run))
     p.wallet += n
     p.runs++
     p.bestPayout = Math.max(p.bestPayout, n)
-    p.rep = int(op.run.rep, -1e6, 1e6)
-    p.history.push({ ...summary(op.run), paid: n })
+    p.routes.best[run.route] = Math.max(p.routes.best[run.route] ?? 0, n)
+    p.rep = Math.max(-1e6, Math.min(1e6, p.rep + repChange(run)))
+    const opened = unlocksAfter(run, p.rep).filter((id) => !p.routes.unlocked.includes(id))
+    for (const id of opened) p.routes.unlocked.push(id)
+    p.routes.unlocked.sort((a, b) => a - b)
+    p.history.push({ ...run, paid: n })
     if (p.history.length > SAVE.history) p.history.splice(0, p.history.length - SAVE.history)
-    return done({ ok: true, delta: n })
+    return done({ ok: true, delta: n, unlocked: opened })
   }
   if (op.kind === 'buy') {
     const it = ITEMS.get(op.item)
     if (!it) return { ok: false, reason: 'item' }
     if (owns(p, it.id)) return { ok: false, reason: 'owned' }
-    if (it.id === 'tender' && UPGRADES.tender.coal > ECONOMY.routes[0].shovelsPerLeg * UPGRADES.tenderMaxLegs) return { ok: false, reason: 'cap' }
+    if (it.id === 'tender' && ROUTES.some((r) => tenderShovels(r, true) > r.shovelsPerLeg * 1.8 + 1e-6)) return { ok: false, reason: 'cap' }
     if (p.wallet < it.price) return { ok: false, reason: 'funds' }
     p.wallet -= it.price
     if (it.train) p.train[it.id] = { paid: { [who]: it.price } }
@@ -158,6 +197,12 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     if (!it || it.slot !== op.slot || !owns(p, it.id)) return { ok: false, reason: 'item' }
     if (p.equipped[it.slot] === it.id) return { ok: true, reason: 'same', delta: 0 } // nothing to save
     p.equipped[it.slot] = it.id
+    return done({ ok: true, delta: 0 })
+  }
+  if (op.kind === 'select') {
+    if (!p.routes.unlocked.includes(op.route) || !routeById(op.route)) return { ok: false, reason: 'locked' }
+    if (p.routes.selected === op.route) return { ok: true, reason: 'same', delta: 0 }
+    p.routes.selected = op.route
     return done({ ok: true, delta: 0 })
   }
   if (op.kind === 'migrate') {
@@ -189,6 +234,9 @@ export function apply(p, op, { cap = null, budget = null, who = 'me' } = {}) {
     p.wallet += add
     p.runs += g.runs
     p.bestPayout = Math.max(p.bestPayout, g.bestPayout)
+    for (const id of g.routes.unlocked) if (!p.routes.unlocked.includes(id)) p.routes.unlocked.push(id)
+    p.routes.unlocked.sort((a, b) => a - b)
+    for (const id of Object.keys(g.routes.best)) p.routes.best[id] = Math.max(p.routes.best[id] ?? 0, g.routes.best[id])
     p.history = p.history.concat(g.history).sort((a, b) => a.at - b.at).slice(-SAVE.history)
     if (!p.runs || p.history.length === 0) p.rep = p.rep || g.rep
     p.migrated.push(gid)

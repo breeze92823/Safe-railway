@@ -24,7 +24,7 @@ function el(tag, cls, parent, text) {
   return e
 }
 
-export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBuyCoal, onLoan, onShop }) {
+export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBuyCoal, onLoan, onShop, onMap = () => {} }) {
   const host = document.querySelector('.hud') ?? document.body
   const root = el('div', 'run-ui', host)
 
@@ -40,7 +40,8 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const coalBtn = el('button', 'run-btn', shop, '')
   const loanBtn = el('button', 'run-btn loan hidden', shop, '')
   const storeBtn = el('button', 'run-btn shopb hidden', shop, 'DEPOT STORE [B]') // Phase 10
-  coalBtn.type = loanBtn.type = storeBtn.type = 'button'
+  const mapBtn = el('button', 'run-btn loan', shop, 'ROUTE MAP [M]') // Phase 11
+  coalBtn.type = loanBtn.type = storeBtn.type = mapBtn.type = 'button'
   const press = (b, fn) => {
     b.addEventListener('pointerdown', (e) => {
       e.preventDefault()
@@ -55,6 +56,11 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   press(coalBtn, () => onBuyCoal())
   press(loanBtn, () => onLoan())
   press(storeBtn, () => onShop('station'))
+  press(mapBtn, () => onMap('station'))
+  // At the depot (the run has not left yet) there is no platform panel: a small chip instead.
+  const mapChip = el('button', 'run-btn loan run-mapchip hidden', root, 'ROUTE MAP [M]')
+  mapChip.type = 'button'
+  press(mapChip, () => onMap('depot'))
 
   // --- Pops ---
   const pops = []
@@ -102,10 +108,12 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const walletVal = el('b', '', walletRow, '$0')
   const actions = el('div', 'run-actions', card)
   const shopBtn = el('button', 'run-btn big shopb', actions, 'SHOP')
+  const mapPay = el('button', 'run-btn big shopb', actions, 'MAP') // Phase 11: the route map
   const again = el('button', 'run-btn big', actions, 'RUN AGAIN')
-  again.type = shopBtn.type = 'button'
+  again.type = shopBtn.type = mapPay.type = 'button'
   press(again, () => onRestart())
   press(shopBtn, () => onShop('payout'))
+  press(mapPay, () => onMap('payout'))
   const hint = el('div', 'run-hint', card, 'Tap to skip the count')
   const coins = []
   for (let i = 0; i < RUN.burst.high; i++) coins.push({ e: el('i', 'run-coin hidden', pay), flip: false })
@@ -180,6 +188,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     walletRow.classList.remove('on')
     walletRow.classList.toggle('hidden', !wallet)
     shopBtn.classList.remove('on')
+    mapPay.classList.remove('on')
     st.payout = true
     const L = r.ledger
     const pen = L.wrongArrest + L.robbed + L.leftBehind + L.tow
@@ -245,6 +254,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     split.classList.add('on')
     again.classList.add('on')
     shopBtn.classList.add('on')
+    mapPay.classList.add('on')
     walletRow.classList.add('on')
     if (st.walletT < 0) st.walletT = 0 // the wallet counts up after the net
     hint.classList.add('hidden')
@@ -369,6 +379,11 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
       note.classList.toggle('hidden', !text)
     },
     setShop,
+    setMapChip: (on) => mapChip.classList.toggle('hidden', !on),
+    // The run-again button names the next route.
+    setAgain: (text) => {
+      if (again.textContent !== text) again.textContent = text
+    },
     fade: (on) => fade.classList.toggle('on', on),
     showPayout,
     hidePayout,

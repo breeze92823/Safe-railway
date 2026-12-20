@@ -1,9 +1,10 @@
 import { Vector3 } from 'three'
 import { BOILER, ECONOMY, OUTLAWS, RUN, STATION, TRAIN } from '../config.js'
+import { currentRoute } from '../routes.js'
 import { createEconomy } from './economy.js'
 import { createRunUi } from './runUi.js'
 
-// A run (Phase 9): Route 1 (Dust Flats) from the depot, ECONOMY.routes[0].legs stops, ending on
+// A run (Phase 9): the current route (routes.js) from the depot, route.legs stops, ending on
 // arriving at the last one. It owns the cash box (economy.js), the purchases at a stop (coal from
 // the cash box; water is free), the company loan, the rescue tow after a long stall, the arrival
 // fanfare and the payout screen. Other systems report money through the small API below
@@ -13,9 +14,20 @@ import { createRunUi } from './runUi.js'
 
 // Phase 10: onPayout(result) puts the player's share in their wallet and returns { from, to } for
 // the payout screen; onShop(from) opens the depot store; canStore() says if it may open now.
-export function createRun({ stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers, onPayout = null, onShop = () => {}, canStore = () => true }) {
+export function createRun({ onMap = () => {}, startRun = null, stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers, onPayout = null, onShop = () => {}, canStore = () => true }) {
   const economy = createEconomy()
-  const R = economy.route
+  // The current run's route (it can change between runs, see restart)
+  const R = {
+    get legs() {
+      return economy.route.legs
+    },
+    get name() {
+      return economy.route.name
+    },
+    get float() {
+      return economy.route.float
+    },
+  }
   const sim = train.sim
   let maxCoal = BOILER.start.coal // the tender (Phase 10: the bigger-tender upgrade changes it)
   const T = ECONOMY.tow
@@ -29,10 +41,11 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
     camera,
     quality,
     cashSfx,
-    onRestart: () => restart(),
+    onRestart: () => (startRun ? startRun(() => restart()) : restart()),
     onBuyCoal: () => buyCoal(),
     onLoan: () => takeLoan(),
     onShop: (from) => onShop(from),
+    onMap: (from) => onMap(from),
   })
   economy.onChange(() => ui.setCash(economy.cash))
 
@@ -125,7 +138,7 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
       if (paid) pop(-paid, null)
       cashSfx.loss()
       if (navigator.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate([60, 40, 60])
-      stations.placeAhead(train.s - TRAIN.cab.z, T.ahead)
+      stations.placeAhead(train.s - TRAIN.cab.z, T.ahead, true)
       train.startTow(stations.current.s0 + TRAIN.cab.z)
       s.towPhase = 'pull'
       s.towT = 0
@@ -170,6 +183,7 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
 
   function restart() {
     ui.hidePayout()
+    if (economy.route !== currentRoute()) economy.setRoute(currentRoute())
     economy.reset()
     ui.setCash(economy.cash)
     train.engineSim.refill()
@@ -183,8 +197,9 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
     s.dryTold = false
     s.towPhase = ''
     s.last.coal = -1
+    stations.startRun()
     stations.placeAhead(train.s - TRAIN.cab.z, STATION.first)
-    hud.banner('New run', `${R.name}: ${R.legs} stops, $${R.float} in the cash box`, 'good', 2.6)
+    hud.banner('New run', `${R.name}: ${R.legs - 1} ${R.legs === 2 ? 'stop' : 'stops'} and the end of the line, $${R.float} in the cash box`, 'good', 2.6)
   }
 
   function update(dt) {
@@ -222,6 +237,7 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
       hud.banner('Out of coal!', 'Coast to a station for coal or a loan, or wait for the tow', 'bad', 3.4)
     } else if (sim.coal > 8) s.dryTold = false
 
+    ui.setMapChip(!stations.stopped && !s.departed && s.legsDone === 0) // the depot: no platform panel yet
     // The shop panel at a platform; text rebuilt only when a number changed.
     maxCoal = BOILER.start.coal
     const stopped = atStop()
@@ -255,6 +271,13 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
     buyCoal: (anywhere) => buyCoal(anywhere === true),
     takeLoan,
     restart,
+    fade: (on) => ui.fade(on),
+    hidePayout: () => ui.hidePayout(),
+    // The run has not left the depot (its route may still change).
+    setAgain: (text) => ui.setAgain(text),
+    get atDepot() {
+      return s.state === 'running' && !s.departed && s.legsDone === 0
+    },
     get active() {
       return s.state === 'running'
     },
@@ -274,7 +297,8 @@ export function createRun({ stations, train, hud, camera, quality, music, cashSf
     },
     // Dev: end the run now with n passengers counted aboard.
     dev: {
-      finish(n = 10) {
+      finish(n = 10, seconds = 0) {
+        if (seconds) s.time = seconds
         s.aboard = n
         s.state = 'arrived'
         s.arriveT = RUN.arriveDelay

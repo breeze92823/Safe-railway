@@ -1,4 +1,5 @@
 import { ECONOMY } from '../config.js'
+import { currentRoute } from '../routes.js'
 
 // The cash box and the run's books (Phase 9). No drawing, no browser: plain numbers, so the
 // arithmetic can be tested alone (scripts/economy-test.mjs) and the result object saved in
@@ -11,13 +12,13 @@ import { ECONOMY } from '../config.js'
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const KINDS = ['fares', 'bounties', 'bandits', 'wrongArrest', 'robbed', 'leftBehind', 'tow', 'coal', 'water']
 
-export function createEconomy({ cfg = ECONOMY, route = cfg.routes[0], random = Math.random, players = 1 } = {}) {
+export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
   const ledger = {}
   const tally = new Float64Array(Math.max(1, players)) // per-player bonus points (co-op: Phase 13/14)
   const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0 }
   const s = { cash: 0, loan: 0, rep: 0, time: 0 }
   const listeners = []
-  const perShovel = route.coalPerLeg / route.shovelsPerLeg
+  let perShovel = route.coalPerLeg / route.shovelsPerLeg
 
   function reset() {
     for (const k of KINDS) ledger[k] = 0
@@ -55,12 +56,22 @@ export function createEconomy({ cfg = ECONOMY, route = cfg.routes[0], random = M
   }
 
   return {
-    route,
+    get route() {
+      return route
+    },
+    // Between runs: the next run's route (new float, fares, coal price).
+    setRoute(r) {
+      route = r
+      perShovel = r.coalPerLeg / r.shovelsPerLeg
+      reset()
+    },
     ledger,
     counts,
     tally,
     state: s,
-    perShovel,
+    get perShovel() {
+      return perShovel
+    },
     reset,
     onChange: (fn) => listeners.push(fn),
     get cash() {
@@ -82,7 +93,7 @@ export function createEconomy({ cfg = ECONOMY, route = cfg.routes[0], random = M
     },
     banditDown(player = 0) {
       counts.bandits++
-      return gain('bandits', cfg.banditDrop, player)
+      return gain('bandits', route.banditDrop ?? cfg.banditDrop, player)
     },
     wrongArrest() {
       counts.wrongArrest++

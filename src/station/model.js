@@ -1,6 +1,7 @@
 import { INSPECTION, STATION, WANTED } from '../config.js'
 import { mulberry32 } from '../textures.js'
 import { Kit } from './kit.js'
+import { PROPS, SPOTS, lookFor } from './looks.js'
 
 // The station built in station space (see STATION in config.js): one
 // vertex-coloured kit for everything static (platform, building, porch,
@@ -10,12 +11,12 @@ import { Kit } from './kit.js'
 // { u, v, y, hu, hv, hy } (centre and half sizes, axis-aligned in station space).
 // The spout arm and its chain move, so tower.js builds those.
 
-const C = STATION.colors
 const P = STATION.platform
 const B = STATION.building
 const T = STATION.tower
 
-export function buildStation(towerU) {
+export function buildStation(towerU, look = lookFor('')) {
+  const C = { ...STATION.colors, ...look.colors } // this station's palette (station/looks.js)
   const kit = new Kit()
   const glass = new Kit()
   const signs = new Kit()
@@ -152,6 +153,9 @@ export function buildStation(towerU) {
   // Hitching rail on the sand behind the platform.
   for (const u of [P.u0 + 5, P.u0 + 8]) span(kit, u - 0.06, u + 0.06, P.v1 + 1.4, P.v1 + 1.52, -0.2, 1.05, C.leg)
   span(kit, P.u0 + 4.8, P.u0 + 8.2, P.v1 + 1.4, P.v1 + 1.52, 0.95, 1.07, C.leg)
+
+  // --- This station's own props (two, behind the platform; the same merged mesh) ---
+  look.props.forEach((name, i) => PROPS[name]?.({ kit, span, box, solid, top, C }, SPOTS[i % SPOTS.length][0], SPOTS[i % SPOTS.length][1]))
 
   // --- Wanted board: two posts and a dark backing facing the track (the poster face
   // is a textured plane drawn by station/wanted.js just in front of the backing) ---

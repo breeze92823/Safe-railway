@@ -89,6 +89,14 @@
   touch-action: manipulation;
   cursor: pointer;
 }
+.run-mapchip {
+  position: absolute;
+  top: calc(var(--hud-top) + 44px);
+  left: 50%;
+  transform: translateX(-50%);
+  min-height: 40px;
+  white-space: nowrap;
+}
 .run-btn.loan {
   background: linear-gradient(#d9d3c6, #a79d89);
   border-color: #e8dcc0;

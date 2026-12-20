@@ -1416,3 +1416,39 @@ export function shopNo(sr) {
   partial(d, sr, 0.13, 175, 0.07, 0.6)
   return normalize(d, 0.5)
 }
+
+// --- Canyon ambience (Phase 11) ------------------------------------------------------------------
+
+// The river: soft broadband water with slow swells and a gurgle band, seamless, 5 s.
+export function riverLoop(sr, variant) {
+  const rand = mulberry32(2600 + variant)
+  const len = Math.floor(sr * 5)
+  const d = noise(len, rand)
+  const g = noise(len, rand)
+  biquad(d, sr, 'highpass', 220, 0.6)
+  biquad(d, sr, 'lowpass', 3200, 0.5)
+  biquad(g, sr, 'bandpass', 520 + variant * 90, 2.2)
+  for (let i = 0; i < len; i++) {
+    const t = i / len
+    const swell = 0.7 + 0.2 * Math.sin(2 * Math.PI * (3 * t + variant * 0.3)) + 0.1 * Math.sin(2 * Math.PI * (8 * t))
+    const gurgle = 0.35 + 0.35 * Math.sin(2 * Math.PI * (11 * t + variant)) * Math.sin(2 * Math.PI * (4 * t))
+    d[i] = d[i] * swell + g[i] * gurgle * 0.55
+  }
+  return normalize(seamless(d, sr, 0.4), 0.7)
+}
+
+// Wind between the walls: a low, slowly rising and falling moan with a little whistle on the gusts.
+export function canyonWindLoop(sr, variant) {
+  const rand = mulberry32(2700 + variant)
+  const len = Math.floor(sr * 6)
+  const d = noise(len, rand)
+  const w = noise(len, rand)
+  biquad(d, sr, 'lowpass', 520, 0.8)
+  biquad(w, sr, 'bandpass', 760 + variant * 110, 7)
+  for (let i = 0; i < len; i++) {
+    const t = i / len
+    const gust = 0.5 + 0.3 * Math.sin(2 * Math.PI * (2 * t + variant * 0.25)) + 0.2 * Math.sin(2 * Math.PI * (5 * t + 0.4))
+    d[i] = d[i] * gust * 1.2 + w[i] * 0.4 * Math.max(0, gust - 0.55) * 2.2
+  }
+  return normalize(seamless(d, sr, 0.5), 0.7)
+}

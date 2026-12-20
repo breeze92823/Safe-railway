@@ -5,8 +5,10 @@ import { origin, onRebase } from '../origin.js'
 import { RAPIER, addFixed } from '../physics.js'
 import * as physics from '../physics.js'
 import { fontReady } from '../propkit.js'
+import { currentRoute } from '../routes.js'
 import { ensureAhead, gradeAt, heightAt, sampleAt } from '../track.js'
 import { Frames, bend } from './kit.js'
+import { lookFor } from './looks.js'
 import { buildStation } from './model.js'
 
 // Stations along the line (replaces the Phase 2 platform markers). Two are
@@ -26,16 +28,19 @@ const P = STATION.platform
 const U0 = P.u0 - 12
 const U1 = 12
 
-function paintSign(canvas, name) {
+function paintSign(canvas, name, colors = {}) {
   const g = canvas.getContext('2d')
   const w = canvas.width
   const h = canvas.height
-  g.fillStyle = STATION.colors.sign
+  const bg = colors.sign ?? STATION.colors.sign
+  const fg = colors.signText ?? STATION.colors.signText
+  g.fillStyle = bg
   g.fillRect(0, 0, w, h)
-  g.strokeStyle = STATION.colors.signText
+  g.strokeStyle = fg
   g.lineWidth = 6
   g.strokeRect(10, 10, w - 20, h - 20)
-  g.fillStyle = STATION.colors.signText
+  g.strokeRect(20, 20, w - 40, h - 40)
+  g.fillStyle = fg
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   let size = 74
@@ -116,7 +121,7 @@ export function createStations({ scene, train }) {
     st.colliders.length = 0
   }
 
-  function place(st, from) {
+  function place(st, from, keep = false) {
     ensureAhead(from + STATION.flatSearch + 100)
     st.s0 = levelSpot(from)
     st.y = heightAt(st.s0)
@@ -124,13 +129,17 @@ export function createStations({ scene, train }) {
     st.frames.at(0, 0, tmp)
     st.ax = tmp.x
     st.az = tmp.z
-    st.nameIndex = nameIndex // the line's next stops follow this one (inspect/notice.js)
-    st.name = STATION.names[nameIndex++ % STATION.names.length]
+    if (!keep || st.name === undefined) {
+      const list = currentRoute().stations
+      st.nameIndex = nameIndex // the line's next stops follow this one (inspect/notice.js)
+      st.name = list[nameIndex % list.length]
+      nameIndex++
+    }
     st.serial++
     st.active = true
 
     // Geometry: built once per placement (the bend depends on the curve here).
-    const built = buildStation(towerU)
+    const built = buildStation(towerU, lookFor(st.name))
     const glowAttr = (geo, v) => geo.setAttribute('glow', new BufferAttribute(new Float32Array(geo.attributes.position.count).fill(v), 1))
     glowAttr(built.geometry, 0)
     glowAttr(built.glass, 1)
@@ -156,10 +165,11 @@ export function createStations({ scene, train }) {
     }
     st.solids = built.solids
     position(st)
-    paintSign(st.canvas, st.name)
+    const look = lookFor(st.name)
+    paintSign(st.canvas, st.name, look.colors)
     st.tex.needsUpdate = true
     fontReady.then(() => {
-      paintSign(st.canvas, st.name)
+      paintSign(st.canvas, st.name, look.colors)
       st.tex.needsUpdate = true
     })
 
@@ -217,7 +227,7 @@ export function createStations({ scene, train }) {
     current = 1 - current
     state.stopped = false
     state.arrived = false
-    place(pool[current], Math.max(fromS + 400, old.s0 + STATION.spacing))
+    place(pool[current], Math.max(fromS + 400, old.s0 + currentRoute().spacing))
   }
 
   place(pool[0], TRAIN.startS + STATION.first)
@@ -278,9 +288,13 @@ export function createStations({ scene, train }) {
       return st.active ? st.s0 - cabS : null
     },
     // Dev: the next station this far ahead of the cab (or with its stop mark at or after s).
-    placeAhead(cabS, ahead = STATION.devAhead) {
+    placeAhead(cabS, ahead = STATION.devAhead, keep = false) {
       state.stopped = state.arrived = false
-      place(pool[current], cabS + ahead)
+      place(pool[current], cabS + ahead, keep)
+    },
+    // A new run: the route's first station name comes next.
+    startRun() {
+      nameIndex = 0
     },
     setNight(t) {
       glow.value = 0.15 + t * 3.2

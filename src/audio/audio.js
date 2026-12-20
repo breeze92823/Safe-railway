@@ -24,6 +24,10 @@ const DUCKED = new Set(['music', 'effects', 'ambience'])
 let ctx = null
 let master = null
 let duckGain = null
+let echoIn = null
+let echoOut = null
+const echoSends = [] // loop sends (set with the echo level)
+let echoLevel = 0
 const buses = {}
 const volumes = { master: 1, ...Object.fromEntries(BUSES.map((b) => [b, 1])) }
 const sounds = new Map() // name -> { buffers, bus, max, cooldown, gain, pitch, priority, last }
@@ -64,6 +68,24 @@ function build() {
     g.connect(DUCKED.has(name) ? duckGain : master)
     buses[name] = g
   }
+  // The canyon's echo: one send bus shared by every sound that asks (a delay with filtered feedback).
+  const E = AUDIO.canyon.echo
+  echoIn = ctx.createGain()
+  const echoDelay = ctx.createDelay(1)
+  echoDelay.delayTime.value = E.delay
+  const echoLp = ctx.createBiquadFilter()
+  echoLp.type = 'lowpass'
+  echoLp.frequency.value = E.lowpass
+  const echoFb = ctx.createGain()
+  echoFb.gain.value = E.feedback
+  echoOut = ctx.createGain()
+  echoOut.gain.value = 0
+  echoIn.connect(echoDelay)
+  echoDelay.connect(echoLp)
+  echoLp.connect(echoFb)
+  echoFb.connect(echoDelay)
+  echoLp.connect(echoOut)
+  echoOut.connect(duckGain)
   applyVolumes()
   const P = AUDIO.panner
   for (let i = 0; i < AUDIO.maxVoices; i++) {
@@ -75,7 +97,10 @@ function build() {
     panner.rolloffFactor = P.rolloff
     panner.maxDistance = P.maxDistance
     const stereo = ctx.createStereoPanner ? ctx.createStereoPanner() : ctx.createGain()
-    slots.push({ input, panner, stereo, source: null, end: 0, start: 0, name: '', group: null, rank: 0, priority: 0, routed: null, bus: null })
+    const send = ctx.createGain()
+    send.gain.value = 0
+    send.connect(echoIn)
+    slots.push({ input, panner, stereo, send, source: null, end: 0, start: 0, name: '', group: null, rank: 0, priority: 0, routed: null, bus: null })
   }
   return true
 }
@@ -101,8 +126,8 @@ export const isSpatialPreset = () => spatial
 // Registers a sound: buffers is an array of variants (AudioBuffer).
 // group: sounds sharing one cap (every gun: 'gun'), the group's cap being the members' max;
 // a member of higher rank takes the oldest lower-ranked voice when the group is full.
-export function register(name, buffers, { bus = 'effects', max = 4, cooldown = 0.03, gain = 1, pitch = 0.05, priority = 0, group = null, rank = 0 } = {}) {
-  sounds.set(name, { buffers, bus, max, cooldown, gain, pitch, priority, group, rank, last: -1 })
+export function register(name, buffers, { bus = 'effects', max = 4, cooldown = 0.03, gain = 1, pitch = 0.05, priority = 0, group = null, rank = 0, echo = 0 } = {}) {
+  sounds.set(name, { buffers, bus, max, cooldown, gain, pitch, priority, group, rank, echo, last: -1 })
 }
 
 // Wraps channel data (one Float32Array per channel) into an AudioBuffer.
@@ -124,6 +149,8 @@ function route(slot, toBus, positional) {
     slot.stereo.disconnect()
     slot.panner.connect(toBus)
     slot.stereo.connect(toBus)
+    slot.panner.connect(slot.send)
+    slot.stereo.connect(slot.send)
     slot.bus = toBus
   }
 }
@@ -204,6 +231,7 @@ export function play(name, opts = {}) {
       if (slot.stereo.pan) slot.stereo.pan.value = d > 0.01 ? Math.max(-1, Math.min(1, (dx * L.rx + dz * L.rz) / d)) : 0
     }
   } else if (slot.stereo.pan) slot.stereo.pan.value = 0
+  slot.send.gain.value = snd.echo // 0 for most sounds; the wet level is the shared echo bus's
   slot.input.gain.value = g
   src.connect(slot.input)
   src.start(when)
@@ -219,6 +247,15 @@ export function play(name, opts = {}) {
   return true
 }
 
+// The canyon's echo level 0..1 (the walls: 1 deep in the canyon, 0 on the flats).
+export function setEcho(level) {
+  if (!ctx) return
+  const v = Math.max(0, Math.min(1, level))
+  if (Math.abs(v - echoLevel) < 0.01) return
+  echoLevel = v
+  echoOut.gain.setTargetAtTime(v * AUDIO.canyon.echo.level, ctx.currentTime, 0.4)
+}
+
 // Briefly pulls music, effects and ambience down under a priority cue.
 export function duck(hold = 0.8) {
   if (!ctx) return
@@ -231,7 +268,7 @@ export function duck(hold = 0.8) {
 }
 
 // A looping buffer with its own gain (and 3D position when positional).
-export function loop(buffer, busName, { positional = false } = {}) {
+export function loop(buffer, busName, { positional = false, echo = 0 } = {}) {
   const src = ctx.createBufferSource()
   src.buffer = buffer
   src.loop = true
@@ -249,6 +286,12 @@ export function loop(buffer, busName, { positional = false } = {}) {
     gain.connect(panner)
     panner.connect(buses[busName])
   } else gain.connect(buses[busName])
+  if (echo > 0) {
+    const send = ctx.createGain()
+    send.gain.value = echo
+    ;(panner ?? gain).connect(send)
+    send.connect(echoIn)
+  }
   src.start()
   let level = 0
   let rate = 1

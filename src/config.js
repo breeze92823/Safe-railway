@@ -89,6 +89,57 @@ export const SCENERY = {
   colors: { cactus: '#4d7a3a', cactusDark: '#36592a', rock: '#9c5a3a', rockLight: '#c07a4e', scrub: '#8a7a45', mesaNear: '#b8673f', mesaFar: '#d19a77' },
 }
 
+// --- Route 2: Red Rock Canyon (world/) -------------------------------------------------------
+// The world is one endless track; a route is a *zone* that starts at an arc length (world/zones.js).
+// Inside a canyon zone the terrain grows narrow rock walls beside the track and a river runs
+// beside it, crossing under the line once at the bridge. Everything is a function of the track's
+// arc length, so chunks rebuild the same way every time.
+export const CANYON = {
+  start: 150, // m ahead of the train where the new route's zone begins
+  ramp: 380, // m over which the walls rise (from flat desert) at the start of the zone
+  reach: 150, // m from the track searched for walls (the desert only looks BLEND_END)
+  halfWidth: 44, // m from the track to the foot of the walls
+  wobble: 0.32, // share the corridor breathes in and out along the line
+  wallRise: 17, // m over which a wall steepens
+  height: [52, 82], // m of wall above the ledge
+  terrace: 3.6, // m: strata steps on the cliffs
+  floorDune: 0.3, // the desert dunes' strength on the canyon floor
+  river: {
+    offset: 26, // m to the side of the track before and after the bridge
+    swing: 72, // m of track the river takes to cross from one side to the other
+    meander: 3.5, // m of wander
+    meanderLen: 64,
+    depth: 6.8, // m the channel is cut below the ledge
+    floor: 4, // m half-width of the flat channel bed
+    bank: 10, // m the banks slope over
+    waterDrop: 5.3, // m the water sits below the track
+    halfWidth: 7.5, // m half-width of the water ribbon
+    bridgeAt: 3650, // m from the zone start to the crossing (between the stations)
+    window: 560, // m of river drawn either side of the train
+    step: 8,
+  },
+  bridge: { half: 40, deck: 4.6, girder: 1.5, pier: 10, piers: 7 },
+  colors: {
+    floor: '#c98a5a',
+    floorHigh: '#dba274',
+    wet: '#8a6247',
+    strata: ['#a8472a', '#c4623a', '#d98452', '#e4a870', '#b5532f', '#cf7a48', '#8f3b24'],
+    shade: '#5a2a1e', // the wall's foot (ambient occlusion by colour)
+  },
+  sky: { zenith: '#3b78b8', horizon: '#eab68a', sunColor: '#ffe2bd', hemiGround: '#b8643e', sunElevation: 52 },
+  night: { horizon: '#46304e' },
+}
+export const SCENERY_CANYON = {
+  spire: { count: 6 }, // hoodoos at the foot of the walls
+  boulder: { count: 8, collider: true },
+  juniper: { count: 10 }, // dark little trees on the ledge
+  scrub: { count: 20 },
+  clearTrack: 8,
+  nearFraction: 0.45,
+  ring: { count: 14, radius: 760, height: [90, 190], width: [160, 380], tint: '#e8b9a0', nightTint: '#140e1e' },
+  colors: { spire: ['#b5532f', '#c9693a', '#a84a2c'], boulder: ['#a8523a', '#c07a4e', '#8f4630'], juniper: ['#3d5a3a', '#2f4a2f', '#506a3e'], scrub: ['#8a7a45', '#a08f58', '#7a6a3c'] },
+}
+
 // --- Train (train/) -----------------------------------------------------------------
 export const TRAIN = {
   maxSpeed: 26, // m/s hard cap (sound and music scale to it)
@@ -140,7 +191,7 @@ export const TRAIN = {
 export const BOILER = {
   // Zones: [name, upper bound]; burst at 1.0.
   zones: { cold: 0.2, low: 0.45, green: 0.75, hot: 0.9 },
-  start: { pressure: 0.5, fire: 0.45, heat: 0.7, water: 0.85, tank: 1, coal: 24 }, // coal = the tender, in shovels: Phase 9 sizes it to ~1.3 Route 1 legs (steady cruising burns ~10 shovels/km, scripts/coal-measure.mjs)
+  start: { pressure: 0.5, fire: 0.45, heat: 0.7, water: 0.85, tank: 1, coal: 16 }, // coal = the tender, in shovels: Phase 9 sizes it to ~1.3 Route 1 legs (steady cruising burns ~10 shovels/km, scripts/coal-measure.mjs)
   // Fire: coal in the box (0..1) heats the boiler; heat (0..1) eases toward it.
   shovel: { coal: 0.11, cleanCoal: 0.15, delay: 1.5, catchTime: 1.2, windUp: 0.25, window: [0.55, 0.85], maxHold: 1.6, tenderUse: 1 },
   fireToHeat: 1.6, // heat target = fire * this, capped at 1
@@ -191,7 +242,7 @@ export const ENGINE = {
 // water hatch is under the tower spout and both coaches face the platform.
 export const STATION = {
   first: 650, // m ahead of the start to the first stop mark
-  spacing: 1800, // m between stations (Route 1: ECONOMY.routes[0].spacing)
+  spacing: 1200, // m between stations; the current route's `spacing` overrides it (routes.js)
   flatSearch: 1500, // m searched forward for level track
   devAhead: 320, // m ahead the dev key (L) puts the next station
   drawRange: 700, // m from the train within which a station is drawn
@@ -497,21 +548,54 @@ export const ATTACKS = {
 // The cash box belongs to the train for one run (never a player's own money); money resets each
 // session until Phase 10 saves run results (run/economy.js builds the result object).
 export const ECONOMY = {
+  // Phase 11: routes are data. Nothing in src/ reads routes[0]: ask routes.js (routeById / current).
+  // legs: stops to reach (depot -> ... , the last is the end of the line, so legs - 1 boarding stops).
+  // The tender is sized per route in legs (UPGRADES.startLegs / tender.legs x shovelsPerLeg), so a
+  // short leg never lets a crew skip a station. repAboard: passengers aboard at the end that count
+  // as a good run (+reputation). unlock: what finishing the previous route must show.
   routes: [
     {
       id: 1,
       name: 'Dust Flats',
+      theme: 'desert',
       fare: 15, // per passenger, paid into the cash box as they board
       float: 20, // the cash box at the depot
-      legs: 3, // stops to reach: depot -> 1 -> 2 -> 3 (the run ends on arriving at the last)
+      legs: 2, // depot -> Dry Creek (boarding stop) -> end of the line
+      spacing: 1100, // m between stations on this route (STATION.spacing)
+      banditDrop: 10, // $ per bandit dropped (the autopilot drops ~8 a run: Route 1 stays near the docs' $255)
       coalPerLeg: 20, // $ for one leg's coal (shovelsPerLeg shovels)
-      shovelsPerLeg: 18, // a 1800 m leg at steady cruising (~10 shovels/km); the tender (BOILER.start.coal = 24) holds about 1.3 legs
+      shovelsPerLeg: 11, // a 1100 m leg at steady cruising (~10 shovels/km)
       bonus: 50, // completion bonus at full coaches
-      fullAt: 12, // passengers aboard that count as full (Phase 10: autopilot runs end with 10-16 aboard, so only a well-filled train earns it all)
-      bountyTiers: [100, 125], // $ by poster tier on this route (the full range is 100-500; Route 1 stays at the bottom)
-      spacing: 1800, // m between stations on this route (STATION.spacing)
+      fullAt: 9, // passengers aboard that count as full
+      repAboard: 6, // aboard at the end for a good run (+rep) and for the next route's unlock
+      bountyTiers: [100, 125], // $ by poster tier on this route
+      stations: ['Dry Creek', 'Coyote Wells'],
+      unlock: null,
+      minutes: 4,
+    },
+    {
+      id: 2,
+      name: 'Red Rock Canyon',
+      theme: 'canyon',
+      fare: 20,
+      float: 30,
+      legs: 3, // depot -> Red Mesa -> Echo Bluff -> end of the line
+      spacing: 1800,
+      coalPerLeg: 40,
+      shovelsPerLeg: 18,
+      bonus: 90,
+      banditDrop: 15,
+      fullAt: 16,
+      repAboard: 8,
+      bountyTiers: [150, 200],
+      stations: ['Red Mesa', 'Echo Bluff', 'Canyon Rim'],
+      unlock: { after: 1, aboard: 6, rep: 5 }, // finish Route 1 with >= 6 aboard and reputation >= 5
+      minutes: 8,
     },
   ],
+  // The route map also lists the routes still to come (Phase 16): shown locked, never playable.
+  // (See ROUTE_MAP below.)
+  repGain: 5, // reputation for a finished run with repAboard or more aboard and no tow
   banditDrop: 15, // per bandit dropped (shot, roped or shoved off; jumpers too)
   waterPrice: 0, // $ per full tank. The docs name no water price: free (the stop and the aim are its cost)
   penalty: {
@@ -521,7 +605,7 @@ export const ECONOMY = {
   },
   loan: { interest: 0.25, below: 8, max: 2 }, // coal on credit when under `below` shovels and short of cash; repaid +25% from the payout
   tow: { stall: 90, share: 0.3, min: 50, rep: -10, warnAt: 30, speed: 13, accel: 2.2, brake: 1.9, ahead: 260 }, // s stalled; share of the cash box; reputation hit
-  reputation: 0, // starting reputation (a plain number until Phase 11)
+  reputation: 0, // a run's reputation change starts at 0 (the save keeps the running total)
   split: { team: 0.7, personal: 0.3 },
 }
 export const RUN = {
@@ -535,6 +619,16 @@ export const RUN = {
   burst: { high: 26, medium: 16, low: 8 }, // payout coins
   vibrate: [30, 50, 30, 50, 90],
 }
+
+// The route map's cards (routes/routeMap.js). 1-2 are playable (ECONOMY.routes); 3-6 are previews.
+export const ROUTE_MAP = [
+  { id: 1, name: 'Dust Flats', landmark: 'Mesas at sunrise' },
+  { id: 2, name: 'Red Rock Canyon', landmark: 'Narrow canyon walls, a river below' },
+  { id: 3, name: 'Silver Hills', minutes: 10, stops: 3, landmark: 'A mining town on a cliff', later: 'Coming later: tunnels, accomplices, grades' },
+  { id: 4, name: 'High Trestle Line', minutes: 14, stops: 3, landmark: 'A wooden trestle 60 m above a gorge', later: 'Coming later: bridge speed limits, dynamiters' },
+  { id: 5, name: 'Thunder Pass', minutes: 20, stops: 4, landmark: 'A mountain summit station', later: 'Coming later: snow, ice on roofs, a gang boss' },
+  { id: 6, name: 'Gold Coast Express', minutes: 30, stops: 5, landmark: 'The ocean at the end of the line', later: 'Coming later: rival trains, everything together' },
+]
 
 // --- Phase 10: the shop, owned items, saved progress (shop/, save/) -------------------------
 // One currency: dollars, earned in play, kept in each player's own wallet (never the cash box,
@@ -585,8 +679,9 @@ export const SHOP = {
 // What each upgrade changes (applied by shop/loadout.js). Before -> after numbers in the shop
 // read from here and the base tunables, so the shop never shows stale values.
 export const UPGRADES = {
-  tender: { coal: 32 }, // shovels: 32 / 18 per leg = 1.78 legs (cap below)
-  tenderMaxLegs: 1.8, // never enough to skip a station
+  startLegs: 1.33, // the stock tender holds this many legs of the current route (never enough to skip a station)
+  tender: { legs: 1.78 }, // the bigger tender (Phase 11: in legs, so it fits every route)
+  tenderMaxLegs: 1.8,
   boiler: { warning: 8 }, // s in the red before a burst (BOILER.warning = 5)
   brake: { brakeLag: 0.55 }, // s (ENGINE.brakeLag = 1.1)
   lasso2: { range: 32, railRange: 64, closing: 21, pull: 9 }, // LASSO.range 24, railRange 54, drag.closing 15, tug.rider.pull 7
@@ -601,7 +696,7 @@ export const WEAPONS = {
 
 // Saving (save/). Schema v1; save/progress.js migrate() upgrades older saves.
 export const SAVE = {
-  version: 1,
+  version: 2,
   url: import.meta.env.VITE_SAVE_URL || (import.meta.env.DEV ? 'http://localhost:2567' : ''), // '' = the Bloxity server endpoint
   key: 'ifr-save-v1', // localStorage prefix
   history: 10, // run results kept
@@ -794,6 +889,9 @@ export const AUDIO = {
   maxVoices: 24,
   duck: { amount: 0.35, attack: 0.05, release: 0.6 },
   limiter: { threshold: -6, knee: 2, ratio: 20, attack: 0.003, release: 0.25 },
+  // Phase 11, the canyon: one shared echo send (a delay with feedback, not a reverb per sound; the
+  // whistle and gunshots feed it) and two ambience loops (outside the 24 voices, like the other loops).
+  canyon: { echo: { delay: 0.27, feedback: 0.36, lowpass: 2400, level: 0.55 }, river: 0.55, wind: 0.34, riverRange: 80 },
   panner: { refDistance: 10, rolloff: 1.1, maxDistance: 700 },
   sounds: {
     // max = simultaneous voices of that sound, cooldown = s before it may play again
@@ -818,7 +916,7 @@ export const AUDIO = {
     shopTap: { max: 2, cooldown: 0.04, gain: 0.4, pitch: 0.06, bus: 'interface' },
     shopNo: { max: 1, cooldown: 0.2, gain: 0.5, pitch: 0.03, bus: 'interface' },
     whistlePreview: { max: 1, cooldown: 0.4, gain: 0.6, pitch: 0, bus: 'interface' },
-    rifle: { max: 2, cooldown: 0.12, gain: 1, pitch: 0.04, group: 'gun', rank: 1 }, // shares the 4-gun cap
+    rifle: { max: 2, cooldown: 0.12, gain: 1, pitch: 0.04, group: 'gun', rank: 1, echo: 1 }, // shares the 4-gun cap
     bolt: { max: 1, cooldown: 0.3, gain: 0.6, pitch: 0.05 },
     click: { max: 2, cooldown: 0.04, gain: 0.4, pitch: 0.05, bus: 'interface' },
     // Moving about (audio/riderAudio.js): one sound per surface, 3-5 variants each.
@@ -846,7 +944,7 @@ export const AUDIO = {
     tick: { max: 1, cooldown: 0.5, gain: 0.35, pitch: 0.02, bus: 'interface' },
     scuffle: { max: 2, cooldown: 0.12, gain: 0.55, pitch: 0.12 },
     voice: { max: 1, cooldown: 0.15, gain: 0.7, pitch: 0.06, bus: 'voice', priority: 1 }, // answers: syllable babble
-    gunshot: { max: 4, cooldown: 0.08, gain: 0.95, pitch: 0.05, group: 'gun', rank: 1 }, // at most 4 at once (quality bar); yours outrank the bandits' in the group
+    gunshot: { max: 4, cooldown: 0.08, gain: 0.95, pitch: 0.05, group: 'gun', rank: 1, echo: 1 }, // at most 4 at once (quality bar); yours outrank the bandits' in the group
     ricochet: { max: 2, cooldown: 0.1, gain: 0.5, pitch: 0.12 },
     thwack: { max: 2, cooldown: 0.1, gain: 0.7, pitch: 0.1 },
     spin: { max: 1, cooldown: 0.5, gain: 0.5, pitch: 0.04 },
@@ -902,6 +1000,7 @@ export const MUSIC = {
   lookahead: 0.15, // s scheduled ahead
   fade: 1.5, // beats a layer fades over
   travel: { gain: 0.5 },
+  canyon: { pick: 0.3, echo: 0.13, bass: 0.7 }, // the canyon's travel variant: same tempo and key, sparser, picked, with an echoing answer
   tension: { gain: 0.42 }, // low strings while boiler pressure is in the red
   station: { gain: 0.5, guitar: 0.55, harmonica: 0.32 }, // fingerpicked guitar and harmonica at a station (replaces the travel layer)
   drums: { gain: 0.55 }, // bandit attack: kick, snare and toms on the beat clock

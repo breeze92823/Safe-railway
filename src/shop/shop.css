@@ -77,6 +77,11 @@
   font: 700 26px/1 'Fredoka', system-ui, sans-serif;
   cursor: pointer;
 }
+.shop-map {
+  width: auto;
+  padding: 0 10px;
+  font-size: 14px;
+}
 .shop-tabs {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -334,8 +339,12 @@
 }
 .run-actions {
   display: grid;
-  grid-template-columns: 1fr 2fr;
+  grid-template-columns: 1fr 1fr 2fr; /* SHOP, MAP (Phase 11), RUN AGAIN */
   gap: 8px;
+}
+.run-actions .run-btn.big {
+  min-width: 0;
+  padding: 8px 4px;
 }
 .run-actions .run-btn.big.shopb {
   background: linear-gradient(#d9d3c6, #a79d89);

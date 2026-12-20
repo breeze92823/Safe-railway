@@ -1,30 +1,12 @@
-import {
-  BufferAttribute,
-  BufferGeometry,
-  Color,
-  CylinderGeometry,
-  DodecahedronGeometry,
-  DoubleSide,
-  Group,
-  IcosahedronGeometry,
-  InstancedMesh,
-  Matrix4,
-  Mesh,
-  MeshBasicMaterial,
-  MeshStandardMaterial,
-  PlaneGeometry,
-  Quaternion,
-  SphereGeometry,
-  Vector2,
-  Vector3,
-} from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { SCENERY, TERRAIN } from './config.js'
+import { BufferAttribute, BufferGeometry, Color, Group, Mesh, MeshStandardMaterial, Vector2 } from 'three'
+import { CANYON, TERRAIN } from './config.js'
 import { origin, onRebase } from './origin.js'
 import { RAPIER, addFixed } from './physics.js'
 import * as physics from './physics.js'
-import { forSamplesIn, heightAt as trackHeightAt } from './track.js'
-import { mulberry32, paintDesertSand, paintMesas, toTexture } from './textures.js'
+import { forSamplesIn, heightAt as trackHeightAt, sampleAt } from './track.js'
+import { mulberry32, paintDesertSand, toTexture } from './textures.js'
+import { ITEM } from './world/packs.js'
+import { carve, hasCanyon, noise1, wall, weight, zoneAt, zoneVersion } from './world/zones.js'
 
 // Streamed desert. The ground is square chunks (TERRAIN.chunkSize) keyed by
 // absolute chunk index, kept loaded around the train and around the player and
@@ -34,7 +16,7 @@ import { mulberry32, paintDesertSand, paintMesas, toTexture } from './textures.j
 // without seams. Only the chunks around the player carry Rapier heightfield
 // colliders (plus colliders for big cacti and rocks).
 //
-// Scenery (saguaros, barrel cacti, rocks, scrub) is scattered per chunk from the
+// Scenery (the current route's pack: world/desertPack.js, world/canyonPack.js) is scattered per chunk from the
 // chunk's own seed and drawn as one InstancedMesh per kind for all chunks, so it
 // costs a handful of draw calls however far you can see. Distant mesas are
 // impostor cards on a ring that follows the camera.
@@ -75,32 +57,54 @@ function duneHeight(x, z) {
 }
 
 // Track samples near the chunk being built (reused buffer): x, z, bed height.
-const cand = new Float64Array(6144)
+const CS = 6 // floats a candidate takes: x, z, bed height, s, cos h, sin h
+const cand = new Float64Array(CS * 1400)
 let candCount = 0
+let reach = BLEND_END // m from the track searched (a canyon zone looks further)
+const hd = { x: 0, z: 0, heading: 0 }
 function gatherTrack(minX, minZ, maxX, maxZ) {
   candCount = 0
-  forSamplesIn(minX - BLEND_END, minZ - BLEND_END, maxX + BLEND_END, maxZ + BLEND_END, 2, (x, z, s) => {
-    if (candCount * 3 >= cand.length) return
-    cand[candCount * 3] = x
-    cand[candCount * 3 + 1] = z
-    cand[candCount * 3 + 2] = trackHeightAt(s)
+  reach = hasCanyon() ? CANYON.reach : BLEND_END
+  forSamplesIn(minX - reach, minZ - reach, maxX + reach, maxZ + reach, 2, (x, z, s) => {
+    if (candCount * CS >= cand.length) return
+    const i = candCount * CS
+    cand[i] = x
+    cand[i + 1] = z
+    cand[i + 2] = trackHeightAt(s)
+    cand[i + 3] = s
+    sampleAt(s, hd)
+    cand[i + 4] = Math.cos(hd.heading)
+    cand[i + 5] = Math.sin(hd.heading)
     candCount++
   })
 }
 // 0 on the bed, 1 out in the dunes. Also leaves the nearest bed height in bedY.
 let bedY = 0
+// The nearest track sample (set by dunesFactor): distance, arc length and lateral position.
+let bedD = Infinity
+let bedS = 0
+let bedLat = 0
 function dunesFactor(x, z) {
-  let best = BLEND_END * BLEND_END
+  let best = reach * reach
   bedY = 0
+  bedD = Infinity
+  let bi = -1
   for (let i = 0; i < candCount; i++) {
-    const dx = cand[i * 3] - x
-    const dz = cand[i * 3 + 1] - z
+    const dx = cand[i * CS] - x
+    const dz = cand[i * CS + 1] - z
     const d = dx * dx + dz * dz
     if (d < best) {
       best = d
-      bedY = cand[i * 3 + 2]
-      if (d < TERRAIN.bedFlat * TERRAIN.bedFlat) return 0
+      bi = i
+      bedY = cand[i * CS + 2]
+      if (d < TERRAIN.bedFlat * TERRAIN.bedFlat) break
     }
+  }
+  if (bi >= 0) {
+    bedD = Math.sqrt(best)
+    bedS = cand[bi * CS + 3]
+    bedLat = (x - cand[bi * CS]) * cand[bi * CS + 4] + (z - cand[bi * CS + 1]) * cand[bi * CS + 5]
+    if (best < TERRAIN.bedFlat * TERRAIN.bedFlat) return 0
   }
   const t = (Math.sqrt(best) - TERRAIN.bedFlat) / TERRAIN.bedBlend
   const c = t < 0 ? 0 : t > 1 ? 1 : t
@@ -111,6 +115,9 @@ function dunesFactor(x, z) {
 const EG = G + 2 // grid with a one-cell border for seamless normals
 const extH = new Float32Array(EG * EG)
 const extF = new Float32Array(EG * EG)
+const extC = new Float32Array(EG * EG) // canyon weight
+const extW = new Float32Array(EG * EG) // wall height above the ledge
+const extV = new Float32Array(EG * EG) // river channel depth (0..1 of the cut)
 // Index buffers shared by every chunk: full detail, and every 2nd / 4th vertex for far
 // chunks (LOD: same vertices, fewer triangles; switched by distance in update()).
 function gridIndex(step) {
@@ -141,6 +148,27 @@ const sharedIndex = LOD_INDEX[0]
 const COL = Object.fromEntries(Object.entries(TERRAIN.colors).map(([k, v]) => [k, new Color(v)]))
 const cTmp = new Color()
 
+// Red rock: banded strata up the cliffs, a dark foot, a wet bank beside the river.
+const STRATA = CANYON.colors.strata.map((c) => new Color(c))
+const FLOOR = new Color(CANYON.colors.floor)
+const FLOOR_HIGH = new Color(CANYON.colors.floorHigh)
+const WET = new Color(CANYON.colors.wet)
+const SHADE = new Color(CANYON.colors.shade)
+const sCol = new Color()
+function canyonColor(out, c, wallY, cutK, y, wx, wz) {
+  const n = STRATA.length
+  const v = wallY * 0.2 + vnoise(wx / 23, wz / 23, 41) * 1.4
+  const i = Math.floor(v)
+  const f = v - i
+  sCol.copy(STRATA[((i % n) + n) % n]).lerp(STRATA[(((i + 1) % n) + n) % n], f > 0.7 ? (f - 0.7) / 0.3 : 0)
+  const t = Math.min(1, wallY / 7)
+  sCol.lerp(SHADE, (1 - Math.min(1, wallY / 26)) * 0.38 * t) // the foot of the wall sits in shadow
+  cTmp.copy(FLOOR).lerp(FLOOR_HIGH, Math.min(1, Math.max(0, (y + 1) / 9)))
+  cTmp.lerp(sCol, t)
+  cTmp.lerp(WET, Math.min(0.85, cutK * 1.3))
+  out.lerp(cTmp, c)
+}
+
 function buildChunkMesh(chunk) {
   const ax = chunk.cx * SIZE
   const az = chunk.cz * SIZE
@@ -150,8 +178,27 @@ function buildChunkMesh(chunk) {
       const wx = ax + (x - 1) * STEP
       const wz = az + (z - 1) * STEP
       const f = dunesFactor(wx, wz)
-      extF[z * EG + x] = f
-      extH[z * EG + x] = duneHeight(wx, wz) * f + (bedY - 0.02) * (1 - f)
+      const e = z * EG + x
+      extF[e] = f
+      const dune = duneHeight(wx, wz) * f
+      let y = dune + (bedY - 0.02) * (1 - f)
+      const c = bedD < Infinity ? weight(bedS) : 0
+      extC[e] = c
+      if (c > 0.001) {
+        // Canyon: cliffs beside the line, a river channel cut below the ledge, a quieter floor.
+        const nz = vnoise(wx / 55, wz / 55, 17)
+        const zone = zoneAt(bedS)
+        const w = wall(bedD, bedS, wx, wz, nz)
+        const rough = w > 0 ? (vnoise(wx / 9, wz / 9, 23) - 0.5) * Math.min(3, w * 0.25) : 0
+        const cut = carve(bedLat, bedS, zone)
+        y += c * (w + rough - cut - dune * (1 - CANYON.floorDune))
+        extW[e] = w * c
+        extV[e] = (cut / CANYON.river.depth) * c
+      } else {
+        extW[e] = 0
+        extV[e] = 0
+      }
+      extH[e] = y
     }
   }
   const pos = chunk.geometry.attributes.position.array
@@ -191,6 +238,7 @@ function buildChunkMesh(chunk) {
       const rock = Math.max(0, vnoise(wx / 37, wz / 37, 991) - 0.62) * 2.4 + (1 - ny / len) * 2.2
       cTmp.lerp(COL.rock, Math.min(0.7, rock))
       cTmp.lerp(COL.bed, (1 - extF[e]) * 0.8)
+      if (extC[e] > 0.001) canyonColor(cTmp, extC[e], extW[e], extV[e], y, wx, wz)
       col[i * 3] = cTmp.r
       col[i * 3 + 1] = cTmp.g
       col[i * 3 + 2] = cTmp.b
@@ -202,6 +250,7 @@ function buildChunkMesh(chunk) {
   g.attributes.color.needsUpdate = true
   g.attributes.uv.needsUpdate = true
   g.computeBoundingSphere()
+  chunk.ver = zoneVersion()
   scatter(chunk)
 }
 
@@ -222,184 +271,49 @@ function heightIn(chunk, lx, lz) {
 }
 
 // --- Scenery -----------------------------------------------------------------------------
-const KINDS = ['saguaro', 'barrel', 'rock', 'scrub']
-const SMALL = new Set(['barrel', 'scrub'])
-const ITEM = 6 // floats per item: lx, y, lz, yaw, scale, rank
+let packNow = null // the pack new chunks are scattered for (set by createTerrain)
 
 function scatter(chunk) {
+  const pack = packNow
+  chunk.theme = pack.theme
   const rand = mulberry32((chunk.cx * 73856093) ^ (chunk.cz * 19349663) ^ 0x5eed)
   const ax = chunk.cx * SIZE
   const az = chunk.cz * SIZE
-  const clear = SCENERY.clearTrack * SCENERY.clearTrack
-  for (const kind of KINDS) {
-    const list = chunk.items[kind]
+  for (const kind of pack.kinds) {
+    const list = (chunk.items[kind] ??= [])
     list.length = 0
-    const n = SCENERY[kind].count
+    const n = pack.count(kind)
     for (let i = 0; i < n; i++) {
       const lx = rand() * SIZE
       const lz = rand() * SIZE
       const yaw = rand() * Math.PI * 2
       const scale = 0.7 + rand() * 0.6
       const rank = rand()
-      // Keep the line clear.
-      let near = false
-      for (let k = 0; k < candCount && !near; k++) {
-        const dx = cand[k * 3] - (ax + lx)
-        const dz = cand[k * 3 + 1] - (az + lz)
-        if (dx * dx + dz * dz < clear) near = true
+      // Nearest track sample: how far from the line, and where along it.
+      let best = 1e12
+      let bi = -1
+      for (let k = 0; k < candCount; k++) {
+        const dx = cand[k * CS] - (ax + lx)
+        const dz = cand[k * CS + 1] - (az + lz)
+        const d = dx * dx + dz * dz
+        if (d < best) {
+          best = d
+          bi = k
+        }
       }
-      if (near) continue
+      const d = Math.sqrt(best)
+      const sNear = bi >= 0 ? cand[bi * CS + 3] : 0
+      const lat = bi >= 0 ? (ax + lx - cand[bi * CS]) * cand[bi * CS + 4] + (az + lz - cand[bi * CS + 1]) * cand[bi * CS + 5] : 0
+      if (!pack.allow(kind, d, sNear, lat, weight(sNear))) continue
       list.push(lx, heightIn(chunk, lx, lz), lz, yaw, scale, rank)
     }
   }
 }
 
-function makeSaguaro() {
-  const parts = []
-  const trunk = new CylinderGeometry(0.36, 0.42, 5, 7, 1, true)
-  trunk.translate(0, 2.5, 0)
-  const cap = new SphereGeometry(0.36, 7, 3, 0, Math.PI * 2, 0, Math.PI / 2)
-  cap.translate(0, 5, 0)
-  parts.push(trunk, cap)
-  for (const [side, y, h] of [[1, 1.9, 1.7], [-1, 2.6, 1.3]]) {
-    const out = new CylinderGeometry(0.24, 0.24, 0.9, 6, 1, true)
-    out.rotateZ(Math.PI / 2)
-    out.translate(side * 0.75, y, 0)
-    const up = new CylinderGeometry(0.24, 0.26, h, 6, 1, true)
-    up.translate(side * 1.2, y + h / 2 - 0.1, 0)
-    const tip = new SphereGeometry(0.24, 6, 2, 0, Math.PI * 2, 0, Math.PI / 2)
-    tip.translate(side * 1.2, y + h - 0.1, 0)
-    parts.push(out, up, tip)
-  }
-  return mergeGeometries(parts)
-}
-function makeBarrel() {
-  const g = new SphereGeometry(0.5, 7, 5)
-  g.scale(1, 0.9, 1)
-  g.translate(0, 0.35, 0)
-  return g
-}
-function makeRock() {
-  const g = new DodecahedronGeometry(1, 0)
-  const p = g.attributes.position
-  const rand = mulberry32(55)
-  const seen = new Map()
-  for (let i = 0; i < p.count; i++) {
-    const key = `${p.getX(i).toFixed(3)},${p.getY(i).toFixed(3)},${p.getZ(i).toFixed(3)}`
-    if (!seen.has(key)) seen.set(key, 0.75 + rand() * 0.5)
-    const k = seen.get(key)
-    p.setXYZ(i, p.getX(i) * k * 1.3, p.getY(i) * k * 0.75, p.getZ(i) * k)
-  }
-  g.computeVertexNormals()
-  g.translate(0, 0.25, 0)
-  return g
-}
-function makeScrub() {
-  const g = new IcosahedronGeometry(0.7, 0)
-  g.scale(1, 0.55, 1)
-  g.translate(0, 0.25, 0)
-  return g
-}
-
-function createScenery(root) {
-  const C = SCENERY.colors
-  const defs = {
-    saguaro: { geo: makeSaguaro(), mat: new MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }), colors: [C.cactus, C.cactusDark], shadow: true },
-    barrel: { geo: makeBarrel(), mat: new MeshStandardMaterial({ color: '#ffffff', roughness: 0.8 }), colors: [C.cactus, C.cactusDark], shadow: true },
-    rock: { geo: makeRock(), mat: new MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, flatShading: true }), colors: [C.rock, C.rockLight], shadow: true },
-    scrub: { geo: makeScrub(), mat: new MeshStandardMaterial({ color: '#ffffff', roughness: 1, flatShading: true }), colors: [C.scrub, '#6e6238', '#a08f58'], shadow: false },
-  }
-  const meshes = {}
-  for (const kind of KINDS) {
-    const d = defs[kind]
-    const mesh = new InstancedMesh(d.geo, d.mat, SCENERY[kind].count * MAX_CHUNKS)
-    mesh.count = 0
-    mesh.castShadow = d.shadow
-    mesh.receiveShadow = true
-    mesh.frustumCulled = false // instances span the whole view; one bounding sphere would be wrong
-    mesh.userData.colors = d.colors.map((c) => new Color(c))
-    // Pre-fill colours once; instance i keeps its colour by slot.
-    const rand = mulberry32(kind.length * 101)
-    const c = new Color()
-    for (let i = 0; i < mesh.instanceMatrix.count; i++) {
-      const palette = mesh.userData.colors
-      c.copy(palette[Math.floor(rand() * palette.length)]).multiplyScalar(0.85 + rand() * 0.3)
-      mesh.setColorAt(i, c)
-    }
-    meshes[kind] = mesh
-    root.add(mesh)
-  }
-
-  const m = new Matrix4()
-  const q = new Quaternion()
-  const p = new Vector3()
-  const s = new Vector3()
-  const up = new Vector3(0, 1, 0)
-  return {
-    // Rewrites every instance from the loaded chunks (on load/unload/rebase only).
-    rebuild(chunks, density) {
-      for (const kind of KINDS) {
-        const mesh = meshes[kind]
-        let n = 0
-        const max = mesh.instanceMatrix.count
-        const small = SMALL.has(kind)
-        for (const chunk of chunks.values()) {
-          if (small && !chunk.near) continue // small things only close by
-          const list = chunk.items[kind]
-          const bx = chunk.cx * SIZE - origin.x
-          const bz = chunk.cz * SIZE - origin.z
-          for (let i = 0; i < list.length && n < max; i += ITEM) {
-            if (list[i + 5] >= density) continue
-            const k = list[i + 4]
-            p.set(bx + list[i], list[i + 1] - 0.1, bz + list[i + 2])
-            q.setFromAxisAngle(up, list[i + 3])
-            s.set(k, k * (0.8 + list[i + 5] * 0.5), k)
-            mesh.setMatrixAt(n++, m.compose(p, q, s))
-          }
-        }
-        mesh.count = n
-        mesh.instanceMatrix.needsUpdate = true
-      }
-    },
-  }
-}
-
-// --- Mesas (impostor ring) ---------------------------------------------------------------
-function createMesas(root) {
-  const M = SCENERY.mesas
-  const art = paintMesas(3)
-  const tex = toTexture(art.canvas, { srgb: true, anisotropy: 4 })
-  tex.wrapS = tex.wrapT = 1001 // ClampToEdge
-  tex.repeat.set(1, 1)
-  const rand = mulberry32(4242)
-  const parts = []
-  for (let i = 0; i < M.count; i++) {
-    const ang = (i / M.count) * Math.PI * 2 + rand() * 0.25
-    const w = M.width[0] + rand() * (M.width[1] - M.width[0])
-    const h = M.height[0] + rand() * (M.height[1] - M.height[0])
-    const r = M.radius * (0.85 + rand() * 0.3)
-    const g = new PlaneGeometry(w, h)
-    // Pick one of the silhouettes in the atlas.
-    const pick = Math.floor(rand() * art.count)
-    const uv = g.attributes.uv
-    for (let k = 0; k < uv.count; k++) uv.setX(k, (pick + uv.getX(k)) / art.count)
-    g.translate(0, h / 2 - 6, 0)
-    g.rotateY(-ang - Math.PI / 2) // face the centre
-    g.translate(Math.cos(ang) * r, 0, Math.sin(ang) * r)
-    parts.push(g)
-  }
-  // Unlit (they are far away and would otherwise go dark when backlit); hazed toward the sky.
-  const mesh = new Mesh(mergeGeometries(parts), new MeshBasicMaterial({ map: tex, alphaTest: 0.5, fog: false, side: DoubleSide, color: M.tint }))
-  mesh.frustumCulled = false
-  mesh.renderOrder = -1
-  root.add(mesh)
-  return mesh
-}
-
 // --- Streaming ----------------------------------------------------------------------------
 const key = (cx, cz) => (cx + 1048576) * 2097152 + (cz + 1048576)
 
-export function createTerrain(scene) {
+export function createTerrain(scene, firstPack) {
   const root = new Group()
   root.name = 'terrain'
   scene.add(root)
@@ -409,10 +323,13 @@ export function createTerrain(scene) {
   const normalMap = toTexture(sand.normal, { anisotropy: 4 })
   const material = new MeshStandardMaterial({ map, normalMap, normalScale: new Vector2(0.55, 0.55), vertexColors: true, roughness: 1, metalness: 0 })
 
-  const scenery = createScenery(root)
-  const mesas = createMesas(scene)
-  const mesaColor = mesas.material.color
-  const nightTint = new Color(SCENERY.mesas.nightTint)
+  // The route's scenery pack (world/packs.js). A new route swaps it in; the old one stays until no
+  // loaded chunk is dressed for it any more, then it is disposed.
+  let pack = firstPack
+  packNow = pack
+  const retiring = []
+  let restyleBudget = 1 // chunks re-dressed per frame after a route change (more while the screen is faded)
+  let night = 0
 
   const live = new Map()
   const pool = []
@@ -431,7 +348,7 @@ export function createTerrain(scene) {
     g.setIndex(sharedIndex)
     const mesh = new Mesh(g, material)
     mesh.receiveShadow = true
-    return { cx: 0, cz: 0, mesh, geometry: g, heights: new Float32Array(G * G), items: { saguaro: [], barrel: [], rock: [], scrub: [] }, colliders: null, near: false }
+    return { cx: 0, cz: 0, mesh, geometry: g, heights: new Float32Array(G * G), items: {}, colliders: null, near: false, theme: '', ver: -1 }
   }
 
   function place(chunk) {
@@ -469,18 +386,20 @@ export function createTerrain(scene) {
     chunk.colliders = [ground]
     const bx = chunk.cx * SIZE - origin.x
     const bz = chunk.cz * SIZE - origin.z
-    const sag = chunk.items.saguaro
-    for (let i = 0; i < sag.length; i += ITEM) {
-      if (sag[i + 5] >= density) continue
-      const k = sag[i + 4]
-      chunk.colliders.push(addFixed(RAPIER.ColliderDesc.cylinder(2.5 * k, SCENERY.saguaro.collider * k), { x: bx + sag[i], y: sag[i + 1] + 2.5 * k, z: bz + sag[i + 2] }))
-    }
-    const rock = chunk.items.rock
-    for (let i = 0; i < rock.length; i += ITEM) {
-      if (rock[i + 5] >= density) continue
-      const k = rock[i + 4]
-      chunk.colliders.push(addFixed(RAPIER.ColliderDesc.ball(0.8 * k), { x: bx + rock[i], y: rock[i + 1], z: bz + rock[i + 2] }))
-    }
+    packOf(chunk.theme)?.addColliders(chunk, bx, bz, density)
+  }
+  function packOf(theme) {
+    if (pack.theme === theme) return pack
+    return retiring.find((p) => p.theme === theme) ?? null
+  }
+  // A chunk built before the route (zone) changed, or dressed for another pack, is re-dressed in place.
+  const stale = (c) => c.ver !== zoneVersion() || c.theme !== pack.theme
+  function restyle(chunk) {
+    const had = !!chunk.colliders
+    if (had) dropColliders(chunk)
+    buildChunkMesh(chunk)
+    if (had) addColliders(chunk)
+    sceneryDirty = true
   }
   function dropColliders(chunk) {
     if (!chunk.colliders) return
@@ -525,6 +444,28 @@ export function createTerrain(scene) {
   const order = []
   return {
     root,
+    // A new route: its pack replaces the current one (disposed once no chunk uses it).
+    setPack(next) {
+      if (next === pack) return
+      pack.ring && (pack.ring.visible = false)
+      retiring.push(pack)
+      pack = next
+      packNow = next
+      pack.setNight(night)
+      sceneryDirty = true
+    },
+    get pack() {
+      return pack
+    },
+    setRestyleBudget(n) {
+      restyleBudget = n
+    },
+    // Chunks still dressed for an earlier route.
+    stale() {
+      let n = 0
+      for (const c of live.values()) if (stale(c)) n++
+      return n
+    },
     setView(v, sceneryDensity) {
       view = v
       if (density !== sceneryDensity) {
@@ -610,17 +551,43 @@ export function createTerrain(scene) {
           budget--
         }
       }
+      // After a route change: re-dress the chunks nearest the train first, a few a frame.
+      for (let n = 0; n < restyleBudget; n++) {
+        let bestC = null
+        let bestD = Infinity
+        for (const c of live.values()) {
+          if (!stale(c)) continue
+          const d = Math.min(Math.hypot((c.cx + 0.5) * SIZE - tx, (c.cz + 0.5) * SIZE - tz), Math.hypot((c.cx + 0.5) * SIZE - px, (c.cz + 0.5) * SIZE - pz))
+          if (d < bestD) {
+            bestD = d
+            bestC = c
+          }
+        }
+        if (!bestC) break
+        restyle(bestC)
+      }
       if (sceneryDirty) {
         sceneryDirty = false
-        const nearR = view * SCENERY.nearFraction
+        const nearR = view * pack.nearFraction
         for (const chunk of live.values()) chunk.near = within(chunk.cx, chunk.cz, tx, tz, nearR) || within(chunk.cx, chunk.cz, px, pz, nearR)
-        scenery.rebuild(live, density)
+        pack.rebuild(live, density)
+        for (let i = retiring.length - 1; i >= 0; i--) {
+          const old = retiring[i]
+          let used = false
+          for (const c of live.values()) if (c.theme === old.theme) used = true
+          if (used) old.rebuild(live, density)
+          else {
+            old.dispose()
+            retiring.splice(i, 1)
+          }
+        }
       }
-      mesas.position.set(camera.position.x, 0, camera.position.z)
+      pack.update(camera, train)
     },
-    // 0 = day, 1 = night: the impostor mesas dim with the sky.
+    // 0 = day, 1 = night: the impostor ring dims with the sky.
     setNight(t) {
-      mesaColor.set(SCENERY.mesas.tint).lerp(nightTint, t)
+      night = t
+      pack.setNight(t)
     },
     chunks: () => live.size,
   }

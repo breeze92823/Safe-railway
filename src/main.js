@@ -1,5 +1,5 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
-import { CAMERA, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
+import { CAMERA, CANYON, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import * as cfg from './config.js'
 import { inputState, install as installInput, onKey } from './input.js'
@@ -13,12 +13,18 @@ import { createWorld } from './world.js'
 import { createPostFx } from './postfx.js'
 import { setNeonBloom } from './propkit.js'
 import { origin, onRebase, rebase } from './origin.js'
-import { createTrack, initPath, nearestS } from './track.js'
+import { createTrack, heightAt as trackHeightAt, initPath, nearestS, sampleAt } from './track.js'
 import { createTerrain } from './terrain.js'
+import { createDesertPack } from './world/desertPack.js'
+import { createRouteWorld } from './world/routeWorld.js'
+import * as stream from './world/stream.js'
+import { currentRoute, onRoute, routeById, setRoute } from './routes.js'
 import { createParticles } from './particles.js'
 import { createTrain } from './train/train.js'
 import * as audio from './audio/audio.js'
 import * as music from './audio/music.js'
+import { createCanyonAudio } from './audio/canyonAudio.js'
+import { riverAt, weight as canyonWeight, zoneAt } from './world/zones.js'
 import { createTrainAudio } from './audio/trainAudio.js'
 import { createEngineAudio } from './audio/engineAudio.js'
 import { createCab } from './train/cab.js'
@@ -33,6 +39,8 @@ import './run/run.css'
 import { createRun } from './run/run.js'
 import { createCashAudio } from './audio/cashAudio.js'
 import './shop/shop.css'
+import './routes/routeMap.css'
+import { createRouteMap } from './routes/routeMap.js'
 import { createSaves } from './save/sync.js'
 import { createSaveMark } from './save/mark.js'
 import { createLoadout } from './shop/loadout.js'
@@ -138,7 +146,11 @@ const world = createWorld(scene) // clouds
 initPath(TRAIN.startS)
 bloxity.loadingStep('Laying track')
 track = createTrack(scene)
-terrain = createTerrain(scene)
+const firstPack = createDesertPack(scene) // Route 1's scenery; the canyon is code-split and built when wanted
+stream.flush()
+terrain = createTerrain(scene, firstPack)
+const routeWorld = createRouteWorld({ scene, lighting })
+routeWorld.attach(terrain, firstPack)
 particles = createParticles(scene, renderer)
 createPlayerBody() // before the train: its tick runs first, then the train may shove the player
 const train = createTrain(scene, particles)
@@ -164,6 +176,10 @@ onRebase((dx, dz) => {
 // --- Audio ------------------------------------------------------------------------
 audio.install()
 music.start()
+const canyonAudio = createCanyonAudio()
+let canyonAudioOn = false
+const riverPt = { x: 0, y: 0, z: 0 }
+const riverHd = { x: 0, z: 0, heading: 0 }
 const trainAudio = createTrainAudio(train)
 const sfx = createEngineAudio()
 
@@ -224,12 +240,81 @@ const run = createRun({
   // The player's share of the payout goes into their wallet (solo: team pool + personal bonus).
   onPayout(r) {
     const from = saves.progress.wallet
-    saves.act({ kind: 'payout', run: r, player: 0 })
+    const res = saves.act({ kind: 'payout', run: r, player: 0 })
+    // A route opened by this run: the fanfare and the banner, once, when it is certain (a guest at
+    // once; signed in, once the server has confirmed the payout: it may refuse it).
+    if (res.unlocked?.length) {
+      pendingUnlock = res.unlocked[0]
+      routeWorld.prefetch(routeById(pendingUnlock).theme) // load its world while the payout is read
+      tryAnnounce(1400)
+    }
     return { from, to: saves.progress.wallet }
   },
   onShop: (from) => openShop(from),
+  onMap: (from) => openMap(from),
+  startRun: (go) => chooseRoute(saves.progress.routes.selected, { restart: false }).then(go),
   canStore: () => !combat?.fighting && !combat?.down,
 })
+// --- Phase 11: routes. Choosing one switches the world (fade, new zone, sky, scenery pack), the
+// books and the save, then starts the next run on it. ---
+let choosing = false
+let routeMap = null
+let pendingUnlock = 0
+function tryAnnounce(delay = 300) {
+  if (!pendingUnlock) return
+  const p = saves.progress
+  if (!p.routes.unlocked.includes(pendingUnlock)) {
+    if (saves.pending === 0) pendingUnlock = 0 // the server refused the run: nothing was unlocked
+    return
+  }
+  if (saves.who.kind === 'user' && saves.pending > 0) return // wait for the server's word
+  const id = pendingUnlock
+  pendingUnlock = 0
+  setTimeout(() => {
+    routeMap.announce(id)
+    music.fanfare()
+    cashSfx.jingle()
+    if (navigator.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate([40, 40, 40, 40, 120])
+  }, delay)
+}
+// The map may choose a route only where a run can start: the payout screen, or the depot before leaving.
+const mayPick = () => !choosing && (run.payoutOpen || run.atDepot)
+function openMap(from) {
+  if (combat?.fighting || combat?.down) return hud.banner('Not now', 'The map is shut while bandits are about', 'bad', 1.8)
+  if (shop?.isOpen && from !== 'store') shop.close()
+  routeMap.open()
+}
+async function chooseRoute(id, { restart = true } = {}) {
+  if (choosing) return false
+  const route = routeById(id)
+  if (!saves.progress.routes.unlocked.includes(route.id)) return false
+  choosing = true
+  try {
+    if (saves.progress.routes.selected !== route.id) saves.act({ kind: 'select', route: route.id })
+    await routeWorld.switchTo(route, train.s, { fade: run.fade })
+    setRoute(route.id)
+    if (restart) run.restart()
+    return true
+  } finally {
+    choosing = false
+  }
+}
+onRoute((r) => {
+  loadout.setRoute()
+  music.setRoute(r.theme) // the travel layer's canyon variant, on the next bar line
+})
+routeMap = createRouteMap({
+  saves,
+  canPick: mayPick,
+  prefetch: (r) => routeWorld.prefetch(r.theme),
+  sfx: cashSfx,
+  async onPick(id) {
+    // From the payout screen the pick starts the next run at once; from the depot it restarts the run there.
+    if (run.payoutOpen) run.hidePayout()
+    await chooseRoute(id)
+  },
+})
+onKey('KeyM', () => (routeMap.isOpen ? routeMap.close() : openMap('key')))
 onKey('KeyI', () => run.buyCoal())
 onKey('Digit0', () => run.takeLoan())
 
@@ -279,6 +364,9 @@ const loadout = createLoadout({ gun, train, sfx })
 loadout.apply(saves.progress)
 saves.onChange((p) => {
   loadout.apply(p)
+  tryAnnounce()
+  // The saved route (a sign-in, a reload) is the next run's, as long as this one has not left the depot.
+  if (!choosing && run.atDepot && p.routes.selected !== currentRoute().id) chooseRoute(p.routes.selected)
   if (shop?.isOpen && run.payoutOpen) run.setWallet(p.wallet)
 })
 saves.onStatus((s) => {
@@ -290,6 +378,7 @@ saves.onReject((op, reason) => {
   else if (op?.kind === 'payout') hud.banner('Payout not saved', reason === 'time' || reason === 'rate' ? 'That run was too quick to count' : 'The server did not accept that run', 'bad', 3)
 })
 shop = createShop({
+  onMap: () => openMap('store'),
   saves,
   sfx: cashSfx,
   quality,
@@ -493,6 +582,7 @@ function frame(stepDt) {
   }
   track.update(train.s, nearest)
   terrain.update(train.position, p, camera)
+  routeWorld.update(dt, train.s)
 
   particles.update(dt, camera, scene.fog, renderer.domElement.height)
   world.update(dt, camera)
@@ -510,6 +600,20 @@ function frame(stepDt) {
   audio.updateListener(camera)
   trainAudio.update()
   music.setSpeed(Math.abs(train.speed))
+  // Canyon ambience: where the river is (beside the train), how canyon the ground is, the echo bus.
+  {
+    const w = canyonWeight(train.s)
+    if (w > 0.01 || canyonAudioOn) {
+      canyonAudioOn = w > 0.01
+      sampleAt(train.s, riverHd)
+      const lat = riverAt(train.s, zoneAt(train.s))
+      riverPt.x = riverHd.x + Math.cos(riverHd.heading) * lat - origin.x
+      riverPt.z = riverHd.z + Math.sin(riverHd.heading) * lat - origin.z
+      riverPt.y = trackHeightAt(train.s) - CANYON.river.waterDrop
+      const lp = player.renderPosition
+      canyonAudio.update(w, riverPt, Math.hypot(riverPt.x - lp.x, riverPt.z - lp.z), Math.abs(train.speed))
+    }
+  }
   // Station layer: in as the train slows on the approach, out once it has pulled away.
   const off = stations.offset
   const wantStation = off > -SM.approach && off < SM.leave && (Math.abs(train.speed) < SM.slow || Math.abs(off) < STATION.boardWindow)
@@ -581,5 +685,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

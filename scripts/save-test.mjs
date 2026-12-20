@@ -24,4 +24,23 @@ eq(m.wallet, 0, 'negative wallet cleaned'); eq(m.owned.includes('gatling'), fals
 const acct = fresh(); const g = fresh(); g.wallet = 300; g.owned.push('rifle'); g.equipped.gun = 'rifle'; g.runs = 2
 eq(apply(acct, op({ kind: 'migrate', guestId: 'g-1', guest: g })).delta, 300, 'guest wallet joins the account')
 eq(acct.equipped.gun, 'rifle', 'guest choice carried'); eq(apply(acct, op({ kind: 'migrate', guestId: 'g-1', guest: g })).reason, 'dup', 'never twice')
+
+// --- Phase 11: schema v2 (routes) ---
+const r1 = (aboard, o = {}) => ({ ...run(300), bonus: { amount: 0, aboard }, counts: { tows: 0 }, rep: 0, ...o })
+let q = fresh()
+eq(q.routes.unlocked.join(), '1', 'a new save has Route 1 only')
+eq(apply(q, op({ kind: 'payout', run: { ...r1(9), route: 2 } })).reason, 'locked', 'a payout for a locked route is refused')
+eq(apply(q, op({ kind: 'select', route: 2 })).reason, 'locked', 'cannot select a locked route')
+let r = apply(q, op({ kind: 'payout', run: r1(3) })); eq(q.routes.unlocked.join(), '1', 'a thin train does not unlock Route 2'); eq(q.rep, 0, 'no reputation for a thin train')
+r = apply(q, op({ kind: 'payout', run: r1(7) })); eq(q.rep, 5, 'a good run earns +5'); eq(q.routes.unlocked.join(), '1,2', 'Route 2 unlocks after a good Route 1'); eq(r.unlocked.join(), '2', 'the payout says what it unlocked')
+eq(q.routes.best[1], 300, 'best payout kept per route')
+eq(apply(q, op({ kind: 'select', route: 2 })).ok, true, 'select an unlocked route'); eq(q.routes.selected, 2, 'selected')
+eq(apply(q, op({ kind: 'payout', run: { ...r1(9), route: 2 } })).ok, true, 'Route 2 pays once unlocked')
+let t = fresh(); apply(t, op({ kind: 'payout', run: r1(9, { counts: { tows: 1 }, rep: -10 }) })); eq(t.routes.unlocked.join(), '1', 'a towed run does not unlock Route 2'); eq(t.rep, -10, 'the tow costs reputation')
+// v1 -> v2
+const v1 = { version: 1, wallet: 120, owned: ['revolver', 'rifle'], equipped: { gun: 'rifle' }, train: {}, rep: 5, runs: 3, bestPayout: 400, history: [{ route: 1, net: 250, paid: 250 }], applied: [], migrated: [] }
+const mm = migrate(v1)
+eq(mm.version, 2, 'v1 loads as v2'); eq(mm.routes.unlocked.join(), '1,2', 'a v1 save that finished a run has Route 2'); eq(mm.routes.best[1], 400, 'best rebuilt'); eq(mm.wallet, 120, 'wallet kept'); eq(mm.equipped.gun, 'rifle', 'items kept')
+eq(migrate({ version: 1, wallet: 5 }).routes.unlocked.join(), '1', 'a v1 save with no runs stays on Route 1')
+eq(migrate({ routes: { unlocked: [1, 9, 2], selected: 2, best: { 7: 5 } }, version: 2 }).routes.unlocked.join(), '1,2', 'unknown routes dropped')
 console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0)

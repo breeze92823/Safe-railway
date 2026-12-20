@@ -1,4 +1,5 @@
 import { BOILER, ENGINE, LASSO, SHOP, UPGRADES } from '../config.js'
+import { currentRoute, tenderShovels } from '../routes.js'
 import { ITEMS, owns } from '../save/progress.js'
 
 // Puts what the player owns and wears into the game (Phase 10), at once and only when it changes:
@@ -22,10 +23,16 @@ export const baseValues = BASE
 
 export function createLoadout({ gun, train, sfx }) {
   let key = ''
+  let last = null
   return {
-    apply(p) {
-      const k = `${p.owned.join(',')}|${Object.keys(p.train).join(',')}|${Object.values(p.equipped).join(',')}`
-      if (k === key) return false
+    // A new route changes the tender (it is sized in legs of that route).
+    setRoute() {
+      if (last) this.apply(last, true)
+    },
+    apply(p, force = false) {
+      last = p
+      const k = `${currentRoute().id}|${p.owned.join(',')}|${Object.keys(p.train).join(',')}|${Object.values(p.equipped).join(',')}`
+      if (k === key && !force) return false
       key = k
       // Weapons.
       const lasso2 = owns(p, 'lasso2')
@@ -39,7 +46,7 @@ export function createLoadout({ gun, train, sfx }) {
       // Train.
       BOILER.warning = owns(p, 'boiler') ? UPGRADES.boiler.warning : BASE.warning
       ENGINE.brakeLag = owns(p, 'brake') ? UPGRADES.brake.brakeLag : BASE.brakeLag
-      BOILER.start.coal = owns(p, 'tender') ? UPGRADES.tender.coal : BASE.coal
+      BOILER.start.coal = tenderShovels(currentRoute(), owns(p, 'tender'))
       // Cosmetics.
       const paint = ITEMS.get(p.equipped.paint) ?? ITEMS.get(SHOP.defaults.paint)
       train.setPaint(paint.color)

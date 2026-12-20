@@ -47,7 +47,7 @@ export function createEngineAudio() {
     reg('chime', synth.chime, 1)
     reg('click', synth.click, 1)
     await idle()
-    loops.whistle = audio.loop(audio.makeBuffer([synth.whistleLoop(sr, whistleKind)]), 'effects', { positional: true })
+    loops.whistle = audio.loop(audio.makeBuffer([synth.whistleLoop(sr, whistleKind)]), 'effects', { positional: true, echo: 0.9 })
     builtWhistle = whistleKind
     loops.safety = audio.loop(audio.makeBuffer([synth.safetyLoop(sr)]), 'effects', { positional: true })
     await idle()

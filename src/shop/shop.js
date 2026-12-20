@@ -1,4 +1,5 @@
-import { BOILER, ECONOMY, ENGINE, LASSO, SHOP, UPGRADES, WEAPONS } from '../config.js'
+import { BOILER, ENGINE, LASSO, SHOP, UPGRADES, WEAPONS } from '../config.js'
+import { currentRoute, tenderShovels } from '../routes.js'
 import { ITEMS, isEquipped, owns } from '../save/progress.js'
 import { baseValues as B } from './loadout.js'
 
@@ -26,7 +27,7 @@ function statsOf(id) {
   const R = WEAPONS.revolver
   const F = WEAPONS.rifle
   const L = UPGRADES.lasso2
-  const leg = ECONOMY.routes[0].shovelsPerLeg
+  const leg = currentRoute().shovelsPerLeg
   switch (id) {
     case 'rifle':
       return [
@@ -46,7 +47,7 @@ function statsOf(id) {
         ['Tug on a rider', B.pull, L.pull],
       ]
     case 'tender':
-      return [['Tender', `${B.coal} shovels (${(B.coal / leg).toFixed(1)} legs)`, `${UPGRADES.tender.coal} shovels (${(UPGRADES.tender.coal / leg).toFixed(1)} legs)`]]
+      return [['Tender', `${tenderShovels(currentRoute(), false)} shovels (${(tenderShovels(currentRoute(), false) / leg).toFixed(1)} legs)`, `${tenderShovels(currentRoute(), true)} shovels (${(tenderShovels(currentRoute(), true) / leg).toFixed(1)} legs)`]]
     case 'boiler':
       return [['Red-zone warning', `${B.warning} s`, `${UPGRADES.boiler.warning} s`]]
     case 'brake':
@@ -208,7 +209,7 @@ function paintIcon(c, kind, color) {
   g.restore()
 }
 
-export function createShop({ saves, sfx, quality, canOpen, onClose }) {
+export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null }) {
   const root = el('div', 'shop hidden', document.body)
   root.setAttribute('role', 'dialog')
   root.setAttribute('aria-label', 'Depot store')
@@ -218,6 +219,11 @@ export function createShop({ saves, sfx, quality, canOpen, onClose }) {
   const wallet = el('div', 'shop-wallet', head)
   el('i', 'shop-coin-icon', wallet)
   const walletVal = el('b', '', wallet, '$0')
+  const mapB = onMap ? el('button', 'shop-close shop-map', head, 'MAP') : null // Phase 11: the route map
+  if (mapB) {
+    mapB.type = 'button'
+    mapB.addEventListener('click', () => onMap())
+  }
   const close = el('button', 'shop-close', head, '\u00d7')
   close.type = 'button'
   close.setAttribute('aria-label', 'Close the store')

@@ -1,4 +1,5 @@
 import { INSPECTION, OUTLAWS, STATION } from '../config.js'
+import { currentRoute } from '../routes.js'
 
 // What a passenger carries and says, made once from the same seeded random as their
 // look (populate in passengers.js, before they are dressed, since it may hand an
@@ -13,9 +14,9 @@ const pick = (rand, list) => list[Math.floor(rand() * list.length)]
 
 // The next stops after station st (the notice board lists these).
 export function lineStops(st) {
-  const N = STATION.names
+  const N = currentRoute().stations
   const out = []
-  for (let k = 1; k <= I.stops; k++) out.push(N[(st.nameIndex + k) % N.length])
+  for (let k = 1; k <= I.stops; k++) out.push(k + st.nameIndex < N.length ? N[st.nameIndex + k] : STATION.names[(st.nameIndex + k) % STATION.names.length])
   return out
 }
 
