@@ -183,7 +183,7 @@ const tm = { a: '', b: '', w: 0, z: null }
 const GCOL = {}
 for (const k of ['hills', 'trestle', 'pass', 'coast']) {
   const g = THEMES[k].ground
-  GCOL[k] = { low: new Color(g.low), high: new Color(g.high), rock: new Color(g.rock), bed: new Color(g.bed) }
+  GCOL[k] = { low: new Color(g.low), high: new Color(g.high), rock: new Color(g.rock), bed: new Color(g.bed), tint: new Color(g.tint) }
 }
 const SAND = new Color('#e2d19a')
 const gTmp = new Color()
@@ -232,6 +232,7 @@ function themeGround(out, id, y, wx, wz, f, lat) {
   const G2 = GCOL[id]
   const span = id === 'pass' ? 46 : 22
   gTmp.copy(G2.low).lerp(G2.high, Math.min(1, Math.max(0, (y + 2) / span)))
+  gTmp.lerp(G2.tint, vnoise(wx / 70, wz / 70, 777) * 0.7) // broad patches of a second tone: the ground stops reading as one flat colour (Phase 17c)
   const rock = Math.max(0, vnoise(wx / 29, wz / 29, 991) - 0.6) * (id === 'pass' ? 2.6 : 2)
   gTmp.lerp(G2.rock, Math.min(0.75, rock))
   if (id === 'coast') gTmp.lerp(SAND, sm01((lat - T.sea.edge + 12) / 14) * 0.95)

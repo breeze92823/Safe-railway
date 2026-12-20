@@ -54,6 +54,22 @@ export function syncYawToPlayer() {
 export function kickDip(speed) {
   const D = CAMERA.dip
   dip.v -= Math.min(D.maxKick, speed * D.perSpeed)
+  shake.kick = Math.min(1, shake.kick + Math.max(0, speed - 4) * 0.04)
+}
+
+// Phase 17c: camera shake. A steady rumble scaled by the train's speed (`setShake`, 0..1, set each frame) plus decaying kicks (`kickShake`
+// for a blast, a heavy landing, a boss phase). A sum of two sines per axis: no allocation. `setShakeScale` is the preset's share
+// (Low halves it) and reduced-motion turns it off.
+const shake = { base: 0, kick: 0, scale: 1, t: 0 }
+const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+export const setShake = (level) => {
+  shake.base = level
+}
+export const kickShake = (amount) => {
+  shake.kick = Math.min(1, shake.kick + amount)
+}
+export const setShakeScale = (k) => {
+  shake.scale = k
 }
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v)
@@ -111,7 +127,12 @@ export function update(camera, dt) {
   const rx = Math.cos(state.yaw) * feel.bobX
   const rz = -Math.sin(state.yaw) * feel.bobX
   const cp = Math.cos(state.pitch)
-  camera.position.set(followed.x + rx, eyeY, followed.z + rz)
+  shake.t += dt
+  shake.kick *= Math.exp(-9 * dt)
+  const amp = calm ? 0 : (shake.base * 0.45 + shake.kick) * shake.scale
+  const sx = amp > 0.001 ? (Math.sin(shake.t * 37.1) + Math.sin(shake.t * 53.7 + 1.3)) * 0.007 * amp : 0
+  const sy = amp > 0.001 ? (Math.sin(shake.t * 41.3 + 2.1) + Math.sin(shake.t * 61.9)) * 0.007 * amp : 0
+  camera.position.set(followed.x + rx + sx, eyeY + sy, followed.z + rz)
   camera.lookAt(followed.x + rx - Math.sin(state.yaw) * cp, eyeY - Math.sin(state.pitch), followed.z + rz - Math.cos(state.yaw) * cp)
-  if (roll) camera.rotateZ(roll)
+  if (roll || amp > 0.001) camera.rotateZ(roll + (amp > 0.001 ? Math.sin(shake.t * 29.3) * 0.006 * amp : 0))
 }

@@ -5,7 +5,7 @@ import * as cfg from './config.js'
 import { inputState, install as installInput, onKey } from './input.js'
 import { installTouch, onWorldTap } from './touch.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn, setSpawnProvider, shiftPlayer } from './player.js'
-import { addYaw, feel, getCameraSensitivity, getPitch, getYaw, setCameraSensitivity, shiftCamera, syncYawToPlayer, update as updateCamera } from './camera.js'
+import { addYaw, feel, getCameraSensitivity, getPitch, getYaw, setCameraSensitivity, setShake, setShakeScale, shiftCamera, syncYawToPlayer, update as updateCamera } from './camera.js'
 import * as physics from './physics.js'
 import { bodyCount, initPhysics, stepPhysics } from './physics.js'
 import { createLighting } from './lighting.js'
@@ -149,6 +149,7 @@ function applyPreset(name) {
   track?.setView(next.view)
   particles?.setQuality(next.particles)
   audio.setSpatial(next.spatialAudio)
+  setShakeScale(next.dpr <= 1 ? 0.5 : 1) // Phase 17c: Low shakes half as much
   if (scene?.fog) {
     const fogFar = Math.min(FOG.far, next.view * 0.95)
     lighting?.setFogRange(Math.min(FOG.near, fogFar * 0.3), fogFar)
@@ -504,7 +505,7 @@ const events = createEvents({ scene, camera, train, terrain, particles, sfx: eve
 director.setGuard(() => events.blocksAttack || spanAhead(currentRoute(), train.s) < FEATURES.avoid * 3)
 const featureWorld = createFeatureWorld({ scene, train, run, riding, player, lighting, hud, sfx: eventSfx, getRoute: currentRoute, net: crewNet, director })
 const bossWorld = createBossWorld({ riders, director, run, hud, music, sfx: eventSfx, getRoute: currentRoute, net: crewNet, soloAi })
-const rivalWorld = createRivalWorld({ scene, train, hud, sfx: eventSfx })
+const rivalWorld = createRivalWorld({ scene, train, hud, sfx: eventSfx, particles })
 events.setRivalText(() => rivalWorld.text())
 events.setExtra((ev) => (ev.k.startsWith('boss') ? bossWorld.handle(ev) : ev.k === 'haz' || ev.k === 'raceEnd' || ev.k === 'rivalEnd' ? rivalWorld.handle(ev) : featureWorld.handle(ev)))
 stations.setBlocked((s) => stationBlocked(currentRoute(), s))
@@ -761,6 +762,7 @@ function frame(stepDt) {
   playerGroup.position.set(p.x, p.y, p.z)
   playerGroup.rotation.y = player.facing
 
+  setShake(player.riding ? Math.min(1, Math.abs(train.speed) / 22) * 0.6 : 0) // Phase 17c: the rumble follows the speed
   updateCamera(camera, dt)
   combat.afterCamera() // knocked down: the view drops and tips
   recover.afterCamera() // fell off: the tumble, towed through the dust

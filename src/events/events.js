@@ -1,3 +1,4 @@
+import { kickShake } from '../camera.js'
 import { BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, CylinderGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, Object3D, Sprite, SpriteMaterial, Vector3 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { CANYON, HAZARDS } from '../config.js'
@@ -410,7 +411,9 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
     sfx.play('blast', v3.set(x, y + 1, z))
     sfx.fuse(0, 0, 0, 0)
     camera.getWorldPosition(w3)
-    if (Math.hypot(w3.x - x, w3.z - z) < 140) vibrate(ev.hit ? [60, 40, 90] : 40)
+    const bd = Math.hypot(w3.x - x, w3.z - z)
+    if (bd < 140) vibrate(ev.hit ? [60, 40, 90] : 40)
+    if (bd < 90) kickShake(ev.hit ? 0.9 : 0.5 * (1 - bd / 90) + 0.2) // Phase 17c
     if (ev.hit) hud.banner(`Blast! -$${ev.amount}`, 'The line is torn up ahead and the boiler is rattled', 'bad', 3)
     else hud.banner('Clear of the blast', 'The bundle went off harmlessly', 'good', 2)
   }
