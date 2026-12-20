@@ -746,3 +746,170 @@ export function harmonica(sr, midi, dur) {
   biquad(d, sr, 'lowpass', 5200, 0.7)
   return normalize(d, 0.6)
 }
+
+// --- Inspection (Phase 6) -------------------------------------------------------------------
+
+// A burst of filtered noise added into d at time `at` (s): length len (s), decay tau (s).
+function noiseHit(d, sr, at, len, tau, amp, rand) {
+  const s0 = Math.floor(at * sr)
+  const n = Math.floor(len * sr)
+  for (let i = 0; i < n && s0 + i < d.length; i++) d[s0 + i] += (rand() * 2 - 1) * amp * Math.exp(-i / sr / tau)
+}
+
+// Handcuffs: the ratchet teeth zipping shut, a chain jingle, the lock's click.
+export function cuffs(sr, variant) {
+  const rand = mulberry32(3000 + variant)
+  const len = Math.floor(sr * 0.75)
+  const d = new Float32Array(len)
+  const teeth = 6 + variant
+  for (let k = 0; k < teeth; k++) {
+    const at = 0.02 + k * (0.022 + rand() * 0.006)
+    noiseHit(d, sr, at, 0.006, 0.0012, 0.6, rand)
+    partial(d, sr, at, 3400 + rand() * 900, 0.01, 0.25)
+  }
+  for (let k = 0; k < 5; k++) partial(d, sr, 0.25 + rand() * 0.3, 2200 + rand() * 2600, 0.05 + rand() * 0.05, 0.12) // chain links
+  noiseHit(d, sr, 0.5, 0.01, 0.002, 0.9, rand)
+  partial(d, sr, 0.5, 1700, 0.03, 0.5) // the lock
+  partial(d, sr, 0.5, 520, 0.04, 0.3)
+  biquad(d, sr, 'highpass', 400, 0.7)
+  return normalize(d, 0.8)
+}
+
+// Bag clasp: a spring snap and a soft knock of the frame.
+export function clasp(sr, variant) {
+  const rand = mulberry32(3050 + variant)
+  const len = Math.floor(sr * 0.3)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0.005, 0.008, 0.0015, 1, rand)
+  partial(d, sr, 0.005, 1900 + variant * 240, 0.025, 0.5)
+  partial(d, sr, 0.012, 3800 + variant * 300, 0.012, 0.3)
+  partial(d, sr, 0.02, 160, 0.05, 0.6) // leather and frame
+  noiseHit(d, sr, 0.09, 0.01, 0.003, 0.4, rand) // the second catch
+  partial(d, sr, 0.09, 2100, 0.02, 0.3)
+  return normalize(d, 0.75)
+}
+
+// Rummaging in a bag: cloth and paper rustles in grains.
+export function rummage(sr, variant) {
+  const rand = mulberry32(3100 + variant)
+  const dur = 0.55
+  const len = Math.floor(sr * dur)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 1800 + variant * 350, 0.6)
+  let grain = 0
+  for (let i = 0; i < len; i++) {
+    if (i % 400 === 0) grain = rand() < 0.35 ? 0.1 : 0.4 + rand() * 0.6
+    const t = i / sr
+    d[i] *= grain * Math.sin((Math.PI * t) / dur)
+  }
+  for (let k = 0; k < 3; k++) partial(d, sr, rand() * dur * 0.8, 300 + rand() * 500, 0.02, 0.2) // something knocks
+  return normalize(d, 0.6)
+}
+
+// A fake beard torn half off: a quick ripping tear (spirit gum letting go).
+export function rip(sr, variant) {
+  const rand = mulberry32(3150 + variant)
+  const dur = 0.32
+  const len = Math.floor(sr * dur)
+  const d = new Float32Array(len)
+  let t = 0
+  while (t < dur - 0.01) {
+    noiseHit(d, sr, t, 0.006, 0.0015 + rand() * 0.002, 0.5 + rand() * 0.5, rand)
+    t += 0.004 + rand() * 0.012 * (1 + t * 4)
+  }
+  biquad(d, sr, 'bandpass', 2600, 0.6)
+  return normalize(d, 0.75)
+}
+
+// A hat swept off (or something swung): a soft rising air whoosh.
+export function whoosh(sr, variant) {
+  const rand = mulberry32(3200 + variant)
+  const dur = 0.32
+  const len = Math.floor(sr * dur)
+  const d = noise(len, rand)
+  // Moving bandpass: filter in short slices with rising centre.
+  const slice = 512
+  for (let s = 0; s < len; s += slice) {
+    const k = s / len
+    biquad(d.subarray(s, Math.min(len, s + slice + 64)), sr, 'bandpass', 500 + k * 1800 + variant * 150, 1.2)
+  }
+  for (let i = 0; i < len; i++) d[i] *= Math.sin((Math.PI * i) / len) ** 2
+  return normalize(d, 0.55)
+}
+
+// A rubber stamp thumped onto paper on a wooden desk.
+export function stampThump(sr, variant) {
+  const rand = mulberry32(3250 + variant)
+  const len = Math.floor(sr * 0.35)
+  const d = new Float32Array(len)
+  partial(d, sr, 0, 95 + variant * 10, 0.06, 1)
+  partial(d, sr, 0, 210, 0.03, 0.5)
+  noiseHit(d, sr, 0, 0.03, 0.006, 0.6, rand)
+  return normalize(biquad(d, sr, 'lowpass', 3000, 0.7), 0.85)
+}
+
+// Clock tick (the departure timer's last seconds).
+export function tick(sr, variant) {
+  const rand = mulberry32(3300 + variant)
+  const len = Math.floor(sr * 0.08)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.004, 0.0008, 0.5, rand)
+  partial(d, sr, 0, 2600 + variant * 500, 0.008, 0.6)
+  partial(d, sr, 0, 1100, 0.012, 0.3)
+  return normalize(d, 0.6)
+}
+
+// Boots scuffling on boards (a struggle): scrapes and thumps.
+export function scuffle(sr, variant) {
+  const rand = mulberry32(3350 + variant)
+  const dur = 0.5
+  const len = Math.floor(sr * dur)
+  const d = noise(len, rand)
+  biquad(d, sr, 'bandpass', 700 + variant * 120, 0.7)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] *= 0.35 * Math.max(0, Math.sin(t * 19 + variant)) ** 3
+  }
+  for (let k = 0; k < 3; k++) partial(d, sr, rand() * dur * 0.8, 70 + rand() * 50, 0.05, 0.8)
+  return normalize(d, 0.7)
+}
+
+// A voice without words: formant-filtered syllables at pitch f0. kind: 'talk', 'ow',
+// 'effort', 'protest', 'huff'.
+export function voice(sr, seed, kind = 'talk') {
+  const rand = mulberry32(3400 + seed * 17)
+  const P = {
+    talk: { dur: 1.1, f0: 125, syl: [0.09, 0.17], gap: 0.15, glide: 0.08, breath: 0.25 },
+    ow: { dur: 0.42, f0: 175, syl: [0.38, 0.4], gap: 0, glide: -0.45, breath: 0.3 },
+    effort: { dur: 0.3, f0: 115, syl: [0.26, 0.28], gap: 0, glide: -0.1, breath: 0.65 },
+    protest: { dur: 1.0, f0: 160, syl: [0.07, 0.13], gap: 0.05, glide: 0.25, breath: 0.3 },
+    huff: { dur: 0.55, f0: 105, syl: [0.18, 0.22], gap: 0, glide: -0.3, breath: 1.4 },
+  }[kind]
+  const len = Math.floor(sr * P.dur)
+  const out = new Float32Array(len)
+  const buf = new Float32Array(len)
+  let i = 0
+  let ph = 0
+  while (i < len) {
+    const n = Math.min(len - i, Math.floor((P.syl[0] + rand() * (P.syl[1] - P.syl[0])) * sr))
+    const silent = rand() < P.gap
+    const formant = 380 + rand() * 1200
+    const f0 = P.f0 * (0.92 + rand() * 0.16)
+    buf.fill(0)
+    for (let j = 0; j < n; j++) {
+      const t = j / n
+      ph += (2 * Math.PI * f0 * (1 + P.glide * t)) / sr
+      const voiced = Math.sin(ph) + 0.55 * Math.sin(2 * ph) + 0.3 * Math.sin(3 * ph)
+      const env = silent ? 0 : Math.sin(Math.PI * Math.min(1, t * 1.15)) ** 0.7
+      buf[j] = (voiced * (1 - Math.min(0.8, P.breath * 0.4)) + (rand() - 0.5) * P.breath) * env
+    }
+    const seg = buf.subarray(0, n)
+    biquad(seg, sr, 'bandpass', formant, 1.4)
+    biquad(seg, sr, 'peaking', formant * 2.2, 2, 6)
+    out.set(seg, i)
+    i += n
+  }
+  biquad(out, sr, 'lowpass', 3200, 0.7)
+  biquad(out, sr, 'highpass', 90, 0.7)
+  return normalize(out, 0.7)
+}

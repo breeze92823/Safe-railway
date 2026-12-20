@@ -123,6 +123,7 @@ export function createStations({ scene, train }) {
     st.frames.at(0, 0, tmp)
     st.ax = tmp.x
     st.az = tmp.z
+    st.nameIndex = nameIndex // the line's next stops follow this one (inspect/notice.js)
     st.name = STATION.names[nameIndex++ % STATION.names.length]
     st.serial++
     st.active = true

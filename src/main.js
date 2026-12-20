@@ -29,6 +29,7 @@ import { createStationAudio } from './audio/stationAudio.js'
 import { createPassengers } from './passengers/passengers.js'
 import { createHud } from './hud.js'
 import { createWanted } from './station/wanted.js'
+import { createInspection } from './inspect/inspection.js'
 import { createPerf } from './perf.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
@@ -158,6 +159,7 @@ const hud = createHud({
   pullDown: () => tower?.pullDown(),
   pullUp: () => tower?.pullUp(),
   read: () => wanted?.read(),
+  inspect: () => inspection?.start(),
 })
 riding = createRiding({ train, terrain, scene, hud, sfx, groundAt: stations.groundAt })
 const riderAudio = createRiderAudio({ particles, train })
@@ -172,7 +174,9 @@ tower = createTower({ scene, stations, train, riding, hud, particles, sfx: stati
 const passengers = createPassengers({ scene, stations, train, riding, camera, sfx: stationAudio, hud, quality })
 // --- Wanted board (Phase 5): posters of this station's outlaws; E or READ POSTERS opens them ---
 const wanted = createWanted({ scene, stations, hud, sfx: stationAudio })
-onKey('KeyE', () => wanted.read())
+// --- Inspection (Phase 6): papers, the question, hat, beard, baggage; Board / Refuse / Arrest ---
+const inspection = createInspection({ scene, camera, renderer, lighting, canvas: renderer.domElement, stations, passengers, wanted, hud, particles, quality, train })
+onKey('KeyE', () => (inspection.near ? inspection.start() : wanted.read()))
 const SM = STATION.music
 let stationMusic = false
 
@@ -276,6 +280,7 @@ renderer.setAnimationLoop(() => {
   tower.update(dt, night)
   passengers.update(dt)
   wanted.update()
+  inspection.update(dt)
   player.offSurface = player.riding || stations.groundAt(player.position.x, player.position.z) < player.position.y - 0.3 ? 'sand' : 'wood'
   hud.update(dt)
 
@@ -284,6 +289,7 @@ renderer.setAnimationLoop(() => {
   playerGroup.rotation.y = player.facing
 
   updateCamera(camera, dt)
+  inspection.afterCamera(dt) // the inspection close-up takes the view over
 
   // Streaming: track pieces and terrain around the train and the player.
   nearTimer -= dt
@@ -300,6 +306,7 @@ renderer.setAnimationLoop(() => {
   world.update(dt, camera)
   lighting.update(dt, playerGroup.position)
   night += ((lighting.isNight() ? 1 : 0) - night) * Math.min(1, dt / 2)
+  inspection.light(night) // after lighting.update: a lantern's worth of exposure on a night close-up
   train.setNight(night)
   cab.setNight(night)
   stations.setNight(night)
@@ -353,5 +360,5 @@ if (import.meta.env.DEV) {
     const pitch = -Math.atan2(b.y - eye, Math.hypot(b.x - a.x, b.z - a.z)) // + looks down
     inputState.look.dy += (pitch - getPitch()) / (CAMERA.lookSensitivity * getCameraSensitivity())
   }
-  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, sim: train.sim, engineSim: train.engineSim }
+  window.__game = { stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, engineSim: train.engineSim }
 }

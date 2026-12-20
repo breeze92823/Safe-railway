@@ -19,7 +19,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { AUDIO, BOILER, ENGINE, TRAIN } from '../config.js'
 import { inputState, isHeld, isLocked, onKey, onKeyUp } from '../input.js'
 import { paintSoftDot, toTexture } from '../textures.js'
-import { setLayer } from '../audio/music.js'
+import { request } from '../audio/music.js'
 import { vibrate } from '../audio/engineAudio.js'
 
 // The engine cab: moving controls on the backhead, riding inside the cab, and
@@ -418,7 +418,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
     vibrate(AUDIO.vibrate.warning)
   })
   engineSim.on('zone', (zone) => {
-    setLayer('tension', zone === 'red' || sim.burst)
+    request('tension', 'boiler', zone === 'red' || sim.burst)
   })
   let burstFx = 0
   engineSim.on('burst', () => {
@@ -427,11 +427,11 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
     hud.banner('BOILER BURST!', riding.inCab ? 'Hammer every leak within 20 seconds' : 'Get to the cab and patch it!', 'bad', 3)
     burstFx = 1.6
     needle.v += 3
-    setLayer('tension', true)
+    request('tension', 'boiler', true)
     if (riding.inCab && isLocked()) document.exitPointerLock?.() // the mouse is needed to hit the seams
   })
   engineSim.on('patched', (ok) => {
-    setLayer('tension', sim.zone === 'red')
+    request('tension', 'boiler', sim.zone === 'red')
     if (ok) hud.banner('Boiler patched', 'Build the fire back up', 'good', 2.4)
     else hud.banner('Patch failed', 'The fire was drawn: cold start', 'bad', 2.8)
   })

@@ -1,10 +1,11 @@
-import { Matrix4, Vector3 } from 'three'
-import { AUDIO, DISGUISE, OUTLAWS, PASSENGERS, STATION } from '../config.js'
+import { Euler, Matrix4, Vector3 } from 'three'
+import { AUDIO, DISGUISE, INSPECTION, OUTLAWS, PASSENGERS, STATION } from '../config.js'
 import { onRebase } from '../origin.js'
 import { player } from '../player.js'
 import { mulberry32 } from '../textures.js'
 import { createCrowd } from './crowd.js'
-import { makeOutlaw, shareTraits } from './character.js'
+import { makeOutlaw, makeSheriff, shareTraits } from './character.js'
+import { lineStops, makeDossier, makeLineStamp } from '../inspect/dossier.js'
 import { BONE, makeLook, partsFor } from './look.js'
 import { mulAffine, newBones, newPose, partMatrix, poseBones } from './rig.js'
 
@@ -38,6 +39,12 @@ const ROWS = 10
 const rowZ = (i) => -5.45 + i * 1.21
 const gapZ = (i) => rowZ(i) - 0.62 // standing room in front of bench row i
 const SEAT_X = 0.93
+const IN = INSPECTION
+const GOALS = ['present', 'hatLift', 'cuffed', 'struggle', 'drag', 'protest', 'cross', 'shake', 'nod', 'hold'] // pose channels eased toward p.goal
+const slipR = (() => {
+  const m = new Matrix4().makeRotationFromEuler(new Euler(0.32, 0, 0.34)).elements
+  return new Float32Array([m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]])
+})() // a tugged fake beard hangs off askew
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -108,8 +115,24 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       fadeFace: 0,
       fadeMid: 0,
       boarded: false,
+      // Inspection (Phase 6).
+      dossier: null,
+      script: null, // fn(p, dt) while state === 'script' (inspection, arrest)
+      goal: Object.fromEntries(GOALS.map((k) => [k, 0])), // pose channels ease toward these
+      ctlYaw: null, // head yaw override (rad, body relative), or null
+      ctlPitch: 0, // added to the head pitch
+      faceYaw: null, // body yaw while standing at the spot, or null (face the track)
+      focus: false, // always a full rig (under inspection, being arrested)
+      hiHead: false, // drawn by the inspection close-up's own head (its instance is hidden)
+      headM: new Float32Array(16), // head part matrix (render space) while hiHead
+      beardSlip: 0,
+      bagOff: 0, // 1: the bag is on the table
+      sheriff: false,
+      noYield: false,
+      free: false, // scripted off the platform (the arrest leaves by the end steps)
     })
   }
+  const slipPart = { type: 'box', bone: 0, x: 0, y: 0, z: 0, sx: 0, sy: 0, sz: 0, r: null, slot: 0 }
 
   const T = { x: 0, y: 0, z: 0, yaw: 0 }
   const tmpL = { u: 0, v: 0 }
@@ -148,12 +171,26 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     p.boarded = false
     p.speed = 0
     p.state = 'idle'
+    p.dossier = look.dossier ?? null
+    p.script = null
+    for (const k of GOALS) p.goal[k] = 0
+    p.ctlYaw = null
+    p.ctlPitch = 0
+    p.faceYaw = null
+    p.focus = false
+    p.hiHead = false
+    p.beardSlip = 0
+    p.bagOff = 0
+    p.sheriff = !!look.sheriff
+    p.noYield = false
+    p.free = false
     return p
   }
   function kill(p) {
     if (!p.alive) return
     if (p.seat) releaseSeat(p)
     leaveQueue(p)
+    leaveIQ(p)
     dropSpot(p)
     crowd.free(p.idx, p.parts)
     p.alive = false
@@ -201,6 +238,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       for (const l of STATION.lamps) if (Math.abs(u - l) < 1) ok = false
       if (u > SB.u0 - 0.5 && u < SB.u1 + 0.5 && Math.abs(v - STATION.porch.v) < 0.5) ok = false
       if (u < STP.u0 + 3.6 && v > 4) ok = false // milk cans
+      if (u > IN.table.u - 1.2 && u < IN.sheriff.u + 1) ok = false // the inspection post (table, spot, sheriff)
       if (ok) spots.push({ u, v, sit: false })
     }
   }
@@ -228,6 +266,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
   for (const u of STATION.lamps) obstacles.push(STATION.benchV + 0.35, u, 0.35)
   for (const u of STATION.benches) for (const du of [-0.7, 0, 0.7]) obstacles.push(STATION.benchV + 0.1, u + du, 0.42)
   obstacles.push(SB.v0 - 0.6, SB.u0 - 2, 0.9, SB.v0 - 0.5, SB.u1 + 2, 0.7, STP.v1 - 0.6, STP.u0 + 2.45, 0.6)
+  for (const du of [-0.3, 0.3]) obstacles.push(IN.table.v, IN.table.u + du, 0.4) // the inspection table
 
   // --- Spaces: root matrices and world positions ---
   function rootOf(p, out) {
@@ -315,8 +354,41 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     return out.set(3.95, 0, door.u + dir * (k - 2) * PG.queueGap)
   }
 
+  // --- The inspection queue: one line to the inspection spot (INSPECTION) ---
+  // Slot 0 is the spot itself; the next stands a step behind, the rest along the platform.
+  const iq = []
+  function joinIQ(p) {
+    if (!iq.includes(p)) iq.push(p)
+  }
+  function leaveIQ(p) {
+    const i = iq.indexOf(p)
+    if (i >= 0) iq.splice(i, 1)
+    p.noYield = false
+  }
+  function iqSlot(k, out) {
+    if (k === 0) return out.set(IN.spot.v, 0, IN.spot.u)
+    return out.set(IN.queue.v, 0, IN.spot.u - (k - 1) * IN.queue.gap)
+  }
+  // Approaching the spot from the line (behind the table): round the back of the table first.
+  const behindTable = (p) => p.z < IN.spot.u - 0.6 && Math.abs(p.x - IN.queue.v) > 0.3
+  // From the inspection spot into the station building: along the track side of the
+  // table (clear of the line behind it), then in at the door.
+  function toBuilding(p) {
+    return [2.6, p.z - 0.8, 2.6, SB.door + 2.2, SB.v0 - 0.4, SB.door, SB.v0 + 1.4, SB.door]
+  }
+  function toIQ(p) {
+    dropSpot(p)
+    joinIQ(p)
+    const k = iq.indexOf(p)
+    p.noYield = k === 0
+    iqSlot(k, w3)
+    if (k <= 1) go(p, [IN.queue.v, IN.spot.u - 0.4, w3.x, w3.z], 'iqueue')
+    else go(p, [IN.queue.v, w3.z, w3.x, w3.z], 'iqueue')
+  }
+
   // --- A stop ---
   const stop = { st: null, alighting: 0, boarding: 0, boarded: 0, told: false, timer: 0 }
+  const listeners = { leftBehind: [] }
 
   stations.onArrive((st) => {
     stop.st = st
@@ -337,10 +409,9 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
     // Then the waiting ones, each to a coach with a free seat.
     const doors = [doorInfo(2, -1, st), doorInfo(3, 1, st)]
-    const waiting = pool.filter((p) => p.alive && p.space === 'st' && p.st === st && (p.state === 'idle' || p.state === 'sitDown' || p.state === 'leftBehind' || (p.state === 'walk' && p.then === 'idle')))
-    // Nearest to a boarding door first, so the queues fill front to back.
-    const doorDist = (p) => Math.min(Math.abs(p.z - doors[0].u), Math.abs(p.z - doors[1].u))
-    waiting.sort((a, b) => doorDist(a) - doorDist(b))
+    const waiting = pool.filter((p) => p.alive && !p.sheriff && p.space === 'st' && p.st === st && (p.state === 'idle' || p.state === 'sitDown' || p.state === 'leftBehind' || (p.state === 'walk' && p.then === 'idle')))
+    // Nearest to the inspection spot first, so the line fills front to back.
+    waiting.sort((a, b) => Math.abs(a.z - IN.spot.u) - Math.abs(b.z - IN.spot.u))
     stop.boarding = 0
     let order = 0
     for (const p of waiting) {
@@ -361,10 +432,15 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
   stations.onDepart((st) => {
     for (const p of pool) {
       if (!p.alive) continue
-      if (p.space === 'st' && p.st === st && (p.state === 'boardSoon' || p.then === 'queue' || p.state === 'queue' || p.then === 'climbUp')) {
+      if (p.space === 'st' && p.st === st && (p.state === 'boardSoon' || p.then === 'queue' || p.state === 'queue' || p.then === 'climbUp' || p.state === 'iqueue' || p.then === 'iqueue' || p.state === 'atSpot')) {
         // Missed the train: wave it off, then wait for the next one.
+        const inspected = p.state !== 'iqueue' && p.then !== 'iqueue' && p.state !== 'atSpot' && p.state !== 'boardSoon'
         leaveQueue(p)
+        leaveIQ(p)
         releaseSeat(p)
+        p.faceYaw = null
+        p.then = ''
+        if (!inspected) for (const fn of listeners.leftBehind) fn(p)
         p.door = null
         p.state = 'leftBehind'
         p.t = 0
@@ -382,6 +458,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
     stop.st = null
     queues.clear()
+    iq.length = 0
   })
 
   stations.onPlace((st) => {
@@ -389,6 +466,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     spotUsed[st.id].fill(-1)
     populate(st)
   })
+
+  const lineStamp = makeLineStamp(rand) // the railway's stamp (inspect/notice.js shows it)
 
   // A station's crowd: its outlaws first (2-4, all but maybe one in disguise), then
   // honest travellers, some of whom share a trait or two with a poster.
@@ -402,6 +481,20 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
     const n = k + PG.waiting[0] + Math.floor(rand() * (PG.waiting[1] - PG.waiting[0] + 1)) // honest travellers on top of the outlaws
     st.outlaws = []
+    // The sheriff first (always there), by the inspection table.
+    st.sheriff = null
+    const sh = spawn(makeSheriff(rand))
+    if (sh) {
+      sh.space = 'st'
+      sh.st = st
+      sh.x = IN.sheriff.v
+      sh.z = IN.sheriff.u
+      sh.y = STP.top
+      sh.yaw = -Math.PI / 2 - 0.5
+      sh.state = 'guard'
+      st.sheriff = sh
+    }
+    const line = { stamp: lineStamp, stops: lineStops(st), here: st.name }
     // Outlaws spawn first, so a full pool never leaves a poster without its passenger;
     // where each one waits is random (freeSpot), so they are spread through the crowd.
     const looks = outlaws.slice()
@@ -409,6 +502,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       const c = makeLook(rand)
       looks.push(rand() < OUTLAWS.lookalike ? shareTraits(c, outlaws[Math.floor(rand() * k)], rand) : c)
     }
+    // Papers, answer, bag and nerves (may hand an outlaw a bag, so before dressing).
+    for (const look of looks) look.dossier = makeDossier(rand, look, line)
     for (const look of looks) {
       const p = spawn(look)
       if (!p) continue
@@ -536,8 +631,9 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     dz /= d
     let want = p.maxSpeed * Math.min(1, 0.35 + d * 1.2)
 
-    // Yield to the player: wait if they are in the way, step aside in a coach aisle.
-    const pl = playerIn(p)
+    // Yield to the player: wait if they are in the way, step aside in a coach aisle
+    // (not the one stepping up to the inspection spot: the inspector stands right there).
+    const pl = p.noYield || iq[0] === p ? null : playerIn(p)
     let yielding = false
     if (p.squeeze > 0) p.squeeze -= dt
     // Squeezing past (the player stood in the way too long): shoulders turned, no waiting.
@@ -635,7 +731,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     p.speed += (want - p.speed) * Math.min(1, dt * 6)
     p.x += (dx / dn) * p.speed * dt
     p.z += (dz / dn) * p.speed * dt
-    if (p.space === 'st') {
+    if (p.space === 'st' && !p.free) {
       p.x = clamp(p.x, STP.v0 + 0.3, SB.v0 + (Math.abs(p.z - SB.door) < 0.6 ? 2 : -0.15))
       p.z = clamp(p.z, STP.u0 + 0.3, STP.u1 - 0.3)
     }
@@ -667,6 +763,9 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
         break
       case 'queue':
         p.state = 'queue'
+        break
+      case 'iqueue':
+        p.state = 'iqueue'
         break
       case 'climbUp':
         startClimb(p, false)
@@ -818,6 +917,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
           if (then === 'exit') exitCoach(p)
           else if (then === 'reseat') beginSit(p, p.seat.side * SEAT_X, FL, rowZ(p.seat.row) + 0.06, Math.PI)
           else if (then === 'queue') toQueue(p)
+          else if (then === 'iqueue') toIQ(p)
           else p.state = 'idle'
         }
         break
@@ -832,9 +932,11 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
         break
       case 'boardSoon':
         p.delay -= dt
-        if (p.delay <= 0 && stations.stopped && (stop.alighting === 0 || stop.timer > 9)) {
-          if (p.pose.sit > 0.5) beginStand(p, p.x - 0.42, p.z, -Math.PI / 2, 'queue')
-          else toQueue(p)
+        // To the inspection line at once (it is away from the doors, so no need to wait for
+        // the passengers getting off).
+        if (p.delay <= 0 && stations.stopped) {
+          if (p.pose.sit > 0.5) beginStand(p, p.x - 0.42, p.z, -Math.PI / 2, 'iqueue')
+          else toIQ(p)
         }
         break
       case 'queue': {
@@ -861,6 +963,44 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
         }
         break
       }
+      case 'iqueue':
+      case 'atSpot': {
+        // In line for inspection: step up a slot as the line moves; the front one
+        // waits on the spot for the inspector (inspect/inspection.js takes over).
+        const k = iq.indexOf(p)
+        if (k < 0) {
+          p.state = 'idle'
+          break
+        }
+        iqSlot(k, w3)
+        p.noYield = k === 0
+        const d = Math.hypot(w3.x - p.x, w3.z - p.z)
+        if (d > 0.15) {
+          p.state = 'iqueue'
+          p.path.length = 0
+          if (k === 0 && behindTable(p)) p.path.push(IN.queue.v, IN.spot.u - 0.4)
+          else p.path.push(w3.x, w3.z)
+          p.pi = 0
+          walkStep(p, dt)
+        } else {
+          p.speed = 0
+          p.state = k === 0 ? 'atSpot' : 'iqueue'
+          const yaw = k === 0 && p.faceYaw !== null ? p.faceYaw : -Math.PI / 2
+          p.yaw += wrap(yaw - p.yaw) * Math.min(1, dt * 4)
+        }
+        break
+      }
+      case 'guard': {
+        // The sheriff: stands by the table, turned toward whoever is on the spot.
+        p.speed = 0
+        const front = iq[0]
+        const yaw = front && front.state === 'atSpot' ? Math.atan2(front.x - p.x, front.z - p.z) : -Math.PI / 2 - 0.5
+        p.yaw += wrap(yaw - p.yaw) * Math.min(1, dt * 2.5)
+        break
+      }
+      case 'script':
+        p.script?.(p, dt)
+        break
       case 'climb':
         climbTick(p, dt)
         break
@@ -881,6 +1021,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
 
   function toQueue(p) {
     dropSpot(p)
+    leaveIQ(p)
     joinQueue(p)
     const q = queues.get(p.door.key)
     slotOf(p.door, q.indexOf(p), w3)
@@ -902,7 +1043,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     pose.breath += dt * (1.6 + p.speed)
     pose.shift += dt * 0.55
     // Walk cycle from the distance covered.
-    const moving = p.speed > 0.05 && (p.state === 'walk' || p.state === 'queue')
+    const moving = p.speed > 0.05 && (p.state === 'walk' || p.state === 'queue' || p.state === 'iqueue' || p.state === 'script')
     pose.walk += ((moving ? Math.min(1, p.speed / 0.9) : 0) - pose.walk) * Math.min(1, dt * 7)
     const stride = 0.62 * p.look.scale
     const before = Math.floor(pose.phase / Math.PI)
@@ -943,7 +1084,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
     let goal = pose.walk > 0.5 ? 0 : p.lookGoal
     let pitch = 0
-    if (full && p.dist < PG.look.range) {
+    if (p.ctlYaw !== null) goal = p.ctlYaw
+    else if (full && p.dist < PG.look.range) {
       worldPos(p, 1.6 * p.look.scale, w3)
       const dx = cam.x - w3.x
       const dz = cam.z - w3.z
@@ -951,8 +1093,16 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       goal = clamp(wrap(Math.atan2(dx, dz) - bodyYaw), -PG.look.max, PG.look.max)
       pitch = clamp(-Math.atan2(cam.y - w3.y, Math.hypot(dx, dz)), -0.5, 0.4)
     }
+    pitch += p.ctlPitch
     pose.lookYaw += (goal - pose.lookYaw) * Math.min(1, dt * 4)
     pose.lookPitch += (pitch - pose.lookPitch) * Math.min(1, dt * 4)
+    // Inspection channels ease toward their goals (cuffs snap faster than a huff).
+    pose.tick += dt
+    const g = p.goal
+    for (let i = 0; i < GOALS.length; i++) {
+      const k = GOALS[i]
+      pose[k] += clamp(g[k] - pose[k], -dt * 4, dt * 4)
+    }
     // Blink.
     p.blinkT -= dt
     if (p.blinkT <= 0) {
@@ -987,6 +1137,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     for (const p of pool) {
       if (!p.alive) continue
       p.dist = worldPos(p, 1, w3).distanceTo(cam)
+      if (p.focus) continue // always a full rig (below)
       if (p.dist >= PG.lod.near) continue
       // Keep the `full` closest within range (hysteresis: a current full rig counts 1 m closer).
       const d = p.dist - (p.lod === 0 ? 1 : 0)
@@ -999,7 +1150,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
     for (const p of pool) {
       if (!p.alive) continue
-      const lod = nearest.includes(p) ? 0 : p.dist < PG.lod.mid ? 1 : 2
+      const lod = p.focus || nearest.includes(p) ? 0 : p.dist < PG.lod.mid ? 1 : 2
       if (lod !== p.lod) p.posed = false
       p.lod = lod
     }
@@ -1011,7 +1162,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     const pose = p.pose
     // Fades: the face over the near band (full rigs only, easing in and out when the
     // full set changes), hands and the rest over the mid band.
-    const faceGoal = p.lod === 0 ? 1 - smooth((p.dist - (PG.lod.near - PG.lod.band)) / PG.lod.band) : 0
+    const faceGoal = p.focus ? 1 : p.lod === 0 ? 1 - smooth((p.dist - (PG.lod.near - PG.lod.band)) / PG.lod.band) : 0
     p.fadeFace += clamp(faceGoal - p.fadeFace, -dt * 2.5, dt * 2.5)
     p.fadeMid = 1 - smooth((p.dist - (PG.lod.mid - PG.lod.band)) / PG.lod.band)
     rootOf(p, root)
@@ -1032,8 +1183,26 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       else if (part.tag === 'tooth') fade *= smooth((pose.talk - 0.15) / 0.3) // the gold glints only with the mouth open
       else if (part.tag === 'watch') fade *= pose.watch
       else if (part.tag === 'bag' || part.tag === 'cane') fade *= 1 - smooth((pose.sit - 0.35) / 0.35) // set down while sitting
+      if (part.tag === 'bag') fade *= (1 - p.bagOff) * (1 - pose.hatHand) // on the inspection table, or set down to hold the hat
+      if (part.tag === 'bag' || part.tag === 'cane') fade *= 1 - smooth(Math.max(pose.present, pose.cuffed) * 2) // set down: showing both hands, or cuffed
       const out = arr ?? crowd.arrays[part.type]
-      partMatrix(p.bones[part.bone], part, fade < 0.02 ? 0 : fade, sy, out, arr ? i * 16 : part.slot * 16)
+      let q = part
+      if (part.tag === 'beard' && p.beardSlip > 0) {
+        // A tugged fake beard: dropped, slewed and tipped off the chin.
+        const k = p.beardSlip
+        Object.assign(slipPart, part)
+        slipPart.y = part.y - 0.065 * k
+        slipPart.x = part.x + 0.03 * k
+        slipPart.z = part.z + 0.02 * k
+        slipPart.r = k > 0.3 ? slipR : part.r
+        q = slipPart
+      }
+      partMatrix(p.bones[part.bone], q, fade < 0.02 ? 0 : fade, sy, out, arr ? i * 16 : part.slot * 16)
+      if (part.type === 'head' && p.hiHead && !arr) {
+        // The close-up draws this head with its own sharp face: keep its matrix, hide the instance.
+        partMatrix(p.bones[part.bone], part, 1, 1, p.headM, 0)
+        out.fill(0, part.slot * 16, part.slot * 16 + 16)
+      }
     }
     p.posed = true
   }
@@ -1131,11 +1300,10 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
     if (stop.st && !stop.told && stop.boarded > 0) {
       let pending = false
-      for (const p of pool) if (p.alive && (p.state === 'boardSoon' || p.state === 'queue' || p.state === 'climb' || p.then === 'queue' || p.then === 'climbUp')) pending = true
+      for (const p of pool) if (p.alive && (p.state === 'boardSoon' || p.state === 'queue' || p.state === 'climb' || p.then === 'queue' || p.then === 'climbUp' || p.state === 'iqueue' || p.then === 'iqueue' || p.state === 'atSpot' || p.state === 'script')) pending = true
       if (!pending) {
         stop.told = true
         sfx.play('bell', stations.toRender(stop.st, SB.door, SB.v0 - 0.2, STP.top + 2.8, {}))
-        hud.banner('All aboard!', `${stop.boarded} boarded at ${stop.st.name}`, 'good', 2.6)
       }
     }
   }
@@ -1144,6 +1312,102 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     update,
     pool,
     crowd,
+    // --- Inspection (inspect/inspection.js, inspect/arrest.js) ---
+    lineStamp,
+    get iq() {
+      return iq
+    },
+    get stop() {
+      return stop
+    },
+    // The passenger standing on the inspection spot, or null.
+    get front() {
+      const p = iq[0]
+      return p && p.state === 'atSpot' ? p : null
+    },
+    onLeftBehind(fn) {
+      listeners.leftBehind.push(fn)
+    },
+    // Dossier for a passenger made without one (dev showcase).
+    ensureDossier(p) {
+      if (!p.dossier) p.dossier = makeDossier(rand, p.look, { stamp: lineStamp, stops: lineStops(p.st ?? stations.current), here: (p.st ?? stations.current).name })
+      return p.dossier
+    },
+    // Hand a passenger to a script (fn(p, dt) each frame). keep: they hold their place
+    // at the front of the line (the next one waits behind them).
+    script(p, fn, keep = false) {
+      if (!keep) leaveIQ(p)
+      p.script = fn
+      p.state = 'script'
+      p.speed = 0
+    },
+    dropFromLine(p) {
+      leaveIQ(p)
+    },
+    // Missed the train (the departure timer ran out): wave it off, wait for the next.
+    leftBehind(p) {
+      leaveIQ(p)
+      leaveQueue(p)
+      releaseSeat(p)
+      p.door = null
+      p.script = null
+      p.faceYaw = null
+      p.focus = false
+      p.state = 'leftBehind'
+      p.then = ''
+      p.t = 0
+      p.speed = 0
+      for (const fn of listeners.leftBehind) fn(p)
+    },
+    // Back to the line's front (an inspection left without a decision).
+    unscript(p) {
+      p.script = null
+      if (!iq.includes(p)) iq.unshift(p)
+      p.state = 'iqueue'
+    },
+    // Cleared to board: off to their coach's door (seat reserved on arrival).
+    board(p) {
+      leaveIQ(p)
+      p.script = null
+      p.faceYaw = null
+      p.focus = false
+      if (p.door && p.seat) {
+        // The step's place now (the coach may have crept since arrival).
+        p.door = doorInfo(p.door.ci, p.door.e, p.st) ?? p.door
+        toQueue(p)
+      } else go(p, toBuilding(p), 'gone')
+    },
+    // Walk into the station building and away (refused: a huff; out of the game for now).
+    leave(p) {
+      leaveIQ(p)
+      leaveQueue(p)
+      releaseSeat(p)
+      p.door = null
+      p.script = null
+      p.faceYaw = null
+      p.focus = false
+      go(p, toBuilding(p), 'gone')
+    },
+    remove(p) {
+      kill(p)
+    },
+    // Walking helpers for scripts: set a path (station space x = v, z = u), step it.
+    setPath(p, pts) {
+      p.path.length = 0
+      for (let i = 0; i < pts.length; i += 2) p.path.push(pts[i], pts[i + 1])
+      p.pi = 0
+      p.stuck = 0
+      p.best = 1e9
+    },
+    step: (p, dt) => walkStep(p, dt),
+    worldPos: (p, y, out) => worldPos(p, y, out),
+    // A bone's world position (render space), offset (x, y, z) in the bone's frame.
+    bonePos(p, bone, x, y, z, out) {
+      out.set(x, y, z).applyMatrix4(p.bones[bone])
+      if (p.space === 'car') out.applyMatrix4(train.cars[p.ci].body.matrixWorld)
+      return out
+    },
+    releaseSeat,
     get count() {
       return pool.filter((p) => p.alive).length
     },
@@ -1191,6 +1455,24 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
         p.state = 'idle'
       })
       return kinds.map((k, i) => `${k} u=${(-42 + i * 2.2).toFixed(1)}`)
+    },
+    // Dev: put an outlaw of this disguise kind ('plain', 'beard', ...; 'honest' for anyone)
+    // on the inspection spot, at the front of the line.
+    devQueue(kind = 'honest') {
+      const st = stations.current
+      const look = kind === 'honest' ? makeLook(rand) : makeOutlaw(rand, kind)
+      look.dossier = makeDossier(rand, look, { stamp: lineStamp, stops: lineStops(st), here: st.name })
+      const p = spawn(look)
+      if (!p) return null
+      p.space = 'st'
+      p.st = st
+      p.x = IN.spot.v
+      p.z = IN.spot.u
+      p.y = STP.top
+      p.yaw = -Math.PI / 2
+      iq.unshift(p)
+      p.state = 'iqueue'
+      return look.dossier
     },
     // Dev: walk a station passenger (pool index) du m along the platform and back to idle.
     walk(i, du) {

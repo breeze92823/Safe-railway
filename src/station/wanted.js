@@ -164,6 +164,26 @@ function paintBoard(canvas, posters, n) {
   }
 }
 
+// A caught outlaw's poster: a red CAUGHT stamp across it (Phase 6).
+function paintCaught(canvas) {
+  const g = canvas.getContext('2d')
+  g.save()
+  g.translate(canvas.width / 2, canvas.height * 0.42)
+  g.rotate(-0.32)
+  g.globalAlpha = 0.85
+  g.strokeStyle = W.colors.red
+  g.fillStyle = W.colors.red
+  g.lineWidth = canvas.width * 0.018
+  const w = canvas.width * 0.78
+  const h = canvas.width * 0.24
+  g.strokeRect(-w / 2, -h / 2, w, h)
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  fit(g, 'CAUGHT', 900, h * 0.72, w * 0.86)
+  g.fillText('CAUGHT', 0, h * 0.04)
+  g.restore()
+}
+
 export function createWanted({ scene, stations, hud, sfx }) {
   const geometry = new PlaneGeometry(W.width, W.height)
   const boards = stations.pool.map(() => {
@@ -200,7 +220,10 @@ export function createWanted({ scene, stations, hud, sfx }) {
 
   function paint(b) {
     const n = Math.min(MAX, b.outlaws.length)
-    for (let i = 0; i < n; i++) paintPoster(b.posters[i], b.outlaws[i])
+    for (let i = 0; i < n; i++) {
+      paintPoster(b.posters[i], b.outlaws[i])
+      if (b.outlaws[i].caught) paintCaught(b.posters[i])
+    }
     paintBoard(b.canvas, b.posters, n)
     b.tex.needsUpdate = true
   }
@@ -351,6 +374,11 @@ export function createWanted({ scene, stations, hud, sfx }) {
     },
     get near() {
       return !!near
+    },
+    // An outlaw was caught: stamp their poster (and the board) CAUGHT.
+    markCaught(look) {
+      look.caught = true
+      for (const b of boards) if (b.outlaws.includes(look)) paint(b)
     },
     // Dev: the poster canvases of the current station.
     posters: () => boards[stations.current.id].posters.slice(0, shown() || boards[stations.current.id].outlaws.length),

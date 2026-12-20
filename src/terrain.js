@@ -111,17 +111,20 @@ function dunesFactor(x, z) {
 const EG = G + 2 // grid with a one-cell border for seamless normals
 const extH = new Float32Array(EG * EG)
 const extF = new Float32Array(EG * EG)
-const sharedIndex = (() => {
-  const idx = new Uint16Array(S * S * 6)
+// Index buffers shared by every chunk: full detail, and every 2nd / 4th vertex for far
+// chunks (LOD: same vertices, fewer triangles; switched by distance in update()).
+function gridIndex(step) {
+  const n = S / step
+  const idx = new Uint16Array(n * n * 6)
   let i = 0
-  for (let z = 0; z < S; z++) {
-    for (let x = 0; x < S; x++) {
+  for (let z = 0; z < S; z += step) {
+    for (let x = 0; x < S; x += step) {
       const a = z * G + x
-      const b = a + 1
-      const c = a + G
-      const d = c + 1
+      const b = a + step
+      const c = a + G * step
+      const d = c + step
       // Alternate the diagonal so dunes don't streak one way.
-      if ((x + z) & 1) {
+      if (((x + z) / step) & 1) {
         idx[i++] = a; idx[i++] = c; idx[i++] = b
         idx[i++] = b; idx[i++] = c; idx[i++] = d
       } else {
@@ -131,7 +134,9 @@ const sharedIndex = (() => {
     }
   }
   return new BufferAttribute(idx, 1)
-})()
+}
+const LOD_INDEX = [gridIndex(1), gridIndex(2), gridIndex(4)]
+const sharedIndex = LOD_INDEX[0]
 
 const COL = Object.fromEntries(Object.entries(TERRAIN.colors).map(([k, v]) => [k, new Color(v)]))
 const cTmp = new Color()
@@ -575,6 +580,12 @@ export function createTerrain(scene) {
         const close = Math.abs(chunk.cx - pcx) <= R && Math.abs(chunk.cz - pcz) <= R
         if (close) addColliders(chunk)
         else dropColliders(chunk)
+        // Detail by distance from the player (the camera) to the chunk's nearest edge.
+        const dx = Math.max(0, Math.abs(px - (chunk.cx + 0.5) * SIZE) - SIZE / 2)
+        const dz = Math.max(0, Math.abs(pz - (chunk.cz + 0.5) * SIZE) - SIZE / 2)
+        const d = Math.hypot(dx, dz)
+        const lod = d < TERRAIN.lod[0] ? 0 : d < TERRAIN.lod[1] ? 1 : 2
+        if (chunk.geometry.index !== LOD_INDEX[lod]) chunk.geometry.setIndex(LOD_INDEX[lod])
       }
       for (let cz = pcz - R; cz <= pcz + R; cz++) {
         for (let cx = pcx - R; cx <= pcx + R; cx++) {

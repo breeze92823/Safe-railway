@@ -396,5 +396,29 @@ export function shareTraits(c, outlaw, rand) {
   return finish(c)
 }
 
+// The station's sheriff (Phase 6): tall, a dark duster, a cowboy hat, a moustache and the star.
+export function makeSheriff(rand) {
+  const c = makeCharacter(rand, { female: false, old: false })
+  c.items = {}
+  c.scale = PASSENGERS.height[1]
+  c.build = 1.12
+  c.coat = '#3a2c22'
+  c.trousers = '#2e2620'
+  c.hat = 'cowboy'
+  c.hatColor = '#3a2a1e'
+  c.tails = true
+  c.bag = 'none'
+  c.watch = false
+  c.badge = true
+  c.face.facial = 'moustache'
+  c.face.scar = null
+  c.face.tattoo = null
+  c.face.goldTooth = false
+  c.face.missingFinger = null
+  c.face.limp = null
+  c.sheriff = true
+  return finish(c)
+}
+
 // Honest passenger look for the station (optionally sharing traits with one outlaw).
 export const describe = (c) => (c.outlaw ? `${c.outlaw.name} (${c.outlaw.kind})` : 'honest')

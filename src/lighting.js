@@ -17,7 +17,7 @@ import {
   SphereGeometry,
   Vector3,
 } from 'three'
-import { FOG, LIGHT, TIME_OF_DAY } from './config.js'
+import { FOG, LIGHT, LIGHT_FILL, TIME_OF_DAY } from './config.js'
 import { mulberry32 } from './textures.js'
 
 // All scene lighting, blended between two moods (TIME_OF_DAY.day / .night):
@@ -149,6 +149,18 @@ export function createLighting(scene, renderer, preset) {
   const lerp = (a, b, t) => a + (b - a) * t
   const mix = (key, out) => out.set(D[key]).lerp(c.set(N[key]), night)
 
+  // A warm fill (0..1) over the hemisphere and environment light: the inspector's lantern on a
+  // night close-up (inspect/). No new light, so no shader recompiles.
+  let fill = 0
+  const warm = new Color('#ffcf8a')
+  function applyFill() {
+    if (fill <= 0) return
+    hemi.intensity = lerp(D.hemiIntensity, N.hemiIntensity, night) * (1 + fill * LIGHT_FILL.hemi)
+    hemi.color.lerp(warm, fill * 0.6)
+    hemi.groundColor.lerp(warm, fill * 0.45)
+    scene.environmentIntensity = lerp(D.envIntensity, N.envIntensity, night) * (1 + fill * LIGHT_FILL.env)
+  }
+
   function apply() {
     const t = night
     mix('zenith', skyMaterial.uniforms.top.value)
@@ -161,6 +173,7 @@ export function createLighting(scene, renderer, preset) {
     sun.intensity = lerp(D.sunIntensity, N.sunIntensity, t)
     hemi.intensity = lerp(D.hemiIntensity, N.hemiIntensity, t)
     scene.environmentIntensity = lerp(D.envIntensity, N.envIntensity, t)
+    applyFill()
     renderer.toneMappingExposure = lerp(D.exposure, N.exposure, t)
     stars.material.opacity = lerp(D.stars, N.stars, t)
     // Sun and moon are different directions: slerp-ish via normalised lerp of the two.
@@ -189,6 +202,19 @@ export function createLighting(scene, renderer, preset) {
       N = sky.night
       apply()
       bakeEnvironment(night)
+    },
+    setFill(k) {
+      if (Math.abs(k - fill) < 0.002) return
+      const was = fill
+      fill = k
+      if (was > 0) {
+        // Back to the plain sky light, then the new amount on top.
+        const f = fill
+        fill = 0
+        apply()
+        fill = f
+      }
+      applyFill()
     },
     toggleDayNight() {
       target = target === 1 ? 0 : 1

@@ -13,6 +13,7 @@ export const inputState = {
   duck: false, // touch DUCK toggle (the C key is read with isHeld)
   lookHold: false, // true while the mouse drags a cab lever: mouse movement goes to the lever, not the camera
   drag: { dx: 0, dy: 0 }, // pointer-lock movement while lookHold (consumed by the cab)
+  noLock: false, // a view that needs the cursor is open (inspection): clicks never grab it
 }
 
 // One wheel notch per WheelEvent.deltaMode (pixels, lines, pages), so a trackpad
@@ -102,8 +103,8 @@ export function install(showMenu, canvasEl) {
   })
   window.addEventListener('pointerdown', (e) => {
     const onWorld = e.target === canvas
-    if (e.button === 2 && !isLocked()) orbiting = true
-    if (e.button === 0 && onWorld && e.pointerType === 'mouse') {
+    if (e.button === 2 && !isLocked() && !inputState.noLock) orbiting = true
+    if (e.button === 0 && onWorld && e.pointerType === 'mouse' && !inputState.noLock) {
       // A click on the world takes the cursor (Esc gives it back; never on touch: there is no
       // cursor), also mid-race, where the click is a boost tap too. Until the lock lands (or where
       // it is refused) the drag turns the camera instead.

@@ -84,6 +84,11 @@ export function partsFor(look) {
     add('box', 'spine', 0, 0.5, 0.115, 0.3, 0.1, 0.04, look.shirt, 1) // collar
     add('cone', 'hips', 0, -0.37, 0, 0.74 * b, 0.84, 0.62, look.dress)
   }
+  if (look.badge) {
+    add('ball', 'spine', 0.11 * b, 0.42, 0.135, 0.075, 0.075, 0.025, K.gold, 0, 'badge') // the sheriff's star
+    add('box', 'spine', 0.11 * b, 0.42, 0.14, 0.03, 0.09, 0.02, K.gold, 1, 'badge', rot(0, 0, 0.6))
+    add('box', 'spine', 0.11 * b, 0.42, 0.14, 0.03, 0.09, 0.02, K.gold, 1, 'badge', rot(0, 0, -0.6))
+  }
   if (look.tails) {
     add('box', 'tailL', 0, -0.21, 0, 0.17 * b, 0.44, 0.04, look.coat, 1)
     add('box', 'tailR', 0, -0.21, 0, 0.17 * b, 0.44, 0.04, look.coat, 1)

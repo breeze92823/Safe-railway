@@ -1,4 +1,4 @@
-import { STATION, WANTED } from '../config.js'
+import { INSPECTION, STATION, WANTED } from '../config.js'
 import { mulberry32 } from '../textures.js'
 import { Kit } from './kit.js'
 
@@ -167,6 +167,27 @@ export function buildStation(towerU) {
     span(kit, W.u - hw, W.u + hw, W.v - 0.03, W.v + 0.04, y0, y1, C.roofDark) // backing
     span(kit, W.u - hw - 0.1, W.u + hw + 0.1, W.v - 0.2, W.v + 0.06, y1 + 0.02, y1 + 0.1, C.roof) // little roof
     span(kit, W.u - hw, W.u + hw, W.v - 0.09, W.v - 0.02, y0 - 0.06, y0, C.trim) // ledge
+  }
+
+  // --- Inspection post (Phase 6): the baggage table beside the spot, and the railway
+  // notice (the line's stamp and next stops; its face is drawn by inspect/notice.js) ---
+  {
+    const t = INSPECTION.table
+    const y = top + t.h
+    span(kit, t.u - t.w / 2, t.u + t.w / 2, t.v - t.d / 2, t.v + t.d / 2, y - 0.05, y, C.bench)
+    span(kit, t.u - t.w / 2 + 0.04, t.u + t.w / 2 - 0.04, t.v - t.d / 2 + 0.04, t.v + t.d / 2 - 0.04, y - 0.13, y - 0.05, C.plankDark) // apron
+    for (const su of [-1, 1]) for (const sv of [-1, 1]) span(kit, t.u + su * (t.w / 2 - 0.07) - 0.035, t.u + su * (t.w / 2 - 0.07) + 0.035, t.v + sv * (t.d / 2 - 0.06) - 0.035, t.v + sv * (t.d / 2 - 0.06) + 0.035, top, y - 0.05, C.plankDark)
+    solid(t.u - t.w / 2, t.u + t.w / 2, t.v - t.d / 2, t.v + t.d / 2, top, y)
+    const N = INSPECTION.notice
+    const hw = N.width / 2 + 0.1
+    const y0 = top + N.y - 0.08
+    const y1 = top + N.y + N.height + 0.1
+    for (const s of [-1, 1]) {
+      span(kit, N.u + s * hw - 0.06, N.u + s * hw + 0.06, N.v - 0.06, N.v + 0.06, top - 0.1, y1 + 0.2, C.leg)
+      solid(N.u + s * hw - 0.08, N.u + s * hw + 0.08, N.v - 0.08, N.v + 0.08, top, y1 + 0.2)
+    }
+    span(kit, N.u - hw, N.u + hw, N.v - 0.03, N.v + 0.04, y0, y1, C.roofDark)
+    span(kit, N.u - hw - 0.08, N.u + hw + 0.08, N.v - 0.18, N.v + 0.06, y1 + 0.02, y1 + 0.09, C.roof)
   }
 
   // --- The board at the head of the platform, facing the arriving train ---

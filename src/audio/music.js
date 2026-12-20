@@ -9,7 +9,8 @@ import { bowed, harmonica, pluck, strum } from './synth.js'
 //
 // Phase 4 adds the station layer (fingerpicked guitar and harmonica), which takes
 // over from the travel layer while the train pulls in, waits and pulls out.
-// Phase 2 adds the tension layer (low strings) while boiler pressure is in the red.
+// Phase 2 adds the tension layer (low strings) while boiler pressure is in the red;
+// Phase 6 also holds it on while a suspect is being inspected (request()).
 // Phase 1 has the calm travel layer: boom-chick rhythm guitar (bass on 1 and 3,
 // strums on 2 and 4 with an upstroke), and a picked arpeggio over the second
 // half of the progression. Its tempo follows the train's speed. Later phases add
@@ -100,6 +101,17 @@ export function setLayer(name, on) {
   pending.set(name, on)
 }
 const pending = new Map()
+
+// A layer several things may want at once (the tension strings: boiler in the red,
+// a suspect under inspection): on while any source asks for it.
+const requests = new Map() // layer -> Set of sources
+export function request(name, source, on) {
+  if (!requests.has(name)) requests.set(name, new Set())
+  const set = requests.get(name)
+  if (on) set.add(source)
+  else set.delete(source)
+  setLayer(name, set.size > 0)
+}
 
 // Tempo follows the train: 0..speedForMax m/s -> bpm.min..max.
 export function setSpeed(speed) {

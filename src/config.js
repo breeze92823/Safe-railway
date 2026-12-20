@@ -63,6 +63,7 @@ export const TERRAIN = {
   seed: 77,
   chunkSize: 192, // m per square chunk
   segments: 32, // grid cells per chunk side (6 m)
+  lod: [110, 300], // m from the player to a chunk's edge: full grid inside, half beyond, quarter past the second
   dunes: [
     // heights in m: broad swells, then dunes, then ripples
     { scale: 520, amp: 9 },
@@ -360,6 +361,63 @@ export const WANTED = {
   colors: { board: '#5a3c26', boardDark: '#3e2818', paper: '#ecdcb2', paperEdge: '#c9b07a', ink: '#2a1c10', pencil: 'rgba(52, 38, 26, 0.85)', red: '#8a2216' },
 }
 
+// --- Inspection (inspect/) ---------------------------------------------------------------
+// One inspection post per station (station space, see STATION): the passenger steps
+// up to `spot` facing the track, the inspector stands on the track side of them, the
+// table is beside them and the sheriff waits by it. The queue forms behind the spot.
+// Prices and rewards (Phase 9) are always Wins/money, never premium currency.
+export const INSPECTION = {
+  spot: { u: -15.6, v: 3.15 }, // where the passenger under inspection stands
+  queue: { v: 4.05, gap: 0.8 }, // slots behind the spot: first one step back, then along -u
+  reach: 2.6, // m from the spot the inspector can start an inspection
+  table: { u: -17.25, v: 3.3, w: 1.1, d: 0.62, h: 0.82 },
+  sheriff: { u: -14.0, v: 3.7 },
+  notice: { u: -6.7, v: 5.0, width: 1.3, height: 1.15, y: 1.05, texture: { w: 512, h: 456 } }, // the railway notice (stamp + next stops)
+  timer: { base: 60, per: 6, max: 120, warn: 10 }, // s: departure timer = base + per x passenger, capped
+  stops: 4, // next stops listed on the notice
+  // Honest travellers' names (outlaws travel under these too) and home towns on their ID.
+  names: {
+    first: ['William', 'Thomas', 'Henry', 'George', 'Samuel', 'Walter', 'Arthur', 'Frank', 'Edward', 'Albert', 'Charles', 'Josiah', 'Lyman', 'Ezra', 'Abner', 'Isaac'],
+    firstF: ['Mary', 'Martha', 'Clara', 'Ada', 'Lucy', 'Harriet', 'Ida', 'Nellie', 'Cora', 'Florence', 'Edith', 'Lottie'],
+    last: ['Hart', 'Whitaker', 'Morrow', 'Lindqvist', 'Ashby', 'Pruitt', 'Gaines', 'Holloway', 'Fenwick', 'Tate', 'Merriweather', 'Coburn', 'Dalton', 'Ellery', 'Brandt', 'Sutter'],
+  },
+  homes: ['Saint Agnes', 'Briar Creek', 'Fort Dunmore', 'Marlow', 'New Hope', 'Pine Ridge', 'Cedar Hollow', 'Bramble Ford'],
+  offLine: ['Silver Falls', 'Bitter Springs', 'Eagle Pass', 'Hangman Bluff', 'Cold Water', 'Painted Rock', 'Buzzard Roost', 'Frenchman Flat'],
+  // The railway's stamp is one of each; a forged stamp gets one of them wrong.
+  stamp: {
+    colors: [['#a8281e', 'red'], ['#24489a', 'blue'], ['#2a7034', 'green'], ['#6a2a78', 'purple']],
+    emblems: ['locomotive', 'star', 'horseshoe', 'cactus'],
+    borders: ['circle', 'double', 'octagon'],
+  },
+  // Outlaw evidence beyond the disguise tell (each rolled on its own).
+  outlaw: { forged: 0.4, realName: 0.1, badAnswer: 0.4, bagFlag: 0.55, bag: 0.55, maxExtra: 2, nerves: [0.55, 1] },
+  // Honest passengers: harmless oddities on the papers, jittery nerves, a lawful pistol.
+  honest: { oddity: 0.4, jittery: 0.15, nerves: [0, 0.35], pistol: 0.18 },
+  camera: {
+    ease: 0.35, // s into and out of the close-up
+    fov: 34, // degrees (vertical; portrait widens to keep the width)
+    frame: { face: [0.66, 0.56], hands: [0.46, 0.56], boots: [0.7, 0.7], bag: [0.8, 0.75] }, // m of subject that must fit: [height, width]
+    lift: { face: 0.0, hands: 0.3, boots: 0.55, bag: 0.95 }, // camera height above the subject (m, scaled by distance)
+    drag: 0.28, // rad of free look around the subject
+    nightBoost: 0.5, // extra exposure on a night close-up (x 1 + this), with LIGHT_FILL: the inspector's lantern
+  },
+  hiFace: 512, // px of the inspected passenger's own face texture
+  arrestConfirm: 2, // s: Arrest needs a second tap within this
+  nerves: { glance: [2.5, 5], glanceFor: 0.7, avert: 0.35, sweat: 0.62, sweatEvery: [0.6, 1.4] },
+  report: { seconds: 14 }, // the station report card closes itself after this
+}
+
+// The arrest: cuffs, a short struggle, then the sheriff drags them off into the station.
+export const ARREST = {
+  approach: 0.7, // s for the sheriff to step in
+  cuff: 0.9, // s pulling the wrists behind and cuffing
+  struggle: 1.3, // s of struggle
+  dragSpeed: 1.05, // m/s
+  // Station (v, u) points: along the open platform to its head end, down the steps, away.
+  route: [3.4, -13.2, 3.7, -9.6, 3.7, -4.2, 3.6, -1.6, 5.5, 3.5, 9, 9],
+  cuffColor: '#b8bcc0',
+}
+
 // --- Walking on the moving train (train/riding.js, train/deck.js) ------------------
 // The rider lives in the frame of the car under their feet (car space), so the
 // train's motion never makes them slide or jitter; jumps hand over between cars.
@@ -462,6 +520,17 @@ export const AUDIO = {
     splash: { max: 2, cooldown: 0.18, gain: 0.45, pitch: 0.12 },
     seat: { max: 1, cooldown: 0.35, gain: 0.35, pitch: 0.1 },
     paper: { max: 1, cooldown: 0.12, gain: 0.5, pitch: 0.08, bus: 'interface' }, // Wanted posters open, close, turn
+    // Inspection (inspect/, audio/inspectAudio.js). Voice lines duck the music (priority 1).
+    cuffs: { max: 1, cooldown: 0.25, gain: 0.8, pitch: 0.06 },
+    clasp: { max: 1, cooldown: 0.2, gain: 0.7, pitch: 0.07 },
+    rummage: { max: 1, cooldown: 0.2, gain: 0.45, pitch: 0.12 },
+    rip: { max: 1, cooldown: 0.4, gain: 0.7, pitch: 0.08 },
+    whoosh: { max: 1, cooldown: 0.25, gain: 0.45, pitch: 0.1 },
+    stamp: { max: 1, cooldown: 0.25, gain: 0.85, pitch: 0.05, bus: 'interface' },
+    tick: { max: 1, cooldown: 0.5, gain: 0.35, pitch: 0.02, bus: 'interface' },
+    scuffle: { max: 2, cooldown: 0.12, gain: 0.55, pitch: 0.12 },
+    voice: { max: 1, cooldown: 0.15, gain: 0.7, pitch: 0.06, bus: 'voice', priority: 1 }, // answers: syllable babble
+    grunt: { max: 2, cooldown: 0.18, gain: 0.75, pitch: 0.08, bus: 'voice', priority: 1 }, // struggle, protest, ow, huff
   },
   // Cab loops (gain 0 when idle): positioned at the engine.
   loops: { whistle: 0.75, safety: 0.55, squeal: 0.4, hiss: 0.35, roar: 0.45 },
@@ -525,6 +594,8 @@ export const PLAYER_DIMS = { radius: 0.75, height: 1.8 } // capsule the characte
 
 // --- Look ------------------------------------------------------------------
 export const RENDER = { exposure: 1.0 }
+// The inspector's lantern (lighting.setFill, Phase 6): night close-ups get this much more hemisphere / environment light.
+export const LIGHT_FILL = { hemi: 5, env: 3 }
 export const FOG = { near: 140, far: 640 } // far follows the preset's view distance
 // The two lighting moods lighting.js blends between (key N toggles).
 export const TIME_OF_DAY = {
