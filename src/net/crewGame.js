@@ -95,14 +95,14 @@ export function wireCrew({ inspection = null, events = null, bossWorld = null, n
   gun.aim.onFire((weapon) => net.connected && net.cmd({ c: 'fire', gun: weapon }))
   // The room is gone or full (an old invite, a bad code): say so, then go back to a solo train.
   net.on('failed', (err) => {
-    const why = String(err?.message || err || '').slice(0, 60)
-    hud.banner('Could not join that crew', why ? `${why}: back to your own train` : 'It may be full or finished: back to your own train', 'bad', 4)
+    const why = String(err?.message || err || '').slice(0, 140)
+    hud.banner('Could not join that crew', why ? `${why}: back to your own train` : 'It may be full or finished: back to your own train', 'bad', 12)
     setTimeout(() => {
       const u = new URL(location.href)
       u.searchParams.delete('crew')
       u.searchParams.delete('roomId')
       location.replace(u.toString())
-    }, 3500)
+    }, 12000)
   })
 
   function onEvent(ev) {

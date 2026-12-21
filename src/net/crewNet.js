@@ -100,8 +100,11 @@ export function createCrewNet({ endpoint, auth, name = '', route = 0, roomId = '
             room = join && join !== 'new' ? await client.joinById(join, opts) : await client.create('crew', opts)
           } catch (e) {
             room = null
+            // The FIRST error is the real one: a failed join empties and deletes the room, so every retry after it says "room not found".
+            failed.push(`${t.tag || 'server'}${k ? ' (retry)' : ''}: ${e?.message || e}${e?.code ? ` [${e.code}]` : ''}`)
+            console.warn('[crew] join attempt failed', t.tag, t.endpoint, e)
+            if (/not found|full|locked/i.test(String(e?.message)) && k === 0) break // retrying cannot help
             if (k === 0) await new Promise((r) => setTimeout(r, 1200))
-            else failed.push(`${t.tag || 'server'}: ${e?.message || e}`)
           }
         }
         if (room) break
