@@ -1,4 +1,4 @@
-import { ATTACKS, BOSS, BOILER, CANYON, CREW_SIZE, RUNMODS, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, WEAPONS, levelStat } from '../config.js'
+import { ATTACKS, BOSS, BOILER, CANYON, CREW_SIZE, RUNMODS, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, WATER, WEAPONS, levelStat } from '../config.js'
 import { createEngineSim } from '../train/engine.js'
 import { createEconomy } from '../run/economy.js'
 import { routeById, tenderShovels } from '../routes.js'
@@ -284,8 +284,10 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   }
 
   // --- The tick ---
+  let waterUntil = -1 // the water tower is running into the tender until this time (renewed by 'water' commands)
   function step(dt) {
     t += dt
+    if (t < waterUntil && sim.tank < 1) sim.tank = Math.min(1, sim.tank + WATER.fillRate * dt)
     // An empty cab holds (BOILER.hold): nobody connected is in the engine car.
     let cab = false
     for (let i = 0; i < seatsMax; i++) if (connected[i] && carOf[i] === 0) cab = true
@@ -417,6 +419,12 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
         if (sim.valveOpen !== (m.on === true)) emit('valve', { seat, on: m.on === true })
         sim.valveOpen = m.on === true
         return touch(), true
+      case 'water': {
+        // The spout is in the hatch (the client aimed it): the room fills the tender while the train stands.
+        if (Math.abs(train.speed) > 2) return false
+        waterUntil = t + 0.4
+        return touch(), true
+      }
       case 'whistle':
         sim.whistle = m.on === true
         if (m.on === true) {

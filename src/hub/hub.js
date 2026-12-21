@@ -1,3 +1,4 @@
+import { waitForAll, showLoading } from '../loadingScreen.js' // first import: loading screen up before the hub builds
 import { ACESFilmicToneMapping, PerspectiveCamera, SRGBColorSpace, Vector3, WebGLRenderer, Scene, PCFSoftShadowMap } from 'three'
 import { COARSE_POINTER, ECONOMY, SAVE } from '../config.js'
 import * as bloxity from '../bloxity.js'
@@ -46,6 +47,8 @@ addEventListener('resize', resize)
 resize()
 
 const net = createHubNet()
+const loadGate = waitForAll(['town', 'connect', 'fonts'], { label: (n) => ({ town: 'Building Junction Town...', connect: 'Connecting...', fonts: 'Loading fonts...' })[n] })
+document.fonts?.ready.then(() => loadGate.ready('fonts'), () => loadGate.ready('fonts'))
 const FALLBACK_LAYOUT = { bounds: { x: 44, zMin: -27, zMax: 30 }, spawn: { x: 0, z: 12, yaw: Math.PI }, platforms: [-30, -10, 10, 30].map((x) => ({ x, z: -16, hx: 5, hz: 4 })) }
 const world = createHubWorld({ scene, layout: FALLBACK_LAYOUT, quality, renderer })
 const avatars = createHubAvatars({ scene, maxFull: quality === 'low' ? 7 : COARSE_POINTER ? 10 : 16 })
@@ -295,7 +298,7 @@ async function handOff(m) {
   }
   if (!extra.has('crew')) extra.set('play', '1')
   url = `./index.html?${extra}`
-  setTimeout(() => (location.href = url), 1400)
+  setTimeout(() => (showLoading('Loading your run...'), (location.href = url)), 1400)
 }
 
 let actx = null
@@ -328,6 +331,7 @@ let last = performance.now()
 let sendAt = 0
 let t = 0
 let first = true
+let framesDrawn = 0
 net.connect()
 let slowMs = 16
 let tuneAt = 0
@@ -374,6 +378,8 @@ function frame(nowMs) {
     net.sendMove(me.x, me.z, ((me.yaw % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2), me.speed, 1)
   }
   renderer.render(scene, camera)
+  if (net.connected) loadGate.ready('connect')
+  if (!first && ++framesDrawn > 6) loadGate.ready('town')
   if (first) {
     first = false
     bloxity.notifyFirstFrame()

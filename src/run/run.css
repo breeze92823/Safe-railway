@@ -154,7 +154,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: max(env(safe-area-inset-top, 0px), 8px) max(env(safe-area-inset-right, 0px), 8px) max(env(safe-area-inset-bottom, 0px), 8px) max(env(safe-area-inset-left, 0px), 8px);
+  padding: max(env(safe-area-inset-top, 0px), 8px) max(env(safe-area-inset-right, 0px), 8px) max(env(safe-area-inset-bottom, 0px), min(14vh, 125px)) max(env(safe-area-inset-left, 0px), 8px); /* room for Boxity's bottom banner ad */
   background: radial-gradient(ellipse at center, rgba(30, 18, 10, 0.78), rgba(8, 5, 3, 0.94));
   font-family: 'Fredoka', system-ui, sans-serif;
   color: #fff6e6;

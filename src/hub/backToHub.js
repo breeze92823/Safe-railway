@@ -2,6 +2,7 @@
 // first tap asks, so a run is never left by accident. Self-contained: no game state is read.
 // Styled by .hub-back in hud.css: bottom-right with a mouse, beside the touch top buttons on a phone
 // (bottom-right is where the cab controls live on touch).
+import { showLoading } from '../loadingScreen.js'
 const q = new URLSearchParams(location.search)
 const btn = document.createElement('button')
 btn.type = 'button'
@@ -17,6 +18,7 @@ btn.onclick = () => {
   }
   const keep = new URLSearchParams()
   for (const k of ['devUser', 'hubUrl', 'q']) if (q.get(k)) keep.set(k, q.get(k))
+  showLoading('Heading to Junction Town...')
   location.href = `./hub.html${keep.size ? `?${keep}` : ''}`
 }
 document.body.appendChild(btn)

@@ -1,3 +1,4 @@
+import { waitForAll } from './loadingScreen.js' // first import: the loading screen is up before anything else builds
 import * as THREE from 'three'
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
 import { AUDIO, FEATURES, CAMERA, CANYON, DEV_MODE, FOG, GRAPHICS_PRESETS, LIGHT, ORIGIN, TIME_OF_DAY, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
@@ -467,7 +468,7 @@ onKey('Digit0', () => run.takeLoan())
 // --- Stations (Phase 4): water tower, passengers, station sound and music ---
 const stationAudio = createStationAudio()
 let tower = null
-tower = createTower({ scene, stations, train, riding, hud, particles, sfx: stationAudio, quality })
+tower = createTower({ scene, stations, train, riding, hud, particles, sfx: stationAudio, quality, net: crewNet })
 passengers = createPassengers({ scene, stations, train, riding, camera, sfx: stationAudio, hud, quality })
 refreshDaily()
 // --- Wanted board (Phase 5): posters of this station's outlaws; E or READ POSTERS opens them ---
@@ -771,6 +772,8 @@ perf.onHigh(
 
 // --- Loop -------------------------------------------------------------------
 const clock = new Clock()
+const loadGate = waitForAll(['scene', 'avatar', 'fonts'], { label: (n) => ({ scene: 'Building the world...', avatar: 'Getting your character...', fonts: 'Loading fonts...' })[n] })
+document.fonts?.ready.then(() => loadGate.ready('fonts'), () => loadGate.ready('fonts'))
 let shownLoading = true
 let readySince = 0
 let night = 0
@@ -820,7 +823,7 @@ function frame(stepDt) {
   saves.update() // a due save goes out (async: never waits on the network)
   saveMark.update()
   // Banner ads around whichever of the game's screens is up (Boxity decides where; only a change is reported).
-  bloxity.adScreen(shop.isOpen || videoPanel.isOpen || routeMap?.isOpen || ledgerBook?.isOpen ? 'panel' : run.phase === 'payout' ? 'results' : 'gameplay', { skip: ['top-left'] })
+  bloxity.adScreen(shop.isOpen || videoPanel.isOpen || routeMap?.isOpen || ledgerBook?.isOpen ? 'panel' : run.phase === 'payout' ? 'results' : 'gameplay', { skip: run.phase === 'payout' ? ['top-left', 'bottom'] : ['top-left'] })
   shop.update(realDt)
   // Free items for videos: the offer popup only at a calm moment (stopped at a platform, nothing else going on).
   videoPanel.update(realDt, run.phase === 'running' && run.atStop && !shop.isOpen && !routeMap?.isOpen && !ledgerBook?.isOpen && !combat.fighting && !combat.down && !director.busy && !tutorial.active && !inspection.engaged && recover.mode !== 'lost')
@@ -925,6 +928,8 @@ function frame(stepDt) {
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
   if (shownLoading) {
     readySince += dt
+    if (readySince > 0.2) loadGate.ready('scene') // a few frames have drawn
+    if (avatarReady) loadGate.ready('avatar')
     if (avatarReady || readySince > 5) {
       shownLoading = false
       bloxity.notifyFirstFrame()

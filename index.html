@@ -9,6 +9,12 @@
         var q = new URLSearchParams(location.search)
         var inGame = false
         try { inGame = !!sessionStorage.getItem('ifr-in-game') } catch (e) {}
+        // The in-game flag only survives a reload / back-forward. A plain visit (the player just started the game, even in
+        // a tab that still has a stale flag) goes to the hub.
+        try {
+          var nav = performance.getEntriesByType('navigation')[0]
+          if (inGame && !(nav && (nav.type === 'reload' || nav.type === 'back_forward'))) inGame = false
+        } catch (e) {}
         // A brand-new player (no saved run or skipped lesson on this device) goes straight into the tutorial run, not the hub.
         // Signed in on a fresh device we cannot know yet: they land here too, and main.js sends them on to the hub once the
         // account's save says the tutorial is already done (sessionStorage 'ifr-landed-new').

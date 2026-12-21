@@ -45,7 +45,7 @@ function streakTexture() {
   return t
 }
 
-export function createTower({ scene, stations, train, riding, hud, particles, sfx, quality }) {
+export function createTower({ scene, stations, train, riding, hud, particles, sfx, quality, net }) {
   const C = STATION.colors
 
   // --- The rig: one skinned mesh per station (arm, sleeve, chain, handle on 5 bones),
@@ -152,6 +152,7 @@ export function createTower({ scene, stations, train, riding, hud, particles, sf
   let sprayAcc = 0
   let full = false
   let told = false
+  let sendT = 0
 
   // What the falling water lands on below a world point: car deck top or the ground.
   function landY(p) {
@@ -258,7 +259,14 @@ export function createTower({ scene, stations, train, riding, hud, particles, sf
 
       if (intoHatch) {
         if (sim.tank < 1) {
-          sim.tank = Math.min(1, sim.tank + WATER.fillRate * dt * flowing)
+          // A crew run: the room owns the tank (its snapshot would overwrite a local fill), so ask it to fill.
+          if (train.engineSim.remote) {
+            sendT -= dt
+            if (sendT <= 0) {
+              sendT = 0.2
+              net?.cmd?.({ c: 'water' })
+            }
+          } else sim.tank = Math.min(1, sim.tank + WATER.fillRate * dt * flowing)
           full = false
           if (!told) {
             told = true
