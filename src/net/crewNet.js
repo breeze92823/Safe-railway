@@ -18,7 +18,7 @@ export const NET = {
   extrapolate: 0.25, // s a remote avatar is carried on its velocity when the buffer runs dry
 }
 
-export function createCrewNet({ endpoint, auth, name = '', route = 0, roomId = '', onStatus = () => {} }) {
+export function createCrewNet({ endpoint, open = null, auth, name = '', route = 0, roomId = '', onStatus = () => {} }) {
   const ring = Array.from({ length: RING }, () => ({ at: 0, snap: newSnap() }))
   let head = -1
   let count = 0
@@ -87,11 +87,17 @@ export function createCrewNet({ endpoint, auth, name = '', route = 0, roomId = '
     try {
       const a = await auth() // { token } or { dev }
       // The endpoint is a ws url, { endpoint, roomId, relayRoomId } (a friend's invite / the hub's crew), or a list of those to try in turn.
-      const found = typeof endpoint === 'function' ? await endpoint() : endpoint
+      // A hub crew (hubCrew.js) opens its room itself: made by the first member, joined through that member's relay.
+      if (open) {
+        const r = await open({ ...a, name, ...(route ? { route } : {}) })
+        room = r.room
+        st.relay = r.relay || ''
+      }
+      const found = room ? null : typeof endpoint === 'function' ? await endpoint() : endpoint
       const tries = (Array.isArray(found) ? found : [found]).map((t) => (t && typeof t === 'object' ? t : { endpoint: t }))
       const opts = { ...a, name, ...(route ? { route } : {}) }
       const failed = []
-      for (const t of tries) {
+      for (const t of room ? [] : tries) {
         const join = t.roomId || (String(roomId).includes('~') ? String(roomId).split('~', 2)[1] : roomId)
         for (let k = 0; k < 2 && !room; k++) {
           try {

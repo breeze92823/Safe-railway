@@ -342,33 +342,20 @@ export async function locateRoom(id) {
   return r ? { endpoint: r.joinUrl, roomId: r.colyseusRoomId, relayRoomId: r.relayRoomId } : null
 }
 
-// Every way to reach a room a hub just made for a crew, best first: the directory (whichever pod holds it; it lags ~2 s behind
-// the room's creation, so ask a few times), then the relay in a "relay~room" id (the relay of whoever built the link), then
-// any extra endpoint given (the hub's own). The caller tries each in turn. [{ endpoint, roomId, relayRoomId, tag }]
-// FIRST a fresh relay from the matchmaker: a relay lives only while someone's socket uses it, so once the whole crew has left the
-// hub page the relay in the link (and the directory's) answers 404. A new resolve reaches the game's pod (one pod until it holds
-// seatCap players), which is where the hub made the room.
-export async function crewRoomCandidates(id, extraEndpoint = '', tries = 2, gapMs = 1000) {
+// Every way to reach a room named by id (a friend's invite "relay~room", or a bare id), best first: Boxity's directory (whichever
+// pod holds it, joined through the relay pinned to it), then the relay in the id. [{ endpoint, roomId, relayRoomId, tag }]
+export async function crewRoomCandidates(id, tries = 2, gapMs = 1000) {
   const bare = String(id).includes('~') ? String(id).split('~', 2)[1] : String(id)
   const out = []
-  try {
-    const uid = authState.user ? String(authState.user.id ?? '') : ''
-    const fresh = await resolveServerEndpoint(uid)
-    if (fresh?.endpoint) out.push({ endpoint: fresh.endpoint, roomId: bare, relayRoomId: fresh.relayRoomId || '', tag: 'fresh' })
-  } catch {
-    // no matchmaker answer: the old routes below
-  }
-  const before = out.length
-  for (let i = 0; i < tries && out.length === before; i++) {
+  for (let i = 0; i < tries && !out.length; i++) {
     const loc = await locateRoom(bare).catch(() => null)
     if (loc) out.push({ ...loc, tag: 'directory' })
     else if (i < tries - 1) await new Promise((r) => setTimeout(r, gapMs))
   }
   if (String(id).includes('~')) {
     const rel = await locateRoom(id).catch(() => null)
-    if (rel) out.push({ ...rel, tag: 'relay' })
+    if (rel && rel.endpoint !== out[0]?.endpoint) out.push({ ...rel, tag: 'relay' })
   }
-  if (extraEndpoint) out.push({ endpoint: extraEndpoint, roomId: bare, relayRoomId: '', tag: 'hub' })
   return out
 }
 

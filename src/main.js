@@ -23,6 +23,7 @@ import { currentRoute, onRoute, routeById, setRoute } from './routes.js'
 import { createParticles } from './particles.js'
 import { createTrain } from './train/train.js'
 import { createCrewNet } from './net/crewNet.js'
+import { HUB_CREW_ID, openHubCrew } from './net/hubCrew.js'
 import { createCrewUi } from './net/crewUi.js'
 import './net/crew.css'
 import './hub/backToHub.js' // a small HUB pill back to Junction Town (hub.html)
@@ -240,9 +241,13 @@ function lessonDoneCached() {
 const launchRoom = bloxity.launchRoomId()
 const crewParam = new URLSearchParams(location.search).get('crew') || (launchRoom && lessonDoneCached() ? launchRoom : '')
 const pendingRoom = !crewParam && launchRoom ? launchRoom : ''
+const hubQ = new URLSearchParams(location.search)
+const hubCrew = HUB_CREW_ID.test(crewParam) // a crew a hub platform sent here (made by its first member)
 const crewNet = crewParam
   ? createCrewNet({
       roomId: crewParam,
+      open: hubCrew ? openHubCrew({ id: crewParam, order: Number(hubQ.get('order')) || 0 }) : null,
+      route: hubCrew ? Number(hubQ.get('route')) || 0 : 0,
       name: bloxity.displayName(),
       endpoint: async () => {
         const devUrl = import.meta.env.DEV && new URLSearchParams(location.search).get('crewUrl') // a bad-network proxy (netem.mjs)
@@ -250,7 +255,7 @@ const crewNet = crewParam
         if (SAVE.url) return SAVE.url.replace(/^http/, 'ws')
         if (crewParam !== 'new') {
           // Joining a friend's room: the matchmaker's directory says where it lives (full or gone = null).
-          const list = await bloxity.crewRoomCandidates(crewParam, new URLSearchParams(location.search).get('hubEndpoint') || '')
+          const list = await bloxity.crewRoomCandidates(crewParam)
           if (!list.length) throw new Error('that crew is full or gone')
           return list
         }

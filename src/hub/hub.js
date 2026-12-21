@@ -277,8 +277,9 @@ async function handOff(m) {
   if (crewUrl) extra.set('crewUrl', crewUrl)
   let url
   if (m.mode === 'crew' && m.roomId) {
-    extra.set('crew', `${net.st.relay ? `${net.st.relay}~` : ''}${m.roomId}`)
-    if (net.st.wsEndpoint && !import.meta.env.DEV) extra.set('hubEndpoint', net.st.wsEndpoint) // the server the hub (and so the crew room) is on
+    extra.set('crew', m.roomId) // an id the first of us makes the room with (net/hubCrew.js)
+    extra.set('order', String(m.order ?? 0))
+    extra.set('route', String(m.route))
   } else if (m.route !== progress.selected) {
     // a solo run starts on the SAVED selected route: set it (the server checks it is unlocked)
     try {
