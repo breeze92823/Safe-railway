@@ -187,19 +187,6 @@ export function createFeatureWorld({ scene, train, run, riding, player, lighting
     get features() {
       return feats
     },
-    // Solo: the shared rules' view of the line for the AI engineer (the limit sign as a human reads it).
-    fillView(v) {
-      if (feats?.limit) {
-        const d = feats.limit.a - train.s
-        v.limSpeed = feats.limit.speed
-        v.limEnd = feats.limit.b - train.s
-        v.limDist = d < F.limit.sign ? d : 1e9
-      } else {
-        v.limSpeed = 0
-        v.limDist = 1e9
-        v.limEnd = -1
-      }
-    },
     // Solo: how far to the next tunnel/limit span (stations, attack starts and hazards keep clear of them).
     update(dt) {
       if (serial !== run.serial) newRun()

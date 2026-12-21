@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { ATTACKS, BOSS, COMBAT, REVEAL } from '../config.js'
+import { ATTACKS, BOSS, COMBAT, CREW_SIZE, REVEAL } from '../config.js'
+import { crewSize } from '../crewSize.js'
 
 // The attack director (Phase 7). 1-4 bandit attacks per run (a run is run/run.js
 // seconds until runs exist), each at a random time between stations: the train must be
@@ -60,7 +61,8 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     st.t = 0
     st.length = rr(...ATTACKS.warn)
     const bossN = bossHook ? bossHook() : 0
-    st.riders = riders.spawn(bossN || count || Math.round(rr(ATTACKS.riders[0] - 0.49, ATTACKS.riders[1] + 0.49)))
+    const [r0, r1] = CREW_SIZE.riders[crewSize()] // riders scale with the crew (a full crew: ATTACKS.riders)
+    st.riders = riders.spawn(bossN || count || Math.round(rr(r0 - 0.49, r1 + 0.49)))
     if (bossN) riders.spawnBoss()
     st.downs = 0
     if (riders.centre(v3)) {

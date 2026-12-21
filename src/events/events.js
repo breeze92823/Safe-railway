@@ -28,7 +28,6 @@ const TAU = Math.PI * 2
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
 const KIND = { uncoupler: 'uncoupler', dynamite: 'dynamite', herd: 'herd', sand: 'sand' }
-const KINDS = ['uncoupler', 'dynamite', 'herd', 'sand', 'rival']
 const RAIN_MAX = 480
 const COWS_MAX = 8
 
@@ -447,7 +446,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
     switch (inc.kind) {
       case 'uncoupler':
         if (how === 'saved') {
-          if (inc.rider?.alive && inc.rider.mount) riders.down(inc.rider.id) // a crew mate (or the AI crew) got him
+          if (inc.rider?.alive && inc.rider.mount) riders.down(inc.rider.id) // a crew mate got him
           hud.banner('Car saved!', ev.amount ? `+$${ev.amount}${mine ? '' : ' (a crew mate)'}` : '', 'good', 2.4)
         }
         break
@@ -820,19 +819,6 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
           } else if (slowSinceShed > 9) train.sinkShed(dt)
         }
       }
-    },
-    // The AI crew's way in (solo): the same counter rules as the room, and what a human can see of the incident.
-    counterFor(seat, m) {
-      return hz ? hz.counter(seat, { id: m.id, how: m.how }, ctx) : false
-    },
-    fillView(v) {
-      const k = hz?.kind
-      v.hzKind = k ? KINDS.indexOf(k) + 1 : 0
-      v.hzId = hz ? hz.id : 0
-      v.hzT = k ? hz.inc.t : 0
-      v.hzPlanted = k === 'dynamite' && hz.inc.phase === 1
-      v.hzDist = k === 'dynamite' ? hz.bundle - train.s : k === 'herd' ? hz.herdAt - train.s : -1
-      v.wx = k === 'sand' ? 3 : weather
     },
     get state() {
       return { on: inc.on, kind: inc.kind, id: inc.id, weather, planted: inc.planted, shed: !!train.shed }

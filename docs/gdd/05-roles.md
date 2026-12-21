@@ -13,10 +13,11 @@ Each crew member leads one phase of the run but can do every job; roles are sugg
 ## Crew size
 
 - **Maximum 3 players per train.**
-- **Solo:** two AI crew members. The player picks which job to do; the AI does a competent but imperfect version of the others, and the player can swap jobs at any time.
-- **Duo:** one AI crew member.
-- **Trio:** full human crew; this is the intended experience.
-- Friends can join a run in progress at the next station, replacing an AI crew member.
+- **No AI crew.** An empty seat stays empty; the players do every job themselves.
+- **Solo:** the player does all three jobs. Danger is scaled down (fewer outlaws per stop, fewer riders per attack, a weaker gang boss), the cash box starts bigger, robberies and the tow cost less, and an empty cab holds: the levers stay set, the fire burns slower and the safety valve keeps the boiler out of the red, so the player can leave the cab to fight or check papers.
+- **Duo / Trio:** more danger, and a bigger shared pot (fares, completion bonus, bounties), so each player earns a little more than alone (about +5% duo, +10% trio per head; the payout shows it as the crew bonus). Trio is the intended experience.
+- Friends can join a run in progress at the next station, into an empty seat.
+- **Dropping out:** a dropped player keeps their seat for 60 s. In a duo or trio the train keeps going and their job sits empty. When nobody aboard is connected (a lone player dropped), the train shuts the throttle and brakes to a stop, starts no new attack or event and is never towed, then waits; it is the player's again when they are back. A hold that runs out forfeits the seat's share.
 
 ## Pay split
 

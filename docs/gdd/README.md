@@ -11,7 +11,7 @@ The GDD is split by section so each phase chat reads only what it needs. The liv
 | [02-engine.md](02-engine.md) | Steam gauge, cab controls, coal, water, terrain |
 | [03-inspection.md](03-inspection.md) | Stations, Wanted board, disguises, checks, outcomes |
 | [04-combat.md](04-combat.md) | Movement on the train, bandits, weapons, lasso, falling off, shoving |
-| [05-roles.md](05-roles.md) | Crew roles, crew size (max 3), AI crew, pay split, pings |
+| [05-roles.md](05-roles.md) | Crew roles, crew size (max 3, no AI crew), pay split, pings |
 | [06-economy.md](06-economy.md) | Income, shop, payouts per route, price bands, progression |
 | [07-coal-economy.md](07-coal-economy.md) | Cash box, coal costs, why the crew must stop, recovery |
 | [08-onboarding-retention.md](08-onboarding-retention.md) | First session, daily/weekly content, random events, motivation |
@@ -38,7 +38,7 @@ Every phase also reads 00 and passes its done checklist. The quality focus colum
 | 11 | Routes 1–2, route map, unlocks | 09 | Route assets streamed per route; loading under 10 s; landmark views that still look good on Low | Route 2 unlocks after Route 1 |
 | 12 | Onboarding run with Old Gus | 08 (first session) | Gus's voice lines with music ducking and priority | A new player finishes a run in about 5 minutes |
 | 13 | 3-player co-op networking (backend) | 05 | Other players move smoothly with no jitter; small bandwidth for mobile data; sounds triggered by others obey the same caps | Three players share one train |
-| 14 | AI crew for empty slots | 05 | AI thinking stays inside the frame budget on Low | Solo works with 2 AI crew |
+| 14 | ~~AI crew for empty slots~~ (removed: empty seats stay empty, danger and pay scale by crew size) | 05 | - | Solo works alone |
 | 15 | Random events, uncouplers, dynamiters | 08 (events), 04 | Sandstorm, night and rain effects with Low versions; explosion effects pooled and capped | Runs feel different each time |
 | 16 | Routes 3–6, gang bosses, Outlaw Ledger, daily posters | 09, 08 | Memory stays capped as routes grow; boss themes; snow and tunnel music variants | Full content |
 | 17 | Polish: juice, audio, music layers | 10 | Profile on a real low-end phone; full audio mix pass; tune adaptive quality | It feels good |

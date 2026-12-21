@@ -1,4 +1,4 @@
-import { Color, Group, Matrix4, SkinnedMesh, Vector3 } from 'three'
+import { Group, Matrix4, SkinnedMesh, Vector3 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { buildDefaultCharacter, loadBaseCharacter } from '../avatar/character.js'
 import { disposeAnimator, makeAnimator } from '../avatar/animator.js'
@@ -56,12 +56,9 @@ function mergeParts(root) {
   }
 }
 
-// `source` (Phase 14, solo): a local stand-in for the room: { pose(seat, out) -> bool, roster(seat), profile(seat), seats }. The AI crew of a
-// solo run are drawn exactly like crew mates (same pooled avatars, same 2 draws each) but from the local AI bodies, with no delay.
-const tintColor = new Color()
-export function createRemotes({ scene, train, net, source = null }) {
-  const profileOf = (seat) => (source ? source.profile(seat) : net.st.profiles[seat])
-  const rosterOf = (seat) => (source ? source.roster(seat) : net.st.roster[seat])
+export function createRemotes({ scene, train, net }) {
+  const profileOf = (seat) => net.st.profiles[seat]
+  const rosterOf = (seat) => net.st.roster[seat]
   const cars = train.cars
   const slots = [null, null, null]
   const v = new Vector3()
@@ -102,18 +99,8 @@ export function createRemotes({ scene, train, net, source = null }) {
       if (gen !== s.gen) return
       applyProportions(g, look?.proportions ?? null)
       mergeParts(g)
-      // An AI crew member gets its own colour (a tint on its own material copy: the same draw calls, a distinct look).
-      if (prof?.ai && prof.tint) {
-        tintColor.set(prof.tint)
-        g.traverse((o) => {
-          if (o.isSkinnedMesh && o.material?.color) {
-            o.material = o.material.clone()
-            o.material.color.lerp(tintColor, 0.55)
-          }
-        })
-      }
       setRoot(s, g)
-      s.look = (prof?.avatar ?? '') + (prof?.tint ?? '')
+      s.look = prof?.avatar ?? ''
     } catch (err) {
       console.warn('[remotes] look failed', err)
     }
@@ -176,22 +163,22 @@ export function createRemotes({ scene, train, net, source = null }) {
   const count1 = (prev, a) => net.count > 1 && prev !== a && net.ring[prev].snap.t < net.ring[a].snap.t
 
   function update(dt) {
-    if (!source && (!net.connected || !net.count)) {
+    if (!net.connected || !net.count) {
       for (const s of slots) if (s?.shown) hide(s)
       return
     }
-    if (!source) tr = net.smoothNow - net.st.delay
+    tr = net.smoothNow - net.st.delay
     for (let seat = 0; seat < 3; seat++) {
-      const mine = !source && seat === net.seat
+      const mine = seat === net.seat
       const rostered = rosterOf(seat)
       let s = slots[seat]
-      if (mine || !rostered || !(source ? source.pose(seat, out) : sample(seat, tr, out))) {
+      if (mine || !rostered || !sample(seat, tr, out)) {
         if (s?.shown) hide(s)
         continue
       }
       if (!s) s = slots[seat] = make(seat)
       const prof = profileOf(seat)
-      const key = (prof?.avatar ?? '') + (prof?.tint ?? '')
+      const key = prof?.avatar ?? ''
       if (s.look !== key && s.gen >= 0) {
         s.look = key
         loadLook(s)

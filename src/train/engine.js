@@ -53,6 +53,7 @@ export function createEngineSim(opts = {}) {
     brakeTarget: 1, // 0..1: starts with the brake on
     brake: 1,
     brakeScale: 1, // Phase 15: rain makes the brake bite less (HAZARDS.rain.brake)
+    hold: false, // nobody in the cab (BOILER.hold): slower burn, the safety valve keeps it out of the red
     brakeForce: 1, // lags behind the lever
     doorOpen: false,
     valveOpen: false,
@@ -171,7 +172,7 @@ export function createEngineSim(opts = {}) {
 
     // Fire and heat.
     const hot = sim.pressure >= Z.green
-    sim.fire = Math.max(0, sim.fire - B.burn * (0.25 + sim.heat) * (hot ? B.hotBurn : 1) * dt)
+    sim.fire = Math.max(0, sim.fire - B.burn * (0.25 + sim.heat) * (hot ? B.hotBurn : 1) * (sim.hold ? B.hold.burn : 1) * dt)
     let heatTarget = Math.min(1, sim.fire * B.fireToHeat)
     if (sim.doorOpen) heatTarget *= B.doorCool
     sim.heat += (heatTarget - sim.heat) * (1 - Math.exp(-dt / B.heatEase))
@@ -186,6 +187,7 @@ export function createEngineSim(opts = {}) {
     dp -= B.idleLoss + B.steamUse * use
     if (sim.doorOpen) dp -= B.doorLoss * (0.3 + sim.heat)
     if (sim.pressure >= Z.hot) dp -= B.safetyVent
+    if (sim.hold && sim.pressure > B.hold.cap) dp = Math.min(dp, -B.hold.vent) // an empty cab never bursts
     // Water: steam use drains the boiler; the injector refills it from the tank.
     sim.water = Math.max(0, sim.water - B.waterUse * use * dt)
     if (sim.valveOpen && sim.tank > 0 && sim.water < 1) {

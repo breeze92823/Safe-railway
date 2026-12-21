@@ -23,9 +23,6 @@ import { createParticles } from './particles.js'
 import { createTrain } from './train/train.js'
 import { createCrewNet } from './net/crewNet.js'
 import { createCrewUi } from './net/crewUi.js'
-import { createSoloAi } from './crewai/soloAi.js'
-import { createAiWorld } from './crewai/aiWorld.js'
-import { createJobChip } from './crewai/jobChip.js'
 import './net/crew.css'
 import './hub/backToHub.js' // a small HUB pill back to Junction Town (hub.html)
 import { createRemoteEngine } from './net/remoteEngine.js'
@@ -490,34 +487,23 @@ const gus = createGus()
 if (crewNet) director.setScript({ riders: 0, after: 1e9, length: 70 }) // no attacks of its own: the room says when bandits come
 tutorial = createTutorial({ train, cab, riding, stations, passengers, inspection, director, riders, combat, lasso, run, saves, hud, gus, player })
 // Crew run: the other players' avatars, the room's HUD and sounds, then join.
-// AI crew (Phase 14): a solo run has two (the same brain the crew room uses, played here over the local game); in a crew run the room plays the
-// empty seats and this only draws them. Old Gus's lesson stays solo and scripted: no AI crew in it.
-const soloAi = !crewNet ? createSoloAi({ train, run, stations, passengers, inspection, riders, recover, wanted, hud, sfx, gun }) : null
-const remotes = crewNet ? createRemotes({ scene, train, net: crewNet }) : createRemotes({ scene, train, net: null, source: soloAi.source })
-soloAi?.attach(remotes)
-const aiWorld = crewNet ? createAiWorld({ passengers, inspection, riders, stations, wanted, hud }) : soloAi.world
-let crewJob = 1 // crew run: the job the room has for this seat (the chip lights it)
-const jobChip = createJobChip({
-  get: () => (crewNet ? crewJob : soloAi.job),
-  set: (j) => (crewNet ? crewNet.cmd({ c: 'job', j }) : soloAi.setJob(j)),
-})
+// No AI crew: a solo run is the player alone (danger scaled to one: CREW_SIZE); a crew run draws the other players only.
+const remotes = crewNet ? createRemotes({ scene, train, net: crewNet }) : null
 // Special bandits and random events (Phase 15): solo runs the shared rules here (offline), a crew run draws what the room says.
 const eventSfx = createEventAudio()
 const events = createEvents({ scene, camera, train, terrain, particles, sfx: eventSfx, bandit: banditSfx, hud, music, lighting, riders, combat, passengers, run, stations, director, riding, recover, lasso, player, quality, net: crewNet, getRoute: currentRoute, getSeat: () => (crewNet ? Math.max(0, crewNet.seat) : 0) })
 director.setGuard(() => events.blocksAttack || spanAhead(currentRoute(), train.s) < FEATURES.avoid * 3)
 const featureWorld = createFeatureWorld({ scene, train, run, riding, player, lighting, hud, sfx: eventSfx, getRoute: currentRoute, net: crewNet, director })
-const bossWorld = createBossWorld({ riders, director, run, hud, music, sfx: eventSfx, getRoute: currentRoute, net: crewNet, soloAi })
+const bossWorld = createBossWorld({ riders, director, run, hud, music, sfx: eventSfx, getRoute: currentRoute, net: crewNet })
 const rivalWorld = createRivalWorld({ scene, train, hud, sfx: eventSfx, particles })
 events.setRivalText(() => rivalWorld.text())
 events.setExtra((ev) => (ev.k.startsWith('boss') ? bossWorld.handle(ev) : ev.k === 'haz' || ev.k === 'raceEnd' || ev.k === 'rivalEnd' ? rivalWorld.handle(ev) : featureWorld.handle(ev)))
 stations.setBlocked((s) => stationBlocked(currentRoute(), s))
-soloAi?.attachHazards({ counter: (seat, m) => events.counterFor(seat, m), fill: (v) => (events.fillView(v), featureWorld.fillView(v), bossWorld.fillView(v)) })
 const crewGame = crewNet
   ? wireCrew({
       events,
       bossWorld,
-      net: crewNet, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, passengers, director, gun, lasso, recover, aiWorld,
-      onJob: (j) => ((crewJob = j), jobChip.sync()),
+      net: crewNet, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, passengers, director, gun, lasso, recover,
       teleportTo: (x, y, z, yaw) => teleport(x, y, z, yaw),
       switchRoute: async (id) => {
         await routeWorld.switchTo(routeById(id), train.s, { fade: run.fade })
@@ -757,12 +743,9 @@ function frame(stepDt) {
   interpolatePlayer()
   train.update(dt, physics.alpha)
   riding.update(dt) // after the train: the rider is drawn on its swaying bodies
-  if (soloAi) {
-    // AI crew in a normal solo run only: not during Old Gus's lesson.
-    soloAi.setEnabled(!tutorial.active)
-    soloAi.update(dt)
-  }
-  jobChip.show(soloAi ? soloAi.enabled : crewNet.connected && crewNet.seat >= 0)
+  // Solo: an empty cab holds (BOILER.hold): the levers stay put, the fire burns slower, the valve keeps it out of the red. A crew run's
+  // engine is the room's (it holds when no connected player is in the engine car).
+  if (!crewNet) train.engineSim.sim.hold = !riding.inCab
   remotes?.update(dt) // the other crew members, on the cars as they are now
   crewGame?.update(dt)
   crewUi.update()
@@ -939,5 +922,5 @@ if (import.meta.env.DEV) {
     const t = await fast(maxSeconds, 1 / 30, (dt) => (pilot.tick(dt) === 'payout' ? 'stop' : null))
     return { simSeconds: Math.round(t), wallMs: Math.round(performance.now() - t0), log: pilot.log, run: run.state }
   }
-  window.__game = { audioStress: (o) => import('./dev/audioStress.js').then((m) => m.audioStress(o)), freeCam, events, featureWorld, bossWorld, rivalWorld, soloAi, jobChip, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
+  window.__game = { audioStress: (o) => import('./dev/audioStress.js').then((m) => m.audioStress(o)), freeCam, events, featureWorld, bossWorld, rivalWorld, remotes, crewUi, crew: crewNet && { net: crewNet, remotes, engine: remoteEngine }, tutorial, gus, sampleAt, trackHeightAt, routeWorld, stream, chooseRoute, cfg, saves, shop, loadout, fast, autoRun, run, stationView, player, scene, renderer, camera, postfx, bodies: bodyCount, teleport, riding, inputState, view: { addYaw, getYaw, getPitch, feel }, train, terrain, track, origin, rebase, applyPreset, audio, music, cab, stations, tower, passengers, wanted, inspection, sim: train.sim, gun, combat, riders, director, reveal, effects, lasso, recover, jumpers, shove, timescale, ragdolls: riders.ragdolls, engineSim: train.engineSim }
 }

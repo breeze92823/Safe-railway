@@ -1,4 +1,4 @@
-// Money with and without events (AI crew, no counters yet unless the AI has them): node scripts/hazard-money.mjs [seeds]
+// Money with and without events (a scripted crew of 3, scripts/crew-pay.mjs): node scripts/hazard-money.mjs [seeds]
 import { run } from './hazard-test.mjs'
 const N = Number(process.argv[2] || 40)
 for (const route of [1, 2, 3, 4, 5, 6]) {

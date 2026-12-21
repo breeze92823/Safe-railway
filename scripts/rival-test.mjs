@@ -1,4 +1,4 @@
-// Headless (Phase 16d): the rival train and the run modifiers (gold shipment, damaged bridge) through whole AI runs.
+// Headless (Phase 16d): the rival train and the run modifiers (gold shipment, damaged bridge) through whole scripted crew runs.
 //   node scripts/rival-test.mjs [seeds]
 import assert from 'node:assert'
 import { run } from './hazard-test.mjs'

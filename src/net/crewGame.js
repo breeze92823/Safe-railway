@@ -6,6 +6,7 @@ import { paidOf } from '../save/progress.js'
 import { origin } from '../origin.js'
 import { currentRoute } from '../routes.js'
 import { createRemoteSounds } from './remoteSounds.js'
+import { setCrewSize } from '../crewSize.js'
 
 // Crew mode glue (Phase 13c): joins the network layer to the game that already exists. It
 //   - turns the room's snapshots into the run's HUD (cash box, leg, the stop marks) and the payout screen,
@@ -16,7 +17,7 @@ import { createRemoteSounds } from './remoteSounds.js'
 // Everything that matters (money, the train, the stops) is the room's; this only draws and sends.
 
 
-export function wireCrew({ events = null, bossWorld = null, net, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, switchRoute, announce, passengers, director, gun, teleportTo, lasso, recover, aiWorld = null, onJob = () => {} }) {
+export function wireCrew({ events = null, bossWorld = null, net, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, switchRoute, announce, passengers, director, gun, teleportTo, lasso, recover }) {
   const cars = train.cars
   const tmp = new Vector3()
   const pose = { flags: 0, car: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0 }
@@ -26,7 +27,7 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
   let lastS0 = NaN
   let lastIdx = -1
   let clock = 0
-  const voices = createRemoteSounds({ sfx, remotes, selfSeat: () => net.seat, aiSeat: (s) => !!net.st.roster[s]?.ai })
+  const voices = createRemoteSounds({ sfx, remotes, selfSeat: () => net.seat })
 
   net.on('welcome', (m) => {
     const route = m.route
@@ -72,7 +73,10 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
     if (ok) run.setNews(ledgerNews(before, saves.progress)) // the room paid the Ledger and contracts; the refreshed save says what moved
     if (ok && mine?.unlocked?.length) announce(mine.unlocked[0])
   })
-  net.on('roster', () => {})
+  // Players riding = seats holding a player (connected or held): the danger this screen rolls follows it (CREW_SIZE).
+  const syncCrew = () => setCrewSize(net.st.roster.filter(Boolean).length)
+  net.on('roster', syncCrew)
+  net.on('welcome', syncCrew)
   net.on('snap', (s) => events?.setWeather(s.hz.w)) // the run's night / rain, the same on every screen
   net.on('ev', (list) => {
     for (const ev of list) onEvent(ev)
@@ -121,22 +125,14 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
           hud.banner(`${nameOf(ev.by)} roped you!`, ok ? 'Hold on: mash to climb aboard' : 'Get back to the train', 'good', 2.6)
         } else hud.banner(`${nameOf(ev.by)} roped ${nameOf(ev.target)} back aboard`, 'Crew rescue', 'good', 2.4)
         break
-      case 'job':
-        if (ev.seat === net.seat) onJob(ev.j)
-        break
       case 'bounty':
-        if (isAi(ev.seat)) aiWorld?.arrest(true) // the sheriff cuffs one on this screen too
         hud.banner(`Outlaw caught! +$${ev.amount}`, ev.seat === net.seat ? 'Your arrest' : `${nameOf(ev.seat)} made the arrest`, 'good', 2.2)
         break
       case 'penalty':
-        if (isAi(ev.seat)) aiWorld?.arrest(false)
         hud.banner(`Wrong arrest: -$${ev.amount}`, ev.seat === net.seat ? 'An honest passenger' : `${nameOf(ev.seat)} arrested an honest passenger`, 'bad', 2.2)
         break
       case 'robbed':
         hud.banner(`An outlaw got away: -$${ev.amount}`, 'He robbed the cash box', 'bad', 2.4)
-        break
-      case 'down':
-        if (isAi(ev.seat)) aiWorld?.dropRider() // an AI crew member shot one: it falls here as well (counted once, by the room)
         break
       case 'attack':
         // The room says bandits come: this game draws them (the same director that plays them solo).
@@ -153,10 +149,9 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
         events?.handle(ev)
         break
     }
-    voices.handle(ev, tmp) // teammates' sounds, positioned, capped; the AI crew's also by AI.sound.max
+    voices.handle(ev, tmp) // teammates' sounds, positioned, capped
   }
 
-  const isAi = (seat) => seat !== net.seat && !!net.st.roster[seat]?.ai
   const nameOf = (seat) => net.st.roster[seat]?.name || 'A crew member'
 
   // Joining a run in progress: stand on the NEXT platform and board when the train comes in (never teleported onto a moving train).

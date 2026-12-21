@@ -8,7 +8,7 @@ Iron Frontier Railway is a 1–3 player co-op game where a crew runs a Wild West
 | --- | --- |
 | Genre | Co-op action and management, with a detective element |
 | Platform | Web and mobile, both required: desktop browsers, phones and tablets (portrait and landscape); touch, keyboard and mouse, and gamepad. Extremely optimised, see [00-quality-bar.md](00-quality-bar.md) |
-| Players | 1–3 per crew; AI crew members fill empty slots |
+| Players | 1–3 per crew; no AI crew (danger and pay scale with the players riding) |
 | Camera | Third person, with first person for aiming and inspection |
 | Session length | 8–15 minutes per run early on, 25–40 minutes for late routes |
 | Setting | American frontier, 1880s: desert, canyons, mountains, tunnels, high trestle bridges |

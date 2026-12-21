@@ -3,7 +3,6 @@ import { BOILER, ECONOMY, OUTLAWS, RUN, STATION, TRAIN } from '../config.js'
 import { currentRoute } from '../routes.js'
 import { bitOfOutlaw } from '../shared/daily.js'
 import { createEconomy } from './economy.js'
-import { settleAi } from '../shared/crewAi.js'
 import { createRunUi } from './runUi.js'
 
 // A run (Phase 9): the current route (routes.js) from the depot, route.legs stops, ending on
@@ -19,8 +18,7 @@ import { createRunUi } from './runUi.js'
 export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = null, stations, train, hud, camera, quality, music, cashSfx, sfx, getPassengers, onPayout = null, onShop = () => {}, canStore = () => true, crew = null }) {
   // crew (Phase 13c): { cmd(msg), again() }. The cash box, the books, the stops and the payout belong to
   // the SERVER in a crew run: this object then only shows what the room says and sends the buttons.
-  const economy = createEconomy({ players: 4 }) // seat 0 = the player; 1-2 = the AI crew of a solo run (shared/crewAi.js); 3 = unused here
-  let aiSeats = [] // AI crew seats of this run (Phase 14): their books are computed like a human's, their pay is settled by settleAi
+  const economy = createEconomy({ players: 1, crew: 1 }) // solo: the player alone (seat 0) keeps the whole payout; a crew run's books are the room's
   // The current run's route (it can change between runs, see restart)
   const R = {
     get legs() {
@@ -30,7 +28,7 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
       return economy.route.name
     },
     get float() {
-      return economy.route.float
+      return economy.state.float
     },
   }
   const sim = train.sim
@@ -195,9 +193,7 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
     s.state = 'payout'
     ui.setNote('')
     for (const fn of resultHooks) fn(economy)
-    const ids = [0, ...aiSeats]
-    const r = economy.result({ aboard: s.aboard, time: s.time, legs: R.legs, seatIds: ids })
-    if (aiSeats.length) settleAi(r, aiSeats) // an AI seat's pay never reaches the wallet: half comes back to the player, the rest is wages
+    const r = economy.result({ aboard: s.aboard, time: s.time, legs: R.legs, seatIds: [0] })
     r.at = Date.now()
     const wallet = onPayout ? onPayout(r) : null
     ui.showPayout(r, wallet)
@@ -221,7 +217,7 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
     s.last.coal = -1
     stations.startRun()
     stations.placeAhead(train.s - TRAIN.cab.z, STATION.first)
-    hud.banner('New run', `${R.name}: ${R.legs - 1} ${R.legs === 2 ? 'stop' : 'stops'} and the end of the line, $${R.float} in the cash box`, 'good', 2.6)
+    hud.banner('New run', `${R.name}: ${R.legs - 1} ${R.legs === 2 ? 'stop' : 'stops'} and the end of the line, $${economy.cash} in the cash box`, 'good', 2.6)
   }
 
   function update(dt) {
@@ -351,29 +347,9 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
     leftBehind,
     buyCoal: (anywhere) => buyCoal(anywhere === true),
     takeLoan,
-    // AI crew (Phase 14): purchases made BY an AI seat (no banners; the cash box pays as for a human).
-    aiBuyCoal() {
-      if (!atStop()) return false
-      const n = economy.buyCoal(sim.coal, maxCoal)
-      if (n <= 0) return false
-      sim.coal = Math.min(maxCoal, sim.coal + n)
-      sfx.play('coalHit', null)
-      cashSfx.loss()
-      s.last.coal = -1
-      return true
-    },
-    aiLoan() {
-      if (!atStop() || !economy.canLoan(sim.coal, maxCoal)) return false
-      const n = economy.takeLoan(sim.coal, maxCoal)
-      if (n <= 0) return false
-      sim.coal = Math.min(maxCoal, sim.coal + n)
-      s.last.coal = -1
-      return true
-    },
     get maxCoal() {
       return maxCoal
     },
-    setAiSeats: (ids) => (aiSeats = ids.slice()),
     restart,
     fade: (on) => ui.fade(on),
     hidePayout: () => ui.hidePayout(),

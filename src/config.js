@@ -160,7 +160,7 @@ export const RUNMODS = {
   gold: { chance: { 5: 0.25, 6: 0.3 }, pay: { 5: 600, 6: 900 }, attacksX: 2, attacksMax: 6 },
 }
 // The rival train (Phase 16d, a hazard kind in shared/hazards.js): a race on a parallel track to a line 150 m before the stop mark.
-// The rival runs at a fixed pace whatever the crew size, so the race is the engineer's (a steady AI wins about half the time).
+// The rival runs at a fixed pace whatever the crew size, so the race is the engineer's.
 export const RIVAL = {
   pace: [13.2, 14.8], // m/s: its cruise speed, rolled per race
   ramp: 4, // s to reach it
@@ -320,6 +320,11 @@ export const BOILER = {
   greenBonus: 0.1, // bonus distance per m run in the green
   // Burst and the patch minigame.
   patch: { time: 20, seams: 5, hits: 3, recoverPressure: 0.3, recoverFire: 0.25 },
+  // Nobody in the cab (a lone player off fighting or checking papers): the levers stay where they were, the fire burns slower and the
+  // safety valve holds the pressure under the red, so an empty cab coasts and slows but never bursts. Back in the cab, it is all yours.
+  hold: { burn: 0.5, cap: 0.86, vent: 0.08 }, // x fire burn; pressure the valve holds it under; pressure/s it lets off above that
+  // A crew run where nobody is connected (the lone player dropped): throttle shut, the brake eased on to this, the train waits stopped.
+  unmanned: { brake: 0.45 },
 }
 export const ENGINE = {
   // Pulling: accel = throttle * pull(pressure) * min(maxAccel, power / speed).
@@ -669,7 +674,7 @@ export const HAZARDS = {
   need: { uncoupler: 360, dynamite: 420, herd: 330, sand: 800, rival: 900 }, // m of line to the next stop a hazard needs to start
   rain: { brake: 0.85 }, // the brake bites 15% less (the warning distances allow for it)
   snow: { brake: 0.88 }, // snow (weather 3, Phase 16c): the brake bites 12% less, roofs are icy (ICE)
-  ice: { traction: 0.3, shove: 1.3, ai: 0.7 }, // roof walking traction x, shove knock x, the AI's roof walking speed x
+  ice: { traction: 0.3, shove: 1.3 }, // roof walking traction x, shove knock x
   uncoupler: { ride: 7, pull: 10, grace: 0.6, share: 0.5, refundCap: 60, fine: 30, total: 90, reward: 5, hows: ['shot', 'roped', 'shoved'] },
   dynamite: { ride: 6, radius: 35, trigger: 12, brakeDecel: 1.0, margin: 1.4, near: 60, min: 220, max: 480, fuseMin: 9, fuseMax: 30, finePct: 0.08, fineCap: 45, stop: 3, pressure: 0.12, reward: 5, shootRange: 230, spook: 0.5, hows: ['bundle', 'down'] },
   herd: { cows: [4, 8], min: 180, max: 420, whistle: [100, 320], scatter: 3, wait: 4, finePct: 0.05, fineCap: 20, stop: 2.5, pressure: 0.04, hitSpeed: 2, timeout: 60 },
@@ -816,6 +821,21 @@ export const ECONOMY = {
   reputation: 0, // a run's reputation change starts at 0 (the save keeps the running total)
   split: { team: 0.7, personal: 0.3 },
 }
+// Crew size (no AI crew: an empty seat stays empty). Each table is indexed by the players riding: [_, solo, duo, trio].
+// Danger scales with the hands aboard, and the shared pot (fares + completion bonus) grows with the crew so a player in a
+// group earns a little more than alone (about +5% duo, +10% trio per head, measured: scripts/crew-pay.mjs). Bounties, bandit
+// drops and rewards grow too (a crew splits them, and meets only a few more outlaws than one player). Coal and water are not
+// scaled. Solo is gentler on failure (it has nobody to cover a mistake). Money only.
+export const CREW_SIZE = {
+  pot: [1, 1, 2.3, 3.9], // x fares and completion bonus
+  bounty: [1, 1, 1.5, 1.9], // x bounties, bandit drops and rewards (boss, gold cargo, a foiled special bandit)
+  riders: [null, [2, 3], [2, 4], [2, 6]], // riders per bandit attack (ATTACKS.riders for a full crew)
+  outlaws: [null, [1, 2], [2, 3], [2, 4]], // outlaws waiting at a stop (OUTLAWS.perStation for a full crew)
+  accomplice: [1, 0.5, 0.75, 1], // x OUTLAWS.accomplice
+  bossHp: [1, 0.5, 0.75, 1], // x BOSS.hp
+  solo: { float: 1.5, robbery: 0.6, tow: 0.8 }, // x the route's float, the robbery share, the tow share
+}
+export const crewOf = (n) => Math.max(1, Math.min(3, n | 0 || 1))
 export const RUN = {
   startDelay: 0, // s
   arriveDelay: 2.4, // s from stopping at the last station to the payout screen
@@ -1558,30 +1578,3 @@ export const CREW = {
   rescue: { after: 1.5, again: 20, gap: 4 }, // s a faller must lie before a rope counts; s before the same seat can be 'rescued' again; s between one rescuer's ropes
 }
 
-// --- AI crew (Phase 14: shared/crewAi.js, shared/aiBody.js) ----------------------------------------
-// Empty seats are played by AI crew: solo two, duo one, trio none. The AI only ever acts through
-// `command(seat, msg)` (the room's, or the solo adapter's), so every claim, cap and cooldown a human meets
-// applies to it. Skill is tunable and never perfect: each level has a mistake rate and a reaction time.
-export const AI = {
-  thinkHz: 4, // decisions per second (the walker moves every frame / sim tick; thinking is cheap and rare)
-  level: 'steady', // 'rookie' | 'steady' | 'veteran' (dev override: ?aiLevel=)
-  levels: {
-    rookie: { cruise: 11, stopErr: 5.5, shovelEvery: 3.2, clean: 0.35, doorMiss: 0.14, react: [1.6, 3], detect: 0.5, wrong: 0.4, inspect: [6, 10], aim: 0.16, shotGap: [0.8, 1.4], hammerMiss: 0.3, rescue: [2.6, 4.2], buyAt: 0.55, hzMiss: 0.3, hzWalk: [7, 11], brakeAt: 0.5, limOff: 1.1, race: 1.0 },
-    steady: { cruise: 13.5, stopErr: 3.6, shovelEvery: 2.5, clean: 0.55, doorMiss: 0.07, react: [1, 2.2], detect: 0.72, wrong: 0.2, inspect: [4.5, 8], aim: 0.28, shotGap: [0.6, 1.1], hammerMiss: 0.18, rescue: [2.2, 3.6], buyAt: 0.8, hzMiss: 0.15, hzWalk: [5, 9], brakeAt: 0.7, limOff: 0.1, race: 1.12 },
-    veteran: { cruise: 15, stopErr: 2.2, shovelEvery: 2.2, clean: 0.75, doorMiss: 0.03, react: [0.6, 1.4], detect: 0.88, wrong: 0.08, inspect: [3.5, 6], aim: 0.42, shotGap: [0.45, 0.85], hammerMiss: 0.08, rescue: [2, 3], buyAt: 0.9, hzMiss: 0.05, hzWalk: [4, 7], brakeAt: 0.9, limOff: -0.5, race: 1.2 },
-  },
-  hitsPerDown: 2, // hits that drop one rider
-  brakePlan: 0.55, // m/s^2 the AI plans its stop with (as the dev autopilot)
-  lease: 6, // s a human who touched a job's controls still counts as holding that job
-  hold: 5, // s an AI keeps a job before another one may take it
-  idleBack: 8, // s a job that no human holds must wait before an AI takes it back
-  dwell: { min: 12, max: 45 }, // s at a platform: the AI engineer leaves after min once the station job is done, after max whatever
-  pay: { returnShare: 0.5 }, // share of an AI seat's computed pay that goes back to the humans; the rest is wages (never paid to an account)
-  sound: { max: 2, every: 0.15 }, // AI-sourced voices alive at once; s between two sounds of one kind
-  body: { speed: 2.5, ladder: 1.6 }, // m/s walking along the car-space path, climbing
-  personas: [
-    { name: 'Dusty', tint: '#c9a27a' },
-    { name: 'Mabel', tint: '#b97a8a' },
-    { name: 'Hank', tint: '#7a9ab9' },
-  ],
-}

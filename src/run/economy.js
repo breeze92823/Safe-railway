@@ -1,4 +1,4 @@
-import { ECONOMY } from '../config.js'
+import { CREW_SIZE, ECONOMY, crewOf } from '../config.js'
 import { currentRoute } from '../routes.js'
 
 // The cash box and the run's books (Phase 9). No drawing, no browser: plain numbers, so the
@@ -8,25 +8,33 @@ import { currentRoute } from '../routes.js'
 //   float + fares + bounties + bandits - penalties - coal - water (+ tow) = cash box
 //   cash box + completion bonus - loan repaid (principal + 25%) = net crew payout
 //   net = 70% team pool + 30% personal bonuses (split by each player's tally; solo gets both)
+//
+// Crew size (CREW_SIZE, no AI crew): fares and the completion bonus are multiplied by the crew's pot, bounties/drops/rewards by its bounty x, so a player in a
+// group earns a little more per head than alone; a solo run starts with a bigger float, loses less to a robbery and to the tow.
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
 const KINDS = ['fares', 'bounties', 'bandits', 'wrongArrest', 'robbed', 'leftBehind', 'tow', 'coal', 'water', 'shed', 'blast', 'herd', 'limit', 'rival']
 
-export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1 } = {}) {
+export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = Math.random, players = 1, crew = 1 } = {}) {
   const ledger = {}
   const tally = new Float64Array(Math.max(1, players)) // per-player bonus points (co-op: Phase 13/14)
   const counts = { fares: 0, bounties: 0, bandits: 0, wrongArrest: 0, robbed: 0, leftBehind: 0, loans: 0, tows: 0, shed: 0, blast: 0, herd: 0, limit: 0, rival: 0, bridges: 0, bridgesClean: 0, boss: 0 }
   const marks = new Int32Array(Math.max(1, players)) // per-player Outlaw Ledger bits earned this run (shared/daily.js KINDS; the server checks the claim)
-  const s = { cash: 0, loan: 0, rep: 0, time: 0 }
+  const s = { cash: 0, loan: 0, rep: 0, time: 0, float: 0 }
   const listeners = []
   let perShovel = route.coalPerLeg / route.shovelsPerLeg
+  let size = crewOf(crew) // players riding (1-3): read when money moves, so a friend joining mid-run counts from then on
+  const solo = () => size === 1
+  const pot = () => CREW_SIZE.pot[size]
+  const earn = () => CREW_SIZE.bounty[size]
+  const floatOf = () => Math.round(route.float * (solo() ? CREW_SIZE.solo.float : 1))
 
   function reset() {
     for (const k of KINDS) ledger[k] = 0
     for (const k in counts) counts[k] = 0
     tally.fill(0)
     marks.fill(0)
-    s.cash = route.float
+    s.cash = s.float = floatOf()
     s.loan = 0
     s.rep = cfg.reputation
     s.time = 0
@@ -86,8 +94,20 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     get rep() {
       return s.rep
     },
+    // Players riding (1-3). Set before reset() for a new run (the float depends on it); mid-run it changes what money moves next.
+    get crew() {
+      return size
+    },
+    setCrew(n) {
+      size = crewOf(n)
+      // Before any money has moved (the crew is still sitting down), the float follows the crew size.
+      if (KINDS.every((k) => !ledger[k])) s.cash = s.float = floatOf()
+    },
+    get pot() {
+      return pot()
+    },
 
-    fare: (n = 1) => (counts.fares += n, gain('fares', route.fare * n)),
+    fare: (n = 1) => (counts.fares += n, gain('fares', route.fare * n * pot())),
     // Phase 17a: a Ledger entry earned by `player` (bit of shared/daily.js KINDS).
     mark(player, bit) {
       if (player >= 0 && player < marks.length && bit >= 0 && bit < 15) marks[player] |= 1 << bit
@@ -102,7 +122,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
       counts.bounties++
       if (bit >= 0) this.mark(player, bit)
       const t = route.bountyTiers
-      return gain('bounties', t[clamp(Math.round(tier), 0, t.length - 1)], player)
+      return gain('bounties', t[clamp(Math.round(tier), 0, t.length - 1)] * earn(), player)
     },
     // Personal-bonus points that are not money (Smooth Stop, green time, clean shovels, rescues).
     credit(player, points) {
@@ -110,7 +130,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     },
     banditDown(player = 0) {
       counts.bandits++
-      return gain('bandits', route.banditDrop ?? cfg.banditDrop, player)
+      return gain('bandits', (route.banditDrop ?? cfg.banditDrop) * earn(), player)
     },
     wrongArrest() {
       counts.wrongArrest++
@@ -120,7 +140,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     robbed() {
       counts.robbed++
       const [lo, hi] = cfg.penalty.robbery
-      return take('robbed', s.cash * (lo + random() * (hi - lo)))
+      return take('robbed', s.cash * (lo + random() * (hi - lo)) * (solo() ? CREW_SIZE.solo.robbery : 1))
     },
     // Phase 15: a bounded loss from a special bandit or an event ('shed' | 'blast' | 'herd'): what the box can cover, never below $0.
     fine(kind, amount) {
@@ -129,7 +149,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     },
     // Phase 15: a reward for foiling one (money only); it counts toward the player's personal share like a bounty.
     saved(amount, player = 0) {
-      return gain('bandits', amount, player)
+      return gain('bandits', amount * earn(), player)
     },
     leftBehind() {
       counts.leftBehind++
@@ -172,9 +192,9 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     tow() {
       counts.tows++
       s.rep += cfg.tow.rep
-      return take('tow', Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share)))
+      return take('tow', this.towCost())
     },
-    towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share))),
+    towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share * (solo() ? CREW_SIZE.solo.tow : 1)))),
 
     // The books at the end of the run -> the saveable result.
     // seatIds: the seats the payout is split between (co-op: those who rode; default every tally slot).
@@ -182,7 +202,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     result({ aboard = 0, time = s.time, legs = route.legs, seatIds = null, weights = null } = {}) {
       const fullness = clamp(aboard / route.fullAt, 0, 1)
       const share = clamp((fullness - 0.5) / 0.5, 0, 1) // 0% at half full or less, 100% when full
-      const bonus = Math.round(route.bonus * share)
+      const bonus = Math.round(route.bonus * share * pot())
       const repay = Math.ceil(s.loan * (1 + cfg.loan.interest) - 1e-9)
       const gross = s.cash + bonus
       const net = Math.max(0, gross - repay)
@@ -212,7 +232,9 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
         routeName: route.name,
         legs,
         time: Math.round(time),
-        float: route.float,
+        float: s.float,
+        crew: size,
+        pot: pot(),
         ledger: { ...ledger },
         counts: { ...counts },
         bonus: { amount: bonus, fullness, share, aboard, fullAt: route.fullAt },

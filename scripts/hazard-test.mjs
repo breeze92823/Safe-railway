@@ -1,39 +1,18 @@
-// Headless (Phase 15): many AI-played runs through the crew sim (bundled copy: run scripts/sync-shared.mjs first).
+// Headless (Phase 15): many scripted crew runs through the crew sim (bundled copy: run scripts/sync-shared.mjs first). No AI crew: the
+// players are scripts/crew-pay.mjs's (a full crew of 3 by default; `level` sets how well they play).
 //   node scripts/hazard-test.mjs            invariants over 200 runs per route (counts, caps, spacing, books)
 import assert from 'node:assert'
-import { createCrewSim, createCrewAi, HAZARDS } from '../../Safe-railway-backend/src/shared/crewSim.js'
+import { HAZARDS } from '../../Safe-railway-backend/src/shared/crewSim.js'
+import { playRun } from './crew-pay.mjs'
 
-function mulberry(a) {
-  return () => {
-    a |= 0
-    a = (a + 0x6d2b79f5) | 0
-    let t = Math.imul(a ^ (a >>> 15), 1 | a)
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
+const LEVELS = {
+  rookie: { catch: 0.55, wrong: 0.25, drop: 0.07, counter: 0.4 },
+  steady: { catch: 0.75, wrong: 0.12, drop: 0.11, counter: 0.6 },
+  veteran: { catch: 0.9, wrong: 0.05, drop: 0.16, counter: 0.8 },
 }
 
-export function run({ route = 2, seed = 1, level = 'steady', noHazards = false, seconds = 1800, onStep } = {}) {
-  const rand = mulberry(seed)
-  const sim = createCrewSim({ routeId: route, rand, noHazards, serial: seed })
-  const ai = createCrewAi({ gate: sim, rand, level })
-  for (let i = 0; i < 3; i++) (sim.setMode(i, 'ai'), ai.enable(i, true))
-  const log = []
-  const dt = 1 / 30
-  let t = 0
-  let lastIdx = -2
-  while (t < seconds && sim.run.state !== 'payout') {
-    sim.step(dt)
-    ai.think(dt)
-    onStep?.(sim, t)
-    t += dt
-    if (sim.manifest.index !== lastIdx) {
-      lastIdx = sim.manifest.index
-      sim.command(0, { c: 'manifest', tiers: [] })
-    }
-    for (const e of sim.drainEvents()) log.push({ ...e, at: t, s: sim.train.s, atkOn: !!sim.attack.active, hzOn: sim.hz.active, off: sim.station.offset })
-  }
-  return { sim, log, time: sim.run.time, net: sim.run.result?.net, result: sim.run.result }
+export function run({ route = 2, seed = 1, level = 'steady', noHazards = false, seconds = 1800, onStep, crew = 3 } = {}) {
+  return playRun({ route, seed, crew, noHazards, seconds, onStep, skill: LEVELS[level] ?? LEVELS.steady })
 }
 
 if (process.argv[1]?.endsWith('hazard-test.mjs')) {

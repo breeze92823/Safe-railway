@@ -1,5 +1,5 @@
 // Headless (Phase 16b): tunnels and bridge speed limits through the crew sim (run scripts/sync-shared.mjs first).
-//   npx vite-node scripts/feature-test.mjs [seeds]   invariants + what the limit costs per AI level
+//   npx vite-node scripts/feature-test.mjs [seeds]   invariants + what the limit costs per crew skill level
 import assert from 'node:assert'
 import { run } from './hazard-test.mjs'
 import { FEATURES } from '../src/config.js'

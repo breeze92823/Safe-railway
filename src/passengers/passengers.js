@@ -1,5 +1,6 @@
 import { Euler, Matrix4, Vector3 } from 'three'
-import { AUDIO, CHARACTER, DISGUISE, INSPECTION, LEDGER, OUTLAWS, PASSENGERS, STATION } from '../config.js'
+import { AUDIO, CHARACTER, CREW_SIZE, DISGUISE, INSPECTION, LEDGER, OUTLAWS, PASSENGERS, STATION } from '../config.js'
+import { crewSize } from '../crewSize.js'
 import { currentRoute } from '../routes.js'
 import { onRebase } from '../origin.js'
 import { player } from '../player.js'
@@ -496,7 +497,8 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     const R = crowdSeed ? mulberry32(crowdSeed) : rand // crew run: one seed per stop, so everyone sees (and is judged on) the same crowd
     crowdSeed = 0
     const sc = scripted ? scripted(st) : null
-    const k = sc ? 1 : OUTLAWS.perStation[0] + Math.floor(R() * (OUTLAWS.perStation[1] - OUTLAWS.perStation[0] + 1))
+    const [k0, k1] = CREW_SIZE.outlaws[crewSize()] // fewer outlaws for fewer hands (a full crew: OUTLAWS.perStation)
+    const k = sc ? 1 : k0 + Math.floor(R() * (k1 - k0 + 1))
     const kinds = DISGUISE.kinds.slice()
     const outlaws = []
     for (let i = 0; i < k; i++) {
@@ -517,7 +519,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
     // Phase 16b: on Routes 3-6 one of a stop's outlaws can be an accomplice (the last one, never the lesson's): a helper whose poster
     // says so, who pays the lowest bounty and stays quiet until the next bandit attack (bandits/reveal.js).
-    if (!sc && k > 1 && R() < (OUTLAWS.accomplice[currentRoute().id] ?? 0)) {
+    if (!sc && k > 1 && R() < (OUTLAWS.accomplice[currentRoute().id] ?? 0) * CREW_SIZE.accomplice[crewSize()]) {
       const h = outlaws[outlaws.length - 1]
       h.outlaw.helper = true
       h.outlaw.crime = OUTLAWS.helperCrime

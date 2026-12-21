@@ -12,7 +12,7 @@ import './events.css'
 //   - one health bar (DOM, cheap on every preset): the gang's name, his name, the phase and what to do.
 const PHASE_TEXT = ['', 'Shoot his gang down first', 'Shoot the rider: his horse wears armour', 'Rope him to finish it!']
 
-export function createBossWorld({ riders, director, run, hud, music, sfx, getRoute, net = null, soloAi = null }) {
+export function createBossWorld({ riders, director, run, hud, music, sfx, getRoute, net = null }) {
   const bar = document.createElement('div')
   bar.className = 'boss-bar'
   bar.innerHTML = '<div class="boss-name"></div><div class="boss-track"><i></i></div><div class="boss-tip"></div>'
@@ -42,7 +42,8 @@ export function createBossWorld({ riders, director, run, hud, music, sfx, getRou
       return run.economy
     },
     payee: () => 0,
-    isHuman: () => true, // solo: the only human seat is the player's (seat 0)
+    isHuman: () => true, // solo: the only seat is the player's (seat 0)
+    crew: () => 1, // solo: a lone player meets a weaker boss (CREW_SIZE.bossHp)
     onEnd: () => {},
   }
 
@@ -134,7 +135,6 @@ export function createBossWorld({ riders, director, run, hud, music, sfx, getRou
   director.onEnd?.(() => {
     if (!net) rules?.abort()
   })
-  soloAi?.attachBoss?.({ hit: (seat, part, w) => !!rules?.hit(seat, part, w) })
 
   return {
     handle,
@@ -148,9 +148,6 @@ export function createBossWorld({ riders, director, run, hud, music, sfx, getRou
     expect(escorts) {
       expecting = true
       pending = escorts
-    },
-    fillView(v) {
-      v.bossPhase = view.on ? view.phase : 0
     },
     update(dt) {
       if (serial !== run.serial) newRun()

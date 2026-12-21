@@ -1,4 +1,4 @@
-import { BOSS as B } from '../config.js'
+import { BOSS as B, CREW_SIZE, crewOf } from '../config.js'
 
 // The gang boss (Phase 16c), headless: the SAME rules run in the crew room (shared/crewSim.js) and in the solo game. Nobody draws
 // anything here. The owner starts it in an attack slot (`start()` returns the number of escort riders), forwards what the clients
@@ -12,7 +12,7 @@ import { BOSS as B } from '../config.js'
 // the last point is a rope or a shove from a HUMAN seat (the AI never finishes him and never collects). He rides off after
 // BOSS.length seconds: the cash box is robbed a little (capped), the run goes on. A failed fight costs, it never fails a run.
 //
-// host: { emit(k, d), economy, payee(seat), isHuman(seat), onEnd(beaten) }
+// host: { emit(k, d), economy, payee(seat), isHuman(seat), onEnd(beaten), crew?() }  crew = players riding (CREW_SIZE scales hp and escorts)
 
 export function createBoss({ route, rand = Math.random, host, enabled = true }) {
   const rid = route.id
@@ -77,10 +77,11 @@ export function createBoss({ route, rand = Math.random, host, enabled = true }) 
     start() {
       st.on = true
       st.id = ++serial
-      st.max = st.hp = B.hp[rid] ?? 30
+      const n = crewOf(host.crew?.() ?? 3)
+      st.max = st.hp = Math.max(4, Math.round((B.hp[rid] ?? 30) * CREW_SIZE.bossHp[n]))
       st.phase = 0
       st.t = 0
-      st.escorts = B.escorts[rid] ?? 4
+      st.escorts = Math.min(B.escorts[rid] ?? 4, CREW_SIZE.riders[n][1])
       st.escortsDown = 0
       st.gang = Math.floor(rand() * B.names.length)
       st.boss = Math.floor(rand() * B.bosses.length)
