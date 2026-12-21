@@ -5,20 +5,21 @@ import {
   Color,
   CylinderGeometry,
   Group,
+  IcosahedronGeometry,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   PlaneGeometry,
   Quaternion,
-  SphereGeometry,
   TorusGeometry,
   Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { AUDIO, BOILER, ENGINE, TRAIN } from '../config.js'
 import { inputState, isHeld, isLocked, onKey, onKeyUp } from '../input.js'
-import { paintSoftDot, toTexture } from '../textures.js'
+import { mulberry32, paintSoftDot, toTexture } from '../textures.js'
+import { buildCabInterior, COL, merge, MOUTH_FRONT, paintDoor, paintFire, tint } from './cabInterior.js'
 import { request } from '../audio/music.js'
 import { vibrate } from '../audio/engineAudio.js'
 
@@ -41,7 +42,8 @@ const TAU = Math.PI * 2
 const v3 = (x, y, z) => new Vector3(x, y, z)
 const smooth = (t) => t * t * (3 - 2 * t)
 
-function paintDial() {
+// Gauge faces: cream with a printed scale like the reference. 'steam' keeps the coloured gameplay zones; 'brake' reads 0 to 1.0.
+function paintDial(kind) {
   const c = document.createElement('canvas')
   c.width = c.height = 256
   const g = c.getContext('2d')
@@ -49,24 +51,35 @@ function paintDial() {
   g.beginPath()
   g.arc(128, 128, 128, 0, TAU)
   g.fill()
-  g.fillStyle = '#f3e8cf'
+  const face = g.createRadialGradient(110, 100, 10, 128, 128, 120)
+  face.addColorStop(0, '#fbf3df')
+  face.addColorStop(1, '#ddd2b6')
+  g.fillStyle = face
   g.beginPath()
   g.arc(128, 128, 118, 0, TAU)
   g.fill()
   const a = (p) => -1.25 * Math.PI + p * 1.5 * Math.PI
-  const Z = BOILER.zones
-  const bands = [
-    [0, Z.cold, '#5d8fc4'],
-    [Z.cold, Z.low, '#d6b74a'],
-    [Z.low, Z.green, '#3fae4a'],
-    [Z.green, Z.hot, '#e8822a'],
-    [Z.hot, 1, '#d6302a'],
-  ]
-  g.lineWidth = 22
-  for (const [p0, p1, col] of bands) {
-    g.strokeStyle = col
+  if (kind === 'steam') {
+    const Z = BOILER.zones
+    const bands = [
+      [0, Z.cold, '#5d8fc4'],
+      [Z.cold, Z.low, '#d6b74a'],
+      [Z.low, Z.green, '#3fae4a'],
+      [Z.green, Z.hot, '#e8822a'],
+      [Z.hot, 1, '#d6302a'],
+    ]
+    g.lineWidth = 22
+    for (const [p0, p1, col] of bands) {
+      g.strokeStyle = col
+      g.beginPath()
+      g.arc(128, 128, 96, a(p0), a(p1))
+      g.stroke()
+    }
+  } else {
+    g.lineWidth = 12
+    g.strokeStyle = '#b8402e'
     g.beginPath()
-    g.arc(128, 128, 96, a(p0), a(p1))
+    g.arc(128, 128, 100, a(0.8), a(1))
     g.stroke()
   }
   g.strokeStyle = '#2a1c12'
@@ -80,137 +93,212 @@ function paintDial() {
     g.stroke()
   }
   g.fillStyle = '#2a1c12'
-  g.font = '700 26px Fredoka, "Arial Black", sans-serif'
   g.textAlign = 'center'
-  g.fillText('STEAM', 128, 196)
+  g.textBaseline = 'middle'
+  if (kind === 'brake') {
+    g.font = '600 17px Fredoka, "Arial Black", sans-serif'
+    for (let i = 0; i <= 5; i++) {
+      const ang = a(i / 5)
+      g.fillText(i === 5 ? '1.0' : i === 0 ? '0' : `.${i * 2}`, 128 + Math.cos(ang) * 47, 128 + Math.sin(ang) * 47)
+    }
+  }
+  g.font = '700 24px Fredoka, "Arial Black", sans-serif'
+  g.fillText(kind === 'steam' ? 'STEAM' : 'BRAKE', 128, 192)
   return toTexture(c, { srgb: true, anisotropy: 4 })
 }
 
-// Builds the moving parts as children of the engine body (car space).
+// Builds the moving parts (plus the static interior from cabInterior.js) under one group in car space. The group is hidden when the
+// camera is far from the cab (see update), so the whole interior costs nothing outside it. Moving metal parts share two vertex-coloured
+// materials (metal and matte) so iron arms, brass grips and wooden shafts are one draw each.
 function buildParts(body) {
-  const iron = new MeshStandardMaterial({ color: '#3a4048', roughness: 0.4, metalness: 0.7 })
-  const brass = new MeshStandardMaterial({ color: TRAIN.colors.brass, roughness: 0.28, metalness: 1 })
-  const red = new MeshStandardMaterial({ color: '#b02a1e', roughness: 0.45 })
-  const wood = new MeshStandardMaterial({ color: '#6b3f22', roughness: 0.7 })
-  const parts = {}
+  const root = new Group()
+  root.name = 'cab'
+  body.add(root)
+  root.add(buildCabInterior())
+  const metal = new MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.8 })
+  const matte = new MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.15 })
+  const parts = { root }
   const G = K.gauge
 
-  // Gauge: dial (unlit, so it stays readable; dimmed at night like a lantern-lit face) and needle.
-  const dialMat = new MeshBasicMaterial({ map: paintDial() })
+  // Twin gauges on one bracket (they rattle together): the live steam gauge at +x and the brake gauge at -x. Faces are unlit so they
+  // stay readable (dimmed at night like lantern-lit faces).
   const dial = new Group()
-  dial.position.set(G.x, F + G.y, BH + 0.085) // in front of the brass mount and its black backing
-  const face = new Mesh(new CircleGeometry(G.radius, 32), dialMat)
-  dial.add(face)
-  const needleGeo = new BoxGeometry(0.012, G.radius * 0.88, 0.006)
-  needleGeo.translate(0, G.radius * 0.88 * 0.5 - 0.025, 0)
-  const needleHub = new CylinderGeometry(0.018, 0.018, 0.01, 10)
+  dial.position.set(0, F + G.y, BH + 0.085)
+  const dialMat = new MeshBasicMaterial({ map: paintDial('steam') })
+  const brakeDialMat = new MeshBasicMaterial({ map: paintDial('brake') })
+  const faceGeo = new CircleGeometry(G.radius, 28)
+  const face = new Mesh(faceGeo, dialMat)
+  face.position.x = G.x
+  const face2 = new Mesh(faceGeo, brakeDialMat)
+  face2.position.x = -G.x
+  const needleGeo = new BoxGeometry(0.011, G.radius * 0.88, 0.006)
+  needleGeo.translate(0, G.radius * 0.88 * 0.5 - 0.022, 0)
+  const needleHub = new CylinderGeometry(0.016, 0.016, 0.01, 10)
   needleHub.rotateX(Math.PI / 2)
-  const needle = new Mesh(mergeGeometries([needleGeo, needleHub]), new MeshBasicMaterial({ color: '#a0140e' }))
-  needle.position.z = 0.008
-  dial.add(needle)
-  body.add(dial)
+  const needleShape = mergeGeometries([needleGeo, needleHub])
+  const needleMat = new MeshBasicMaterial({ color: '#a0140e' })
+  const needle = new Mesh(needleShape, needleMat)
+  needle.position.set(G.x, 0, 0.008)
+  const needle2 = new Mesh(needleShape, new MeshBasicMaterial({ color: '#1d1a17' }))
+  needle2.position.set(-G.x, 0, 0.008)
+  dial.add(face, face2, needle, needle2)
+  root.add(dial)
   parts.dial = dial
   parts.dialMat = dialMat
+  parts.brakeDialMat = brakeDialMat
   parts.needle = needle
+  parts.needle2 = needle2
 
   // Water glass level (boiler water).
   const glassGeo = new BoxGeometry(0.04, 0.42, 0.02)
   glassGeo.translate(0, 0.21, 0)
   const glass = new Mesh(glassGeo, new MeshStandardMaterial({ color: '#7fc0dc', roughness: 0.1, emissive: new Color('#1c4f66'), emissiveIntensity: 0.6 }))
   glass.position.set(-0.5, F + 1.11, BH + 0.065)
-  body.add(glass)
+  root.add(glass)
   parts.glass = glass
 
-  // Throttle (regulator) lever: pivot on the backhead, arm along +Y, swung about X.
+  // Throttle (regulator) lever: iron arm, a latch rod and a brass grip; pivot on the backhead, swung about X.
   const T = K.throttle
-  const thrArm = new BoxGeometry(0.05, T.length, 0.05)
-  thrArm.translate(0, T.length / 2, 0)
-  const thrKnob = new SphereGeometry(0.055, 10, 6)
-  thrKnob.translate(0, T.length, 0)
-  const throttle = new Mesh(mergeGeometries([thrArm, thrKnob]), iron)
+  const throttle = new Mesh(
+    merge([
+      tint(new BoxGeometry(0.045, T.length, 0.045), COL.iron, 0, T.length / 2, 0),
+      tint(new BoxGeometry(0.012, T.length * 0.75, 0.012), COL.steel, 0, T.length * 0.42, -0.035),
+      tint(new CylinderGeometry(0.03, 0.026, 0.17, 8), COL.brass, 0, T.length + 0.075, 0),
+      tint(new BoxGeometry(0.06, 0.03, 0.06), COL.iron, 0, T.length - 0.02, 0),
+      tint(new CylinderGeometry(0.035, 0.035, 0.08, 8), COL.iron, 0, 0, 0, 0, 0, Math.PI / 2),
+    ]),
+    metal,
+  )
   throttle.position.set(T.x, F + T.y, BH + 0.12)
-  body.add(throttle)
+  root.add(throttle)
   parts.throttle = throttle
 
-  // Brake: a long floor lever with a wooden grip.
+  // Brake: the tall floor lever over the toothed quadrant, iron with a brass handle and a squeeze latch.
   const B = K.brake
-  const brkArm = new BoxGeometry(0.06, B.length, 0.06)
-  brkArm.translate(0, B.length / 2, 0)
-  const brkGrip = new CylinderGeometry(0.035, 0.035, 0.22, 8)
-  brkGrip.translate(0, B.length + 0.08, 0)
-  const brake = new Group()
+  const brake = new Mesh(
+    merge([
+      tint(new BoxGeometry(0.06, B.length, 0.06), COL.iron, 0, B.length / 2, 0),
+      tint(new BoxGeometry(0.015, B.length * 0.85, 0.015), COL.steel, 0, B.length * 0.45, -0.045),
+      tint(new BoxGeometry(0.05, 0.05, 0.03), COL.steel, 0, 0.51, -0.045), // the pawl that drops into the teeth
+      tint(new CylinderGeometry(0.035, 0.032, 0.22, 8), COL.brass, 0, B.length + 0.08, 0),
+      tint(new BoxGeometry(0.03, 0.12, 0.05), COL.steel, 0, B.length - 0.03, -0.05, 0.25),
+      tint(new CylinderGeometry(0.045, 0.045, 0.1, 8), COL.iron, 0, 0, 0, 0, 0, Math.PI / 2),
+    ]),
+    metal,
+  )
   brake.position.set(B.x, F + 0.1, B.z)
-  brake.add(new Mesh(brkArm, red), new Mesh(brkGrip, wood))
-  body.add(brake)
+  root.add(brake)
   parts.brake = brake
 
-  // Firebox door, hinged on its left edge. The fire behind it is a bright plane.
+  // Fire behind the butterfly doors: a painted flame wall and a bed of glowing lumps, one draw (texture x vertex colour x the live
+  // fire colour). The lumps sample the white-hot bottom of the texture.
   const D = K.door
-  const fireMat = new MeshBasicMaterial({ color: new Color(1, 0.45, 0.12), toneMapped: false })
-  const fire = new Mesh(new PlaneGeometry(D.width - 0.02, D.height - 0.02), fireMat)
-  fire.position.set(0, F + D.y, BH + 0.012)
-  body.add(fire)
-  const doorGeo = new BoxGeometry(D.width - 0.06, D.height - 0.06, 0.04)
-  doorGeo.translate((D.width - 0.06) / 2, 0, 0)
-  const handle = new BoxGeometry(0.03, 0.12, 0.05)
-  handle.translate(D.width - 0.14, 0, 0.04)
-  const door = new Mesh(mergeGeometries([doorGeo, handle]), new MeshStandardMaterial({ color: '#1b1c1f', roughness: 0.5, metalness: 0.6 }))
-  door.position.set(-(D.width - 0.06) / 2, F + D.y, BH + 0.045)
-  body.add(door)
-  parts.door = door
+  const fireTex = paintFire()
+  const firePlane = tint(new PlaneGeometry(0.62, 0.5), '#ffffff')
+  const fireParts = [firePlane]
+  const fr = mulberry32(5)
+  for (let i = 0; i < 11; i++) {
+    const lump = tint(new IcosahedronGeometry(0.035 + fr() * 0.02, 0), fr() < 0.4 ? '#5a2a14' : '#ffffff', (fr() - 0.5) * 0.5, -0.2 + fr() * 0.05, 0.01 + fr() * 0.04, fr() * 3, fr() * 3, 0, true)
+    const uv = lump.attributes.uv
+    for (let j = 0; j < uv.count; j++) uv.setXY(j, 0.3 + fr() * 0.4, 0.05 + fr() * 0.1)
+    fireParts.push(lump)
+  }
+  const fireMat = new MeshBasicMaterial({ map: fireTex, vertexColors: true, color: new Color(1, 0.45, 0.12), toneMapped: false })
+  const fire = new Mesh(merge(fireParts), fireMat)
+  fire.position.set(0, F + D.y, BH + 0.07)
+  root.add(fire)
+
+  // Butterfly firebox doors: two perforated halves hinged on the outer edges of the mouth. Their holes glow with the fire when shut.
+  const doorTex = paintDoor()
+  const doorMat = new MeshStandardMaterial({ map: doorTex.map, emissiveMap: doorTex.glow, emissive: new Color('#ff5a14'), emissiveIntensity: 0, vertexColors: true, roughness: 0.5, metalness: 0.6 })
+  const half = (s) =>
+    merge([
+      tint(new BoxGeometry(0.31, 0.5, 0.035), '#ffffff', s * 0.155, 0, 0),
+      tint(new BoxGeometry(0.035, 0.1, 0.035), '#8d9199', s * 0.27, 0, 0.03), // handle
+      tint(new CylinderGeometry(0.018, 0.018, 0.44, 6), '#8d9199', 0, 0, 0), // hinge barrel
+    ])
+  const doorL = new Mesh(half(1), doorMat)
+  doorL.position.set(-0.315, F + D.y, MOUTH_FRONT + 0.02)
+  const doorR = new Mesh(half(-1), doorMat)
+  doorR.position.set(0.315, F + D.y, MOUTH_FRONT + 0.02)
+  root.add(doorL, doorR)
+  parts.door = doorL
+  parts.door2 = doorR
+  parts.doorMat = doorMat
   parts.fireMat = fireMat
 
   // Fake firelight (no real light): additive glow quads in front of the door and on the floor.
   const dot = toTexture(paintSoftDot(64))
   const glowMat = new MeshBasicMaterial({ map: dot, color: new Color(1, 0.5, 0.15), transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false, toneMapped: false })
   const halo = new Mesh(new PlaneGeometry(1.3, 1.1), glowMat)
-  halo.position.set(0, F + D.y + 0.05, BH + 0.3)
+  halo.position.set(0, F + D.y + 0.05, BH + 0.32)
   halo.renderOrder = 3
-  body.add(halo)
+  root.add(halo)
   const floorMat = glowMat.clone()
   const floorGlow = new Mesh(new PlaneGeometry(1.9, 1.6), floorMat)
   floorGlow.rotation.x = -Math.PI / 2
-  floorGlow.position.set(0, F + 0.07, BH + 0.75)
+  floorGlow.position.set(0, F + 0.075, BH + 0.75)
   floorGlow.renderOrder = 3
-  body.add(floorGlow)
+  root.add(floorGlow)
   parts.glowMat = glowMat
   parts.floorMat = floorMat
 
-  // Whistle cord from a pulley under the roof, with a brass handle.
-  const cordGeo = new BoxGeometry(0.012, 0.36, 0.012)
-  cordGeo.translate(0, -0.18, 0)
-  const cordHandle = new BoxGeometry(0.14, 0.035, 0.035)
-  cordHandle.translate(0, -0.37, 0)
-  const cord = new Mesh(mergeGeometries([cordGeo, cordHandle]), brass)
+  // Whistle chain from the pulley under the roof with a brass D-handle (the reference's chain pull).
+  const chain = []
+  for (let i = 0; i < 9; i++) chain.push(tint(new TorusGeometry(0.017, 0.0045, 3, 6), '#4a4d52', 0, -0.02 - i * 0.031, 0, 0, i % 2 ? Math.PI / 2 : 0, Math.PI / 2))
+  chain.push(tint(new TorusGeometry(0.055, 0.011, 5, 10, Math.PI), COL.brass, 0, -0.31, 0, 0, 0, Math.PI))
+  chain.push(tint(new BoxGeometry(0.13, 0.016, 0.016), COL.brass, 0, -0.31, 0))
+  chain.push(tint(new CylinderGeometry(0.014, 0.014, 0.09, 6), '#e0b45a', 0, -0.365, 0, 0, 0, Math.PI / 2)) // the grip
+  const cord = new Mesh(merge(chain), metal)
   cord.position.set(K.whistle.x, F + 2.0, K.whistle.z)
-  body.add(cord)
+  root.add(cord)
   parts.cord = cord
 
-  // Water valve (injector) wheel.
-  const V = K.valve
-  const wheelParts = [new TorusGeometry(V.radius, 0.017, 6, 18)]
-  for (let i = 0; i < 3; i++) {
-    const spoke = new BoxGeometry(V.radius * 2, 0.02, 0.015)
-    spoke.rotateZ((i * Math.PI) / 3)
-    wheelParts.push(spoke)
+  // Water valve (injector) wheel: red, five spokes.
+  const VV = K.valve
+  const wheelParts = [tint(new TorusGeometry(VV.radius, 0.018, 6, 18), COL.red)]
+  for (let i = 0; i < 5; i++) {
+    const spoke = new BoxGeometry(VV.radius, 0.022, 0.016)
+    spoke.translate(VV.radius / 2, 0, 0)
+    wheelParts.push(tint(spoke, COL.red, 0, 0, 0, 0, 0, (i * TAU) / 5))
   }
-  const valve = new Mesh(mergeGeometries(wheelParts), red)
-  valve.position.set(V.x, F + V.y, BH + 0.1)
-  body.add(valve)
+  wheelParts.push(tint(new CylinderGeometry(0.03, 0.03, 0.05, 8), COL.brass, 0, 0, 0.01, Math.PI / 2))
+  const valve = new Mesh(merge(wheelParts), matte)
+  valve.position.set(VV.x, F + VV.y, BH + 0.1)
+  root.add(valve)
   parts.valve = valve
 
-  // Shovel: handle along +Y from the blade.
-  const shaft = new CylinderGeometry(0.018, 0.018, 0.95, 6)
-  shaft.translate(0, 0.55, 0)
-  const blade = new BoxGeometry(0.24, 0.02, 0.28)
-  blade.translate(0, 0, 0.04)
-  const grip = new BoxGeometry(0.12, 0.03, 0.03)
-  grip.translate(0, 1.02, 0)
-  const shovel = new Mesh(mergeGeometries([shaft, blade, grip]), iron)
-  body.add(shovel)
+  // Shovel: wooden shaft and D-grip, steel blade with raised sides; handle along +Y from the blade. Carries a few lumps when loaded.
+  const shovel = new Mesh(
+    merge([
+      tint(new CylinderGeometry(0.019, 0.019, 0.9, 6), COL.wood, 0, 0.53, -0.02),
+      tint(new BoxGeometry(0.06, 0.08, 0.03), COL.steel, 0, 0.06, -0.08), // socket
+      tint(new BoxGeometry(0.25, 0.014, 0.28), COL.steel, 0, 0, 0.06),
+      tint(new BoxGeometry(0.014, 0.05, 0.26), COL.steel, 0.12, 0.02, 0.06),
+      tint(new BoxGeometry(0.014, 0.05, 0.26), COL.steel, -0.12, 0.02, 0.06),
+      tint(new BoxGeometry(0.25, 0.06, 0.014), COL.steel, 0, 0.025, -0.075),
+      tint(new TorusGeometry(0.055, 0.012, 4, 8, Math.PI), COL.wood, 0, 0.98, -0.02),
+      tint(new CylinderGeometry(0.014, 0.014, 0.11, 6), COL.wood, 0, 1.035, -0.02, 0, 0, Math.PI / 2),
+    ]),
+    matte,
+  )
+  const load = new Mesh(
+    merge([
+      tint(new IcosahedronGeometry(0.06, 0), COL.coal, -0.05, 0.05, 0.05, 0.4, 1, 0, true),
+      tint(new IcosahedronGeometry(0.055, 0), COL.coal, 0.06, 0.045, 0.08, 1.2, 0.3, 0, true),
+      tint(new IcosahedronGeometry(0.05, 0), COL.coal, 0.01, 0.08, 0.0, 2, 2.5, 0, true),
+    ]),
+    matte,
+  )
+  load.visible = false
+  shovel.add(load)
+  root.add(shovel)
   parts.shovel = shovel
+  parts.load = load
 
-  for (const m of [throttle, door, cord, valve, shovel, glass]) m.castShadow = false
+  root.traverse((m) => {
+    m.castShadow = false
+  })
   return parts
 }
 
@@ -240,6 +328,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
   }
   // Needle: angle in pressure units, spring-damped.
   const needle = { a: sim.pressure, v: 0, kick: 0 }
+  let brakeNeedle = 0
 
   // --- Helpers ---
   const bodyWorld = new Matrix4()
@@ -256,11 +345,12 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
   const targets = [
     { name: 'throttle', label: 'Throttle <kbd>E</kbd><kbd>Q</kbd> or drag', p: v3(0, 0, 0), r: 0.16 },
     { name: 'brake', label: 'Brake <kbd>X</kbd><kbd>Z</kbd> or drag', p: v3(0, 0, 0), r: 0.2 },
-    { name: 'door', label: 'Firebox door <kbd>G</kbd>', p: v3(0, F + K.door.y, BH + 0.1), r: 0.3 },
+    { name: 'door', label: 'Firebox door <kbd>G</kbd>', p: v3(0, F + K.door.y, MOUTH_FRONT + 0.03), r: 0.32 },
     { name: 'whistle', label: 'Whistle <kbd>H</kbd> (hold)', p: v3(0, 0, 0), r: 0.14 },
     { name: 'valve', label: 'Water valve <kbd>J</kbd>', p: v3(K.valve.x, F + K.valve.y, BH + 0.1), r: 0.17 },
     { name: 'coal', label: 'Coal: hold to shovel <kbd>C</kbd>', p: v3(K.coalGate.x, F + K.coalGate.y, K.coalGate.z - 0.4), r: 0.55 },
-    { name: 'gauge', label: 'Steam pressure', p: v3(K.gauge.x, F + K.gauge.y, BH + 0.08), r: 0.19 },
+    { name: 'gauge', label: 'Steam pressure', p: v3(K.gauge.x, F + K.gauge.y, BH + 0.08), r: 0.18 },
+    { name: 'brakeGauge', label: 'Brake pressure', p: v3(-K.gauge.x, F + K.gauge.y, BH + 0.08), r: 0.18 },
   ]
   let hovered = null
 
@@ -485,6 +575,8 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
   const posA = new Vector3()
   const posB = new Vector3()
   const doorLocal = v3(0, F + K.door.y + 0.02, BH + 0.08)
+  const lodV = new Vector3()
+  const LOD = K.interiorLod
   let fxTimer = { safety: 0, whistle: 0, injector: 0, sparks: 0, burst: 0, leaks: 0 }
   let time = 0
   let night = 0
@@ -542,6 +634,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
         if (blend >= 1) ctl.shovel = 'rest'
         break
     }
+    parts.load.visible = ctl.shovel === 'hold' || ctl.shovel === 'throw' || (ctl.shovel === 'scoop' && ctl.shovelT > W * 0.7)
     sh.position.copy(posA)
     dirTmp.copy(hands).sub(posA).normalize()
     qTmp.setFromUnitVectors(upY, dirTmp)
@@ -577,6 +670,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
       night = t
       const k = 1 - t * 0.35
       parts.dialMat.color.setRGB(k * (1 + hintGlow * 1.1), k * (1 + hintGlow * 0.7), k * (1 + hintGlow * 0.15))
+      parts.brakeDialMat.color.setScalar(k)
     },
     update(dt) {
       time += dt
@@ -588,6 +682,10 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
       const inCab = riding.inCab
       if (wasInCab && !inCab) endControls() // walked out of the cab with a lever or the shovel in hand
       wasInCab = inCab
+      // Interior LOD: the detailed cab (static and moving parts) is drawn only near the cab; hysteresis stops flicker at the edge.
+      const camD2 = worldOf(0, F + 1.2, K.z, lodV).distanceToSquared(camera.position)
+      const lodR = parts.root.visible ? LOD.hide : LOD.show
+      parts.root.visible = inCab || camD2 < lodR * lodR
 
       // --- Held keys and mouse drags on the levers ---
       if (inCab) {
@@ -615,7 +713,8 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
       const B = K.brake
       parts.brake.rotation.x = B.released + (B.applied - B.released) * sim.brake
       ctl.door += ((sim.doorOpen ? 1 : 0) - ctl.door) * (1 - Math.exp(-9 * dt))
-      parts.door.rotation.y = -1.95 * ctl.door
+      parts.door.rotation.y = -1.75 * ctl.door
+      parts.door2.rotation.y = 1.75 * ctl.door
       ctl.valve += ((sim.valveOpen ? 1 : 0) - ctl.valve) * (1 - Math.exp(-6 * dt))
       parts.valve.rotation.z = -ctl.valve * 4.7
       ctl.whistleLevel += ((sim.whistle ? 1 : 0) - ctl.whistleLevel) * (1 - Math.exp(-(sim.whistle ? 25 : 12) * dt))
@@ -647,9 +746,11 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
         needle.v *= -0.4
       }
       parts.needle.rotation.z = 0.75 * Math.PI - needle.a * 1.5 * Math.PI
+      brakeNeedle += (Math.min(1, Math.max(0, sim.brakeForce ?? sim.brake)) - brakeNeedle) * (1 - Math.exp(-6 * dt))
+      parts.needle2.rotation.z = 0.75 * Math.PI - brakeNeedle * 1.5 * Math.PI
       // Gauge glass rattles in its mount when hot.
       const jig = rattle * 0.08
-      parts.dial.position.x = K.gauge.x + (jig ? (Math.random() - 0.5) * jig : 0)
+      parts.dial.position.x = jig ? (Math.random() - 0.5) * jig : 0
       parts.dial.position.y = F + K.gauge.y + (jig ? (Math.random() - 0.5) * jig : 0)
 
       // --- Firebox glow (no real light) ---
@@ -659,6 +760,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
       const open = ctl.door
       parts.glowMat.opacity = Math.min(1, heat * (0.12 + open * 0.75) * flicker * (1 + night * 0.4))
       parts.floorMat.opacity = Math.min(1, heat * (0.06 + open * 0.6) * flicker * (1 + night * 0.5))
+      parts.doorMat.emissiveIntensity = heat * flicker * (1 - open) * (0.55 + night * 0.6) // the perforations glow when shut
 
       // --- Effects (pooled particles) ---
       const p = sim.pressure
@@ -748,6 +850,9 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
         let label = hovered?.label ?? null
         if (hovered?.name === 'gauge') {
           if (refreshText) gaugeLabel = `Steam pressure: <b>${zoneShown.toUpperCase()}</b> ${Math.round(p * 100)}%`
+          label = gaugeLabel
+        } else if (hovered?.name === 'brakeGauge') {
+          if (refreshText) gaugeLabel = `Brake: <b>${Math.round(sim.brakeForce * 100)}%</b>`
           label = gaugeLabel
         }
         hud.setCrosshair(locked, !!hovered, label)

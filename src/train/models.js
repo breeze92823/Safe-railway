@@ -8,10 +8,8 @@ import {
   Matrix4,
   Mesh,
   MeshStandardMaterial,
-  IcosahedronGeometry,
   Quaternion,
   SphereGeometry,
-  TorusGeometry,
   Vector2,
   Vector3,
 } from 'three'
@@ -50,9 +48,8 @@ export function createMaterials() {
     // Side mirrors: polished metal that picks up the scene's environment map (a free reflection, no render target).
     mirror: m('#dbe9f3', { roughness: 0.04, metalness: 1, envMapIntensity: 1.6 }),
     lamp: m(C.lamp, { emissive: new Color(C.lamp), emissiveIntensity: 1.2 }),
-    // Phase 17: the cab's diamond-plate floor and the cream gauge faces (the reference cab: dark metal, brass fittings).
+    // Phase 17: the cab's diamond-plate floor (the reference cab: dark metal, brass fittings).
     plate: m('#8a8f96', { roughness: 0.55, metalness: 0.5, map: plateTexture() }),
-    cream: m('#e9e2cf', { roughness: 0.5 }),
   }
 }
 
@@ -140,59 +137,6 @@ function ladderMesh(b, x, face, e, y0, y1) {
   for (let y = y0 + 0.3; y <= top + 1e-3; y += 0.3) b.box('iron', 0.4, 0.035, 0.035, x, y, zc)
 }
 
-// Phase 17: the driver's cab dressed like the reference (dark charcoal metal, a rounded backhead with a brass pipe arc over its top, twin
-// gauges on a bracket, brass hand-wheels and levers, window frames, a coal bin, diamond-plate floor). Everything is static and merged into the
-// engine's existing meshes (iron / black / brass / coal) plus the cab-only plate and cream materials: about 70 boxes and a few small
-// curves, no new draw calls beyond the two materials. The moving parts (needle, throttle, door, valves) stay in cab.js.
-function wheel(b, x, y, z, r = 0.075) {
-  b.add('brass', new TorusGeometry(r, 0.012, 5, 12), x, y, z)
-  b.box('brass', r * 2, 0.014, 0.014, x, y, z)
-  b.box('brass', 0.014, r * 2, 0.014, x, y, z)
-  b.cyl('brass', 0.02, 0.05, x, y, z - 0.02, 'z', 6)
-}
-function cabDetail(b, { floor, cabZ, cabD, bh, boilerY }) {
-  const zf = bh + 0.02
-  // Rounded backhead: a dark disc with a raised panel and seams, and a copper pipe arcing over the top (the reference's centrepiece).
-  b.add('iron', new CylinderGeometry(0.97, 0.97, 0.1, 28).rotateX(Math.PI / 2), 0, boilerY + 0.08, bh - 0.02)
-  b.add('iron', new CylinderGeometry(0.86, 0.9, 0.06, 28).rotateX(Math.PI / 2), 0, boilerY + 0.08, bh + 0.03)
-  b.box('iron', 0.03, 1.6, 0.03, 0, boilerY + 0.08, zf + 0.03) // the vertical seam
-  b.add('brass', new TorusGeometry(0.93, 0.024, 6, 24, Math.PI), 0, boilerY + 0.08, zf + 0.04)
-  // Twin gauges on a bracket above the door: the live one (cab.js) sits at TRAIN.cab.gauge; this is its twin.
-  const gy = floor + 1.52
-  b.box('iron', 0.74, 0.07, 0.08, 0.27, gy - 0.26, zf + 0.04) // bracket
-  b.cyl('brass', 0.2, 0.05, 0.06, gy, zf + 0.04, 'z', 20) // twin rim (x = live x - 0.42)
-  b.cyl('cream', 0.165, 0.02, 0.06, gy, zf + 0.075, 'z', 20)
-  b.box('black', 0.012, 0.13, 0.01, 0.06, gy + 0.03, zf + 0.09, 0, 0, 0.9) // its needle
-  for (const x of [0.06, 0.48]) b.add('brass', new TorusGeometry(0.06, 0.014, 5, 10, Math.PI), x, gy - 0.3, zf + 0.04, 0, 0, Math.PI) // U-pipes
-  // Hand-wheels (steam valves) and levers either side of the door.
-  wheel(b, -0.7, floor + 1.15, zf + 0.06)
-  wheel(b, 0.72, floor + 0.62, zf + 0.06)
-  wheel(b, -0.55, floor + 0.35, zf + 0.06, 0.06)
-  for (const s of [-1, 1]) {
-    b.box('brass', 0.055, 0.95, 0.045, s * 0.98, floor + 1.05, zf + 0.12, 0, 0, s * 0.06) // tall brass lever
-    b.box('iron', 0.1, 0.1, 0.1, s * 0.98, floor + 0.55, zf + 0.1)
-    b.box('black', 0.13, 0.28, 0.06, s * 0.98, floor + 0.34, zf + 0.1) // ratchet quadrant
-  }
-  // Windows framed in dark metal: the side frames and a central pillar behind the engineer, like the reference.
-  for (const s of [-1, 1]) {
-    const x = s * 1.33
-    b.box('black', 0.06, 0.1, cabD - 0.4, x, floor + 1.77, cabZ) // top rail
-    b.box('black', 0.06, 0.78, 0.12, x, floor + 1.3, cabZ - cabD / 2 + 0.42) // front frame post
-    b.box('black', 0.06, 0.78, 0.12, x, floor + 1.3, cabZ + cabD / 2 - 0.46) // rear frame post
-    b.box('iron', 0.04, 0.86, cabD - 0.2, x, floor + 0.43, cabZ) // wall lining under the window
-    b.box('black', 0.2, 0.05, cabD - 0.3, s * 1.23, floor + 0.9, cabZ) // an elbow rest along the sill
-  }
-  b.box('iron', 0.1, 1.6, 0.14, 0, floor + 1.45, cabZ + cabD / 2 - 0.08) // central rear pillar
-  // The coal bin on the left with a pile of lumps (fixed positions: no randomness at run time).
-  const bx = -1.08
-  const bz = cabZ + 0.55
-  b.box('iron', 0.46, 0.34, 1.1, bx, floor + 0.23, bz)
-  const lumps = [[0, 0, 0.14], [0.1, 0.05, 0.12], [-0.08, 0.3, 0.13], [0.05, 0.36, 0.11], [-0.04, -0.3, 0.12], [0.08, -0.38, 0.13], [-0.06, 0.62 - 0.2, 0.1], [0.1, -0.12, 0.1]]
-  for (const [dx, dz, r] of lumps) b.add('coal', new IcosahedronGeometry(r, 0), bx + dx, floor + 0.44 + r * 0.2, bz + dz)
-  // Roof chain: the whistle cord's brass D-handle hangs from a bracket (the cord itself is the moving part).
-  b.box('iron', 0.5, 0.05, 0.06, 0.32, floor + 2.05, 2.95)
-}
-
 // --- Engine (4-4-0) ---------------------------------------------------------------------
 export function buildEngine(materials) {
   const b = new Builder()
@@ -257,28 +201,19 @@ export function buildEngine(materials) {
   b.box('plate', 2.8, 0.12, cabD, 0, floor, cabZ) // floor (diamond plate, Phase 17)
   // Backhead: boiler end plate filling the front of the cab, door frame and fire-hole ring.
   const bh = K.backhead
-  b.box('iron', 1.9, 1.95, 0.12, 0, floor + 0.98, bh - 0.06)
+  // Only the lower part of the end plate (behind the dome): it used to rise to 3.6 m and hide most of the front windows.
+  b.box('iron', 1.9, 0.95, 0.12, 0, floor + 0.45, bh - 0.06)
   b.cyl('black', boilerR + 0.05, 0.14, 0, boilerY, bh - 0.08, 'z', 24)
-  b.box('iron', 0.72, 0.08, 0.06, 0, floor + 0.84, bh + 0.02) // door frame, top
-  b.box('iron', 0.72, 0.08, 0.06, 0, floor + 0.3, bh + 0.02) // bottom
-  b.box('iron', 0.06, 0.6, 0.06, -0.33, floor + 0.57, bh + 0.02)
-  b.box('iron', 0.06, 0.6, 0.06, 0.33, floor + 0.57, bh + 0.02)
-  // Gauge mount, water glass, valve stems and pipes (brass).
-  b.cyl('brass', 0.2, 0.06, K.gauge.x, floor + K.gauge.y, bh + 0.03, 'z', 24)
-  b.cyl('black', 0.175, 0.02, K.gauge.x, floor + K.gauge.y, bh + 0.065, 'z', 24) // dial face backing
-  b.box('brass', 0.08, 0.5, 0.05, -0.5, floor + 1.32, bh + 0.03) // water glass frame
-  b.cyl('brass', 0.025, 0.9, -0.85, floor + 0.9, bh + 0.05, 'y', 6) // injector pipe
-  b.cyl('brass', 0.025, 0.7, 0.85, floor + 1.45, bh + 0.05, 'x', 6) // throttle rod
-  b.box('iron', 0.1, 0.16, 0.12, K.throttle.x, floor + K.throttle.y, bh + 0.06) // throttle pivot
-  b.box('iron', 0.18, 0.14, 0.3, K.brake.x, floor + 0.08, K.brake.z) // brake stand
-  b.box('iron', 0.1, 0.1, 0.1, K.whistle.x, floor + 2.02, K.whistle.z) // whistle cord pulley
+  // Everything on and in front of the backhead (the domed face, door, gauges, pipes, levers, lining, coal bin) is the detailed cab
+  // interior in cabInterior.js / cab.js: its own few draws, no shadows, drawn only near the cab.
   // Front wall around the boiler with two windows (lower panel, posts, header).
   const fw = cabZ - cabD / 2
-  for (const s of [-1, 1]) b.box('red', 0.45, 0.9, 0.12, s * 1.17, floor + 0.45, fw)
-  // Phase 17: the front opens up so the track ahead can be seen past the boiler: the posts are gone, the header sits above eye height
-  // and each front window is wide and tall (it was 0.4 x 0.55 behind a post and a header that sat right at eye level).
-  b.box('red', 2.8, 0.3, 0.12, 0, floor + 2.0, fw)
-  for (const sx of [-1, 1]) b.box('glass', 0.62, 0.95, 0.04, sx * 1.07, floor + 1.375, fw)
+  // The driver's view ahead: two big spectacle windows either side of the boiler (x 0.42..1.38, sill 0.72 m, header 1.95 m above the
+  // floor, well over the 1.7 m eye line), a narrow panel between them over the boiler, and low side panels under them.
+  for (const s of [-1, 1]) b.box('red', 0.45, 0.72, 0.12, s * 1.17, floor + 0.36, fw)
+  b.box('red', 2.8, 0.2, 0.12, 0, floor + 2.05, fw)
+  b.box('red', 0.84, 0.33, 0.12, 0, floor + 1.785, fw)
+  for (const sx of [-1, 1]) b.box('glass', 0.96, 1.23, 0.04, sx * 0.9, floor + 1.335, fw)
   // Side walls with a window each.
   for (const s of [-1, 1]) {
     const x = s * 1.4
@@ -298,7 +233,6 @@ export function buildEngine(materials) {
     b.box('black', 0.4, 0.05, 0.4, s * 1.45, 1.2, K.step.z)
     b.cyl('brass', 0.03, 1.2, s * 1.48, floor + 0.7, cabZ + cabD / 2 + 0.05, 'y', 6)
   }
-  cabDetail(b, { floor, cabZ, cabD, bh, boilerY })
   // Roof with overhang and a vent.
   b.box('roof', 3.1, 0.12, cabD + 0.5, 0, floor + 2.12, cabZ)
   b.box('roof', 2.6, 0.1, cabD + 0.3, 0, floor + 2.22, cabZ)

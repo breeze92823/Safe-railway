@@ -133,7 +133,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
   const here = new Vector3()
   function placeInCab() {
     const C = TRAIN.cab
-    riding.placeOnCar(0, 0, C.floor + 0.04, C.z - 0.1)
+    riding.placeOnCar(0, 0.72, C.floor + 0.04, C.z - 0.1) // the driver's (right) side, with the view out of the front window
     // Face the way the train points (car -Z).
     const m = train.cars[0].body.matrixWorld
     here.set(0, 2.2, C.z - 0.1).applyMatrix4(m)

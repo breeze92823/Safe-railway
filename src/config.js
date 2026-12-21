@@ -267,8 +267,9 @@ export const TRAIN = {
     step: { z: 4.45 }, // cab steps either side
     zone: { x: 1.4, zMin: 2.3, zMax: 4.95 }, // standing here (on the floor) puts the player at the controls
     door: { y: 0.57, width: 0.6, height: 0.5 },
-    gauge: { x: 0.48, y: 1.52, radius: 0.16 },
-    throttle: { x: 0.62, y: 1.25, length: 0.5, closed: 0.15, open: 1.25, reverse: -0.25 }, // lever angle about X (radians)
+    gauge: { x: 0.24, y: 1.56, radius: 0.15 }, // twin gauges on the backhead: steam at +x, brake at -x
+    interiorLod: { show: 30, hide: 34 }, // m from the cab: the detailed interior is drawn only this close (hysteresis)
+    throttle: { x: 0.62, y: 0.98, length: 0.5, closed: 0.15, open: 1.25, reverse: -0.25 }, // lever angle about X (radians)
     brake: { x: 0.98, z: 3.15, length: 1.05, released: -0.4, applied: 0.45 },
     whistle: { x: 0.32, z: 2.95 },
     valve: { x: -0.62, y: 0.95, radius: 0.13 },
