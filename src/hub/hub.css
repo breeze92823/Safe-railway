@@ -9,6 +9,19 @@
 .hub-hint { position: absolute; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 4px); left: 50%; transform: translateX(-50%); padding: 7px 14px; border-radius: 12px; background: rgba(42,27,18,.7); font-size: 14px; text-align: center; transition: opacity .6s; max-width: 90vw; }
 .hub-hint.off { opacity: 0; }
 
+/* how-to guide */
+.hub-guide { position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 46px); left: 50%; transform: translateX(-50%); width: min(400px, 92vw); max-height: 42dvh; overflow: auto; padding: 10px 14px 10px 12px; border-radius: 16px; background: rgba(42,27,18,.9); border: 2px solid #4de3ff; box-shadow: 0 0 18px rgba(77,227,255,.35); display: none; pointer-events: auto; font-size: clamp(13px, 3.5vw, 15px); line-height: 1.35; }
+.hub-guide.on { display: block; }
+.hub-guide h3 { margin: 0 28px 4px 0; font-size: 14px; letter-spacing: .08em; color: #4de3ff; }
+.hub-guide ol { margin: 0; padding-left: 20px; }
+.hub-guide li { margin: 3px 0; }
+.hub-guide .glow { color: #4de3ff; font-weight: 700; }
+.hub-guide .x { position: absolute; top: 2px; right: 2px; width: 44px; height: 44px; border: 0; background: transparent; color: var(--paper); font-size: 18px; }
+.hub-help { position: absolute; top: calc(max(8px, env(safe-area-inset-top)) + 46px); right: max(12px, env(safe-area-inset-right)); width: 44px; height: 44px; border-radius: 50%; border: 3px solid var(--brass); background: rgba(42,27,18,.88); color: var(--paper); font-size: 22px; font-weight: 700; }
+.hub-help.lit { border-color: #4de3ff; color: #4de3ff; }
+.hub.inslot .hub-guide, .hub.inslot .hub-help { display: none; }
+@media (max-height: 460px) { .hub-guide { top: 8px; left: auto; right: 64px; transform: none; width: min(340px, 52vw); max-height: 70dvh; } .hub-help { top: 8px; } }
+
 /* the picker */
 .hub-picker { position: absolute; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translate(-50%, 130%); transition: transform .22s ease-out; width: min(440px, 94vw); padding: 14px 14px 12px; border-radius: 20px; background: linear-gradient(#3a2618, var(--wood)); border: 3px solid var(--brass); box-shadow: 0 10px 40px rgba(0,0,0,.5); pointer-events: auto; max-height: 92dvh; overflow: auto; }
 .hub-picker.on { transform: translate(-50%, 0); }

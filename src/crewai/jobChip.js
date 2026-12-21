@@ -1,4 +1,5 @@
 import './ai.css'
+import { railMenu } from '../railMenu.js'
 
 // The job chip (Phase 14): Engineer / Conductor / Marshal. Tapping one is "I'm on it": the AI crew covers the others and hands a job
 // back the moment the player takes it (any control of that job counts too, the chip only makes it stick). Tap the lit one to let go.
@@ -14,6 +15,8 @@ export function createJobChip({ set, get }) {
   const box = document.createElement('div')
   box.className = 'job-chip hidden'
   host.appendChild(box)
+  // Portrait phones: one small button showing the job (box[data-job]) that opens the three choices.
+  railMenu(box, '<i></i>', 'Choose your job')
   const btns = JOBS.map((d) => {
     const b = document.createElement('button')
     b.type = 'button'
@@ -38,6 +41,7 @@ export function createJobChip({ set, get }) {
     const j = get()
     if (j === lastJob) return
     lastJob = j
+    box.dataset.job = `${j}`
     btns.forEach((b, i) => b.setAttribute('aria-pressed', JOBS[i].j === j ? 'true' : 'false'))
   }
   return {

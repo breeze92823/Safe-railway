@@ -1,5 +1,5 @@
 import {
-  AdditiveBlending, BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry, DirectionalLight, DoubleSide, Fog, Group, HemisphereLight,
+  AdditiveBlending, BackSide, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CircleGeometry, Color, ConeGeometry, CylinderGeometry, RingGeometry, DirectionalLight, DoubleSide, Fog, Group, HemisphereLight,
   IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, PMREMGenerator, Points, PointsMaterial, RepeatWrapping, Scene, ShaderMaterial,
   SphereGeometry, SRGBColorSpace, Vector2, Vector3,
 } from 'three'
@@ -20,7 +20,7 @@ export const routeName = (id) => ECONOMY.routes.find((r) => r.id === id)?.name ?
 export const SIZE_NAME = ['', 'SOLO', 'DUO', 'TRIO']
 
 // Slot colours: free sand, choosing yellow, open GREEN, full gold, leaving white-blue, clearing red.
-export const SLOT_COLOR = { free: '#d8c8a8', choosing: '#f2c230', open: '#38d15c', full: '#ffb02e', departing: '#9fd8ff', cooldown: '#d8453a' }
+export const SLOT_COLOR = { free: '#4de3ff', choosing: '#f2c230', open: '#38d15c', full: '#ffb02e', departing: '#9fd8ff', cooldown: '#d8453a' }
 // Place a mesh: position [x,y,z], rotation [x,y,z], scale [x,y,z].
 function at(m, p, r, s) {
   m.position.set(p[0], p[1], p[2])
@@ -216,6 +216,17 @@ export function createHubWorld({ scene, layout, quality = 'high', renderer = nul
     beam.position.y = 5.3
     beam.scale.z = p.hz / p.hx
     g.add(beam)
+    // "step here" marker for a free platform: a bobbing arrow plus a pulsing floor ring
+    const markM = new MeshBasicMaterial({ color: SLOT_COLOR.free, transparent: true, opacity: 0.9, fog: false, depthWrite: false })
+    const arrow = new Mesh(new ConeGeometry(0.9, 1.6, 4), markM)
+    arrow.rotation.x = Math.PI
+    arrow.position.set(0, 3.4, p.hz - 1.5)
+    g.add(arrow)
+    const ring = new Mesh(new RingGeometry(p.hx * 0.55, p.hx * 0.7, 40), new MeshBasicMaterial({ color: SLOT_COLOR.free, transparent: true, opacity: 0.6, fog: false, depthWrite: false, side: DoubleSide }))
+    ring.rotation.x = -Math.PI / 2
+    ring.position.y = 0.6
+    ring.scale.y = p.hz / p.hx
+    g.add(ring)
     // the sign, high on two posts above the canopy
     const sign = makeSign(i)
     sign.mesh.position.set(0, 6.6, -p.hz + 0.45)
@@ -252,7 +263,7 @@ export function createHubWorld({ scene, layout, quality = 'high', renderer = nul
     }
     barrel(s, -p.hx + 0.8, 0.5, -p.hz + 1.2, 0.8)
     town.add(s)
-    return { g, surface, trimM, beamM, beam, sign, look: 'free', train: null }
+    return { g, surface, trimM, beamM, beam, arrow, ring, markM, sign, look: 'free', train: null }
   })
 
   // the track along x behind the platforms, with a second line further back
@@ -467,10 +478,10 @@ export function createHubWorld({ scene, layout, quality = 'high', renderer = nul
         P.look = look
         tmpC.set(color)
         P.trimM.color.copy(tmpC)
-        P.surface.emissive.copy(tmpC).multiplyScalar(look === 'free' ? 0 : look === 'open' || look === 'full' ? 0.3 : 0.15)
+        P.surface.emissive.copy(tmpC).multiplyScalar(look === 'free' ? 0.22 : look === 'open' || look === 'full' ? 0.3 : 0.15)
         P.beamM.color.copy(tmpC)
       }
-      P.beamTarget = look === 'open' || look === 'full' ? 0.32 : look === 'choosing' ? 0.09 : 0
+      P.beamTarget = look === 'open' || look === 'full' ? 0.32 : look === 'free' ? 0.26 : look === 'choosing' ? 0.09 : 0
       P.leaving = look === 'departing'
       P.gone = look === 'cooldown'
     })
@@ -483,6 +494,14 @@ export function createHubWorld({ scene, layout, quality = 'high', renderer = nul
       const T = P.train
       P.beamM.opacity += ((P.beamTarget ?? 0) * (0.85 + 0.15 * Math.sin(t * 3)) - P.beamM.opacity) * Math.min(1, dt * 6)
       P.beam.visible = P.beamM.opacity > 0.01
+      const isFree = P.look === 'free'
+      P.arrow.visible = P.ring.visible = isFree
+      if (isFree) {
+        P.arrow.position.y = 3.4 + Math.sin(t * 4) * 0.45
+        const k = (t * 0.9 + P.g.position.x * 0.05) % 1
+        P.ring.scale.set(0.7 + k * 0.5, (0.7 + k * 0.5) * (P.g.children[0].geometry.parameters.depth / P.g.children[0].geometry.parameters.width), 1)
+        P.ring.material.opacity = 0.7 * (1 - k)
+      }
       if (P.leaving) {
         T.depart += dt
         T.x = T.home + 4.5 * T.depart * T.depart

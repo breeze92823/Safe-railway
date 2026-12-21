@@ -23,13 +23,45 @@ const el = (tag, cls, html = '') => {
   return e
 }
 
-export function createHubUi({ net, controls, getUnlocked, getSelected }) {
+export function createHubUi({ net, controls, getUnlocked, getSelected, onGuideDone }) {
   const root = el('div', 'hub')
   document.body.appendChild(root)
   const title = el('div', 'hub-title', 'JUNCTION TOWN<small></small>')
   const toast = el('div', 'hub-toast')
   const hint = el('div', 'hub-hint', matchMedia('(pointer: coarse)').matches ? '' : 'Click to steer the camera · Esc to release · WASD to walk · step on a platform to start a crew · 1-4 emotes')
   root.append(title, toast, hint)
+
+  // --- how-to guide: shown until dismissed, "?" button reopens it ---
+  const touch = matchMedia('(pointer: coarse)').matches
+  const guide = el(
+    'div',
+    'hub-guide',
+    `<button class="x" aria-label="Close help">✕</button><h3>HOW TO PLAY</h3><ol>
+      <li><b>${touch ? 'Drag the stick' : 'Walk (WASD)'}</b> onto a <span class="glow">glowing blue platform</span> (look for the arrow)</li>
+      <li><b>Pick a route and crew size</b>: SOLO starts at once</li>
+      <li><b>Friends</b> step on your platform to join; <b>START NOW</b> or wait for the timer</li></ol>`,
+  )
+  const help = el('button', 'hub-help', '?')
+  help.setAttribute('aria-label', 'How to play')
+  root.append(guide, help)
+  let guideOpen = true
+  const setGuide = (on) => ((guideOpen = on), guide.classList.toggle('on', on), help.classList.toggle('lit', !on))
+  // Finished (walked onto a platform) or skipped (✕): remembered for good through onGuideDone
+  // (the backend save for signed-in players, localStorage for guests). The card stays hidden until
+  // the saved flag is known (setGuideSeen), so a returning player never sees it flash.
+  let guideDone = false
+  const finishGuide = () => {
+    if (guideDone) return
+    guideDone = true
+    onGuideDone?.()
+  }
+  guide.querySelector('.x').onclick = () => (setGuide(false), finishGuide())
+  help.onclick = () => setGuide(!guideOpen)
+  setGuide(false)
+  const setGuideSeen = (seen) => {
+    guideDone = seen
+    setGuide(!seen)
+  }
 
   // --- picker ---
   const picker = el('div', 'hub-picker')
@@ -145,6 +177,7 @@ export function createHubUi({ net, controls, getUnlocked, getSelected }) {
       })
     // picker
     if (mineChoosing >= 0) {
+      finishGuide() // they found a platform: the lesson is done
       pickerSlot = mineChoosing
       buildPicker()
       const left = Math.max(0, slots[mineChoosing].d - (now - st.slotsAt))
@@ -175,6 +208,7 @@ export function createHubUi({ net, controls, getUnlocked, getSelected }) {
     crew.classList.toggle('on', mineOpen >= 0)
     hint.style.display = mineOpen >= 0 || mineChoosing >= 0 ? 'none' : ''
     root.classList.toggle('busy', mineOpen >= 0 || mineChoosing >= 0)
+    root.classList.toggle('inslot', mineOpen >= 0 || mineChoosing >= 0)
     root.classList.toggle('picking', mineChoosing >= 0)
     if (mineOpen < 0) crewSlot = -1
   }
@@ -183,5 +217,5 @@ export function createHubUi({ net, controls, getUnlocked, getSelected }) {
     fade.textContent = text
     fade.classList.add('on')
   }
-  return { update, notice, departing, stick, hideHint: () => hint.classList.add('off'), root }
+  return { setGuideSeen, update, notice, departing, stick, hideHint: () => hint.classList.add('off'), root }
 }

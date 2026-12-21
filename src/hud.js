@@ -1,5 +1,6 @@
 import './hud.css'
 import { onReservedAreas } from './bloxity.js'
+import { railMenu } from './railMenu.js'
 
 // Phase 2 HUD. DOM is built once; every per-frame setter compares against the
 // last value and only touches the DOM when something changed (no layout churn,
@@ -105,30 +106,57 @@ function slider(parent, className, label, lo, hi, onChange) {
 
 export function createHud(actions) {
   const root = el('div', 'hud', document.body)
+  const docStyle = document.documentElement.style
+
+  // Portrait phones: the status strip, the chips row, the note and the shop stack in one column under
+  // Boxity's chat (.hud-flow; `display: contents` elsewhere, so the wide layouts are unchanged). Its
+  // bottom edge (--flow-b) is where the middle band for Gus, banners and alerts starts.
+  const flow = el('div', 'hud-flow', root)
+  const chips = el('div', 'hud-chips', root) // ROUTE MAP / CREW / LEDGER: one menu button on the right edge in portrait
+  railMenu(chips, '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>', 'Map, crew and ledger')
+  let hudTop = 64
+  const updateFlow = () => {
+    const r = flow.getBoundingClientRect()
+    const b = r.height > 0 ? Math.round(r.bottom + 8) : hudTop
+    docStyle.setProperty('--flow-b', `${b}px`)
+  }
+  if (typeof ResizeObserver === 'function') new ResizeObserver(updateFlow).observe(flow)
+  window.addEventListener('resize', () => requestAnimationFrame(updateFlow))
 
   // Keep the HUD out of Boxity's toolbar and chat rectangles.
   onReservedAreas((areas) => {
     const w = window.innerWidth
     let top = 12
     let clearL = 0
+    let barB = 0
+    let chatR = 0
     for (const a of areas) {
       if (a.left + a.width > w - 180) top = Math.max(top, a.top + a.height + 8)
       if (a.id === 'chat' || a.left === 0) clearL = Math.max(clearL, a.left + a.width + 8)
+      if (a.top <= 1) barB = Math.max(barB, a.top + a.height)
+      else if (a.left <= 1) chatR = Math.max(chatR, a.left + a.width)
     }
-    root.style.setProperty('--hud-top', `${Math.round(top)}px`)
+    hudTop = Math.round(top)
+    root.style.setProperty('--hud-top', `${hudTop}px`)
     root.style.setProperty('--clear-l', `${Math.round(Math.min(clearL, w * 0.45))}px`)
+    // The narrow column right of the chat feed (portrait): the cash badge and the skip chip live there.
+    docStyle.setProperty('--hud-top', `${hudTop}px`)
+    docStyle.setProperty('--bar-b', `${Math.round(barB)}px`)
+    docStyle.setProperty('--chat-r', `${Math.round(Math.min(chatR, w * 0.75))}px`)
+    requestAnimationFrame(updateFlow)
   })
 
-  // --- Right column ---
-  const col = el('div', 'hud-col', root)
+  // --- Right column (desktop / landscape); the top status strip in portrait ---
+  const col = el('div', 'hud-col', flow)
   const echo = el('div', 'echo hidden', col)
   const echoDial = el('div', 'dial', echo)
   const echoText = el('span', '', echo)
   const readout = el('div', 'readout hidden', col)
   const rows = {}
-  for (const [k, label] of [['coal', 'Coal'], ['tank', 'Tank'], ['water', 'Boiler water'], ['platform', 'Station'], ['green', 'Green run']]) {
-    el('span', '', readout, label)
-    rows[k] = el('b', '', readout)
+  for (const [k, label, short] of [['coal', 'Coal', 'Coal'], ['tank', 'Tank', 'Tank'], ['water', 'Boiler water', 'Boiler'], ['platform', 'Station', 'Station'], ['green', 'Green run', 'Green']]) {
+    const tile = el('div', `ro ro-${k}`, readout)
+    el('span', '', tile, `<i class="lf">${label}</i><i class="ls">${short}</i>`)
+    rows[k] = el('b', '', tile)
   }
 
   // --- Prompt, keys, crosshair ---

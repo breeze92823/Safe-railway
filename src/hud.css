@@ -29,6 +29,59 @@
   display: none !important;
 }
 
+/* The top column and chips row only take a box in portrait (see the end of this file). */
+.hud-flow,
+.hud-chips {
+  display: contents;
+}
+.rail-toggle {
+  display: none; /* the one-button menus are portrait only */
+}
+.touch-ui .kb {
+  display: none; /* "[M]" key hints on the buttons, keyboard only */
+}
+
+/* --- Back to the hub pill (hub/backToHub.js) --- */
+.hub-back {
+  position: fixed;
+  right: max(10px, env(safe-area-inset-right, 0px));
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  z-index: 6;
+  min-height: 44px;
+  min-width: 64px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 2px solid #d9a441;
+  background: rgba(42, 27, 18, 0.82);
+  color: #f1e2b8;
+  font: 600 14px Fredoka, Arial, sans-serif;
+  opacity: 0.8;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+/* The save note (shop.css) leaves the bottom-right corner to the touch controls. */
+body.touch-ui .save-mark {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.hub-back.armed {
+  border-color: #38d15c;
+  opacity: 1;
+}
+/* On touch the bottom-right corner belongs to the cab levers and the jump arc: the pill joins the top buttons. */
+.touch-ui .hub-back {
+  bottom: auto;
+  top: calc(env(safe-area-inset-top, 0px) + clamp(12px, 3vmin, 24px));
+  right: calc(env(safe-area-inset-right, 0px) + clamp(12px, 3vmin, 24px) + 108px);
+  height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  font-size: 13px;
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
 /* --- Right column: pressure echo (outside the cab) / cab readout (inside) --- */
 .hud-col {
   position: absolute;
@@ -110,6 +163,15 @@
 }
 .readout .low {
   color: #ff7a5a;
+}
+.readout .ro {
+  display: contents;
+}
+.readout i {
+  font-style: normal;
+}
+.readout .ls {
+  display: none;
 }
 
 /* --- Prompt and key help (desktop) --- */
@@ -640,5 +702,435 @@ body.engaged .hud .echo {
   }
   .wanted-next {
     right: calc(50% - 76px);
+  }
+}
+
+/* ============================================================================================
+   Portrait phones: the HUD in fixed zones, so nothing stacks on anything else.
+     top-left      Boxity's toolbar + chat feed (reserved, never drawn on)
+     top-right     touch buttons + HUB, then the cash badge and the tutorial's Skip chip
+     top column    under the chat (.hud-flow): short-lived notices only (pressure warning, note,
+                   platform shop)
+     edge rails    from the column's bottom (--flow-b, measured in hud.js): ROUTE MAP / CREW /
+                   LEDGER icons on the right edge, the job chips on the left edge
+     middle band   between the rails, down to the controls: Gus and the tutorial steps (anchored
+                   low), banners, event chips, boss bar
+     bottom        joystick (left; in the cab the see-through gauge card + shovel ring) and the
+                   cab levers + buttons or the jump arc (right)
+   Selectors carry `.hud` so they win over the module sheets that load later.
+   ============================================================================================ */
+@media (orientation: portrait) and (max-width: 700px) {
+  :root {
+    /* The column right of the chat feed, under the touch top buttons. */
+    --side-top: calc(max(var(--bar-b, 48px), env(safe-area-inset-top, 0px) + clamp(12px, 3vmin, 24px) + 44px) + 8px);
+    --side-w: max(84px, calc(100vw - var(--chat-r, 0px) - env(safe-area-inset-right, 0px) - clamp(10px, 2.6vmin, 22px) - 6px));
+  }
+  .hud {
+    --btn-p: clamp(50px, 13vmin, 62px);
+    --slh-p: calc(var(--btn-p) * 3 + 16px);
+    --sl-p: clamp(46px, 12vmin, 58px);
+    --panel-w: calc(var(--sl-p) * 2 + var(--btn-p) * 2 + 24px);
+    --ring: clamp(64px, 18vmin, 78px);
+    /* Where the lower controls start: on foot the jump arc, the context buttons (CLIMB IN, pull chain) and
+       the LASSO / gun buttons above them (~274 px); in the cab the lever panel. */
+    --bottom-clear: calc(var(--safe-b) + max(282px, var(--pad) + clamp(140px, 36vmin, 190px) + 124px));
+  }
+  .hud.in-cab {
+    --bottom-clear: calc(var(--safe-b) + var(--pad) + var(--slh-p) + 14px);
+  }
+
+  /* --- Top column: only short-lived notices (pressure warning, note, platform shop) --- */
+  .hud .hud-flow {
+    display: flex;
+    position: absolute;
+    top: var(--hud-top);
+    left: calc(var(--safe-l) + var(--pad));
+    right: calc(var(--safe-r) + var(--pad));
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .hud .hud-flow > * {
+    position: static;
+    transform: none;
+    margin: 0;
+  }
+  .hud .hud-col {
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+  }
+  .hud .hud-col:not(:has(> :not(.hidden))) {
+    display: none;
+  }
+
+}
+/* The one-button menus: portrait phones and short landscape phones. */
+@media (orientation: portrait) and (max-width: 700px), (orientation: landscape) and (max-height: 520px) {
+  /* --- Edge menus: ROUTE MAP / CREW / LEDGER behind one small button on the right edge, the job
+     choice behind one on the left edge. A tap opens a compact tray under the button; using a
+     button in it, or tapping anywhere else, closes it (railMenu.js). --- */
+  .hud .hud-chips,
+  .hud .job-chip {
+    position: absolute;
+    top: var(--flow-b, var(--hud-top));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    z-index: 4;
+  }
+  .hud .hud-chips {
+    right: calc(var(--safe-r) + var(--pad));
+  }
+  .hud .job-chip {
+    left: calc(var(--safe-l) + var(--pad));
+    right: auto;
+  }
+  .hud .rail-toggle {
+    display: flex;
+    order: -1;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid rgba(226, 176, 78, 0.75);
+    background: rgba(34, 22, 14, 0.55);
+    color: #fff6e6;
+    pointer-events: auto;
+    -webkit-backdrop-filter: blur(3px);
+    backdrop-filter: blur(3px);
+  }
+  .hud .rail-toggle svg {
+    width: 20px;
+    height: 20px;
+    fill: currentColor;
+  }
+  .hud .open > .rail-toggle {
+    background: rgba(226, 176, 78, 0.88);
+    color: #2a1808;
+  }
+  /* The tray: hidden until the menu is open. */
+  .hud .hud-chips:not(.open) > :not(.rail-toggle),
+  .hud .job-chip:not(.open) > :not(.rail-toggle) {
+    display: none !important;
+  }
+  .hud .hud-chips > :not(.rail-toggle),
+  .hud .job-chip > :not(.rail-toggle) {
+    position: static;
+    transform: none;
+    margin: 0;
+    width: 46px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 3px 2px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    border-radius: 12px;
+    border: 2px solid rgba(226, 176, 78, 0.75);
+    background: rgba(34, 22, 14, 0.72);
+    color: #fff6e6;
+    font: 600 8px/1.1 'Fredoka', system-ui, sans-serif;
+    letter-spacing: 0.02em;
+    text-align: center;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+    white-space: normal;
+    animation: rail-in 0.16s ease-out;
+  }
+  .hud .hud-chips > .run-btn.loan {
+    background: rgba(34, 22, 14, 0.72);
+    border-color: rgba(226, 176, 78, 0.75);
+    color: #fff6e6;
+  }
+  @keyframes rail-in {
+    from { opacity: 0; transform: translateY(-6px); }
+  }
+  .hud .hud-chips > :not(.rail-toggle)::before,
+  .hud .job-chip > :not(.rail-toggle)::before {
+    font-size: 17px;
+    line-height: 1.1;
+    text-shadow: none;
+  }
+  .hud .hud-chips .run-mapchip { order: 1; font-size: 0; }
+  .hud .hud-chips .crew-chip { order: 2; }
+  .hud .hud-chips .run-ledgerchip { order: 3; font-size: 0; }
+  .hud .hud-chips .run-mapchip::before { content: '\1F5FA\FE0F'; }
+  .hud .hud-chips .run-mapchip::after { content: 'MAP'; font-size: 8px; }
+  .hud .hud-chips .crew-chip::before { content: '\1F465'; }
+  .hud .hud-chips .run-ledgerchip::before { content: '\1F4D6'; }
+  .hud .hud-chips .run-ledgerchip::after { content: 'LEDGER'; font-size: 8px; }
+  .hud .job-chip > :nth-child(2)::before { content: '\1F525'; }
+  .hud .job-chip > :nth-child(3)::before { content: '\1F3AB'; }
+  .hud .job-chip > :nth-child(4)::before { content: '\2B50'; }
+  .hud .job-chip button small {
+    display: none;
+  }
+  .hud .job-chip > button[aria-pressed='true'] {
+    background: rgba(226, 176, 78, 0.88);
+    color: #2a1808;
+    text-shadow: none;
+  }
+  /* The job toggle shows the job taken (a hard hat when none is). */
+  .hud .job-chip .rail-toggle i {
+    font-style: normal;
+    font-size: 20px;
+    line-height: 1;
+  }
+  .hud .job-chip .rail-toggle i::before { content: '\1F477'; }
+  .hud .job-chip[data-job='1'] .rail-toggle i::before { content: '\1F525'; }
+  .hud .job-chip[data-job='2'] .rail-toggle i::before { content: '\1F3AB'; }
+  .hud .job-chip[data-job='3'] .rail-toggle i::before { content: '\2B50'; }
+  /* The menu buttons only show while there is something behind them. */
+  .hud .hud-chips:not(:has(> :not(.rail-toggle):not(.hidden))) {
+    display: none;
+  }
+}
+@media (orientation: portrait) and (max-width: 700px) {
+  /* The middle band keeps clear of a menu button that is showing. */
+  .hud:has(.hud-chips > :not(.rail-toggle):not(.hidden)) .gus-stack,
+  .hud:has(.hud-chips > :not(.rail-toggle):not(.hidden)) .banner-wrap {
+    right: calc(var(--safe-r) + var(--pad) + 50px);
+  }
+  .hud:has(.job-chip:not(.hidden)) .gus-stack,
+  .hud:has(.job-chip:not(.hidden)) .banner-wrap {
+    left: calc(var(--safe-l) + var(--pad) + 50px);
+  }
+
+  /* --- Cab gauges: a small see-through card in the bottom-left corner, beside the levers --- */
+  .hud .readout {
+    position: fixed;
+    left: calc(var(--safe-l) + var(--pad));
+    bottom: calc(var(--safe-b) + var(--pad));
+    width: min(150px, calc(100vw - var(--safe-l) - var(--safe-r) - var(--pad) * 3 - var(--panel-w)));
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    padding: 4px;
+    border-radius: 12px;
+    border: 1px solid rgba(226, 176, 78, 0.45);
+    background: rgba(26, 16, 10, 0.42);
+  }
+  .hud .readout.hidden {
+    display: none;
+  }
+  .hud .readout .ro {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+    padding: 2px 2px 3px;
+    border-radius: 8px;
+    background: rgba(255, 246, 230, 0.06);
+    line-height: 1.1;
+  }
+  .hud .readout .ro-green {
+    grid-column: 1 / -1;
+  }
+  .hud .readout .ro span {
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    opacity: 0.8;
+  }
+  .hud .readout .ro b {
+    font-size: 14px;
+    text-align: center;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud .readout .lf { display: none; }
+  .hud .readout .ls { display: inline; }
+
+  .hud .run-note {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+  .hud .run-shop {
+    width: min(100%, 380px);
+  }
+  .hud .run-shop:not(.hidden) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .hud .run-shop .run-shop-info {
+    grid-column: 1 / -1;
+  }
+  .hud .run-shop .run-btn {
+    min-height: 44px;
+    padding: 6px 8px;
+    font-size: 14px;
+  }
+
+  /* --- Right of the chat: the cash badge, the Skip chip under it --- */
+  .hud .run-cash {
+    top: var(--side-top);
+    left: auto;
+    right: calc(var(--safe-r) + var(--pad));
+    transform: none;
+    flex-direction: column;
+    align-items: center;
+    gap: 0;
+    max-width: var(--side-w);
+    padding: 2px 12px 4px;
+    border-radius: 14px;
+    line-height: 1.1;
+  }
+  .hud .run-cash b {
+    min-width: 0;
+    font-size: 20px;
+    text-align: center;
+  }
+  .hud .run-cash span {
+    font-size: 10px;
+    letter-spacing: 0.04em;
+  }
+  .hud .gus-stack .gus-skip {
+    position: fixed;
+    top: calc(var(--side-top) + 52px);
+    right: calc(var(--safe-r) + var(--pad));
+    max-width: var(--side-w);
+    min-height: 44px;
+    padding: 2px 12px;
+    font-size: 12px;
+    line-height: 1.1;
+  }
+
+  /* --- Middle band: Gus and the tutorial steps sit just above the controls, never under the column --- */
+  .hud .gus-stack {
+    left: calc(var(--safe-l) + var(--pad));
+    right: calc(var(--safe-r) + var(--pad));
+    width: auto;
+    max-width: 480px;
+    margin: 0 auto;
+    transform: none;
+    top: var(--flow-b, 40%);
+    bottom: var(--bottom-clear);
+    justify-content: flex-end;
+    gap: 5px;
+    overflow: hidden;
+  }
+  .hud .gus-stack.mid {
+    top: auto;
+    bottom: calc(var(--safe-b) + 50%);
+    overflow: visible;
+  }
+  .hud .gus-cap {
+    flex: none;
+    padding: 6px 10px 6px 6px;
+  }
+  .hud .gus-face {
+    width: 36px;
+    height: 36px;
+    line-height: 31px;
+    font-size: 16px;
+  }
+  .hud .gus-txt {
+    font-size: clamp(14px, 4vw, 17px);
+  }
+  .hud .gus-steps {
+    flex: none;
+    padding: 5px 10px 8px;
+  }
+  .hud .gus-gauge {
+    flex: none;
+  }
+
+  .hud .banner-wrap {
+    top: calc(var(--flow-b, 30%) + 40px);
+    left: 0;
+  }
+  .hud .patch-bar {
+    top: var(--flow-b, 30%);
+    bottom: auto;
+    width: min(calc(100% - 24px), 360px);
+  }
+
+  /* --- Bottom: the cab panel is a 3-row block; the shovel ring sits left of it, where the thumb is not --- */
+  .hud .cab-panel {
+    --btn: var(--btn-p);
+    --sl: var(--sl-p);
+    --slh: var(--slh-p);
+  }
+  /* While shovelling the timing ring sits just above the gauge card (both left of the levers, under Gus). */
+  .touch-ui .hud .shovel-ring {
+    z-index: 2;
+    left: calc(var(--safe-l) + var(--pad) + (min(150px, 100vw - var(--safe-l) - var(--safe-r) - var(--pad) * 3 - var(--panel-w)) - var(--ring)) / 2);
+    bottom: calc(var(--safe-b) + var(--pad) + 112px);
+    width: var(--ring);
+    height: var(--ring);
+    margin-left: 0;
+    font-size: 12px;
+  }
+}
+/* Event chips and the boss bar (body-level) start the middle band too. */
+@media (orientation: portrait) and (max-width: 700px) {
+  body .hz-chip {
+    top: var(--flow-b, 30%);
+    max-width: calc(100vw - 140px); /* between the edge rails */
+  }
+  body .boss-bar {
+    top: calc(var(--flow-b, 30%) + 36px);
+    width: min(300px, calc(100vw - 140px));
+  }
+  /* The save note: right column, under the cash badge and the Skip chip. */
+  body.touch-ui .save-mark {
+    left: auto;
+    right: calc(env(safe-area-inset-right, 0px) + clamp(10px, 2.6vmin, 22px));
+    bottom: auto;
+    top: calc(var(--side-top) + 104px);
+    transform: none;
+    max-width: var(--side-w);
+    text-align: center;
+  }
+  /* In the cab the joystick's resting hint steps aside (it still appears under the thumb). */
+  body.touch-ui.in-cab .joy-base:not(.active) {
+    opacity: 0;
+  }
+}
+/* Short landscape phones: the two menu buttons join the top-right row, left of HUB; the save note sits
+   under the cash pill, clear of Gus and the Skip chip at the bottom. */
+@media (orientation: landscape) and (max-height: 520px) {
+  .hud .hud-chips,
+  .hud .job-chip {
+    top: calc(env(safe-area-inset-top, 0px) + clamp(12px, 3vmin, 24px));
+  }
+  .hud .hud-chips {
+    right: calc(var(--safe-r) + clamp(12px, 3vmin, 24px) + 196px);
+  }
+  .hud .job-chip {
+    left: auto;
+    right: calc(var(--safe-r) + clamp(12px, 3vmin, 24px) + 246px);
+  }
+  body.touch-ui .save-mark {
+    bottom: auto;
+    top: calc(var(--hud-top, 12px) + 44px);
+  }
+  /* Gus and the tutorial steps: between the joystick and the lever panel, never over either. */
+  .hud .gus-stack,
+  .hud .gus-stack.mid {
+    left: calc(var(--safe-l) + 150px);
+    right: calc(var(--safe-r) + var(--pad) + 236px);
+    width: auto;
+    max-width: none;
+    transform: none;
+    bottom: calc(var(--safe-b) + 8px);
+  }
+  /* In the cab the shovel ring takes the joystick's corner (its resting hint steps aside there). */
+  .touch-ui .hud .shovel-ring {
+    left: calc(var(--safe-l) + var(--pad) + 16px);
+    margin-left: 0;
+    bottom: calc(var(--safe-b) + var(--pad) + 16px);
+  }
+  body.touch-ui.in-cab .joy-base:not(.active) {
+    opacity: 0;
   }
 }

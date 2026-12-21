@@ -83,7 +83,32 @@ const controls = {
     net.emote(i)
   },
 }
-const ui = createHubUi({ net, controls, getUnlocked: () => progress.unlocked, getSelected: () => progress.selected })
+const ui = createHubUi({ net, controls, getUnlocked: () => progress.unlocked, getSelected: () => progress.selected, onGuideDone: () => void saveGuideDone() })
+
+// The how-to card is shown to new players only: finishing or skipping it is saved on the backend
+// (op `hubguide`) for signed-in players, and in localStorage for guests / when the server is out of reach.
+const GUIDE_KEY = 'hubGuideDone'
+const guideLocal = () => {
+  try {
+    return localStorage.getItem(GUIDE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+async function saveGuideDone() {
+  try {
+    localStorage.setItem(GUIDE_KEY, '1')
+  } catch {
+    // private mode: the backend flag still holds for signed-in players
+  }
+  try {
+    const a = await authHeader()
+    if (!a || !net.st.http) return
+    await fetch(`${net.st.http}/api/railway/ops`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: a }, body: JSON.stringify({ ops: [{ id: `hub-guide-${Date.now()}`, kind: 'hubguide' }] }) })
+  } catch {
+    // the local flag still hides it on this device
+  }
+}
 
 // --- input ---
 // --- camera: click the world to take the mouse (pointer lock), Esc gives it back (the browser does that itself).
@@ -224,13 +249,16 @@ async function authHeader() {
 async function loadProgress() {
   try {
     const a = await authHeader()
-    if (!a || !net.st.http) return
+    if (!a || !net.st.http) return ui.setGuideSeen(guideLocal())
     const res = await fetch(`${net.st.http}/api/railway/save`, { headers: { Authorization: a } })
-    if (!res.ok) return
+    if (!res.ok) return ui.setGuideSeen(guideLocal())
     const p = (await res.json()).progress
     progress = { unlocked: p.routes.unlocked, selected: p.routes.selected, done: !!p.onboarding?.done }
+    ui.setGuideSeen(p.hubGuide === true || guideLocal())
+    if (p.hubGuide !== true && guideLocal()) void saveGuideDone() // finished as a guest: carry it to the account
   } catch {
     // keep route 1
+    ui.setGuideSeen(guideLocal())
   }
 }
 let leaving = false

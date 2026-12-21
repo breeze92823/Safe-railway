@@ -32,15 +32,20 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   const cash = el('div', 'run-cash', root)
   const cashVal = el('b', '', cash, money(economy.cash))
   const cashSub = el('span', '', cash, '')
-  const note = el('div', 'run-note hidden', root)
+  // The note, the shop and the chips join the HUD's top column (.hud-flow) so they stack, never overlap, on a phone.
+  const flow = host.querySelector('.hud-flow') ?? root
+  const chipRow = host.querySelector('.hud-chips') ?? root
+  const note = el('div', 'run-note hidden', flow)
 
   // --- Shop panel ---
-  const shop = el('div', 'run-shop hidden', root)
+  const shop = el('div', 'run-shop hidden', flow)
   const shopInfo = el('div', 'run-shop-info', shop, '')
   const coalBtn = el('button', 'run-btn', shop, '')
   const loanBtn = el('button', 'run-btn loan hidden', shop, '')
-  const storeBtn = el('button', 'run-btn shopb hidden', shop, 'DEPOT STORE [B]') // Phase 10
-  const mapBtn = el('button', 'run-btn loan', shop, 'ROUTE MAP [M]') // Phase 11
+  const storeBtn = el('button', 'run-btn shopb hidden', shop, '') // Phase 10
+  const mapBtn = el('button', 'run-btn loan', shop, '') // Phase 11
+  storeBtn.innerHTML = 'DEPOT STORE<span class="kb"> [B]</span>'
+  mapBtn.innerHTML = 'ROUTE MAP<span class="kb"> [M]</span>'
   coalBtn.type = loanBtn.type = storeBtn.type = mapBtn.type = 'button'
   const press = (b, fn) => {
     b.addEventListener('pointerdown', (e) => {
@@ -58,10 +63,11 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
   press(storeBtn, () => onShop('station'))
   press(mapBtn, () => onMap('station'))
   // At the depot (the run has not left yet) there is no platform panel: a small chip instead.
-  const mapChip = el('button', 'run-btn loan run-mapchip hidden', root, 'ROUTE MAP [M]')
+  const mapChip = el('button', 'run-btn loan run-mapchip hidden', chipRow, '')
+  mapChip.innerHTML = 'ROUTE MAP<span class="kb"> [M]</span>'
   mapChip.type = 'button'
   press(mapChip, () => onMap('depot'))
-  const ledgerChip = el('button', 'run-btn loan run-mapchip run-ledgerchip hidden', root, 'LEDGER') // Phase 17a
+  const ledgerChip = el('button', 'run-btn loan run-mapchip run-ledgerchip hidden', chipRow, 'LEDGER') // Phase 17a
   ledgerChip.type = 'button'
   press(ledgerChip, () => onLedger('depot'))
 

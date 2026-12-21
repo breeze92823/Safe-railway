@@ -30,7 +30,7 @@ const press = (b, fn) => {
 
 export function createCrewUi({ net, run, saves, bloxity, pendingRoom = '' }) {
   const host = document.querySelector('.hud') ?? document.body
-  const chip = el('button', 'run-btn loan crew-chip hidden', host, 'CREW')
+  const chip = el('button', 'run-btn loan crew-chip hidden', host.querySelector('.hud-chips') ?? host, 'CREW')
   chip.type = 'button'
 
   const shade = el('div', 'crew-shade hidden', document.body)
