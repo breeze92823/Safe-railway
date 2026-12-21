@@ -47,7 +47,7 @@ addEventListener('resize', resize)
 resize()
 
 const net = createHubNet()
-const loadGate = waitForAll(['town', 'connect', 'fonts'], { label: (n) => ({ town: 'Building Junction Town...', connect: 'Connecting...', fonts: 'Loading fonts...' })[n] })
+const loadGate = waitForAll(['town', 'connect', 'fonts'], { onDone: () => bloxity.notifyFirstFrame(), label: (n) => ({ town: 'Building Junction Town...', connect: 'Connecting...', fonts: 'Loading fonts...' })[n] })
 document.fonts?.ready.then(() => loadGate.ready('fonts'), () => loadGate.ready('fonts'))
 const FALLBACK_LAYOUT = { bounds: { x: 44, zMin: -27, zMax: 30 }, spawn: { x: 0, z: 12, yaw: Math.PI }, platforms: [-30, -10, 10, 30].map((x) => ({ x, z: -16, hx: 5, hz: 4 })) }
 const world = createHubWorld({ scene, layout: FALLBACK_LAYOUT, quality, renderer })
@@ -380,10 +380,7 @@ function frame(nowMs) {
   renderer.render(scene, camera)
   if (net.connected) loadGate.ready('connect')
   if (!first && ++framesDrawn > 6) loadGate.ready('town')
-  if (first) {
-    first = false
-    bloxity.notifyFirstFrame()
-  }
+  first = false
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
