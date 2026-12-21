@@ -342,17 +342,23 @@ export async function locateRoom(id) {
   return r ? { endpoint: r.joinUrl, roomId: r.colyseusRoomId, relayRoomId: r.relayRoomId } : null
 }
 
-// A room a hub just made for a crew: the directory (whichever pod holds it) is the truth, but it lags
-// ~2 s behind the room's creation, so ask a few times; the relay in a "relay~room" id is only the fallback
-// (it is the relay of whoever built the link, which may sit on another pod).
-export async function locateCrewRoom(id, tries = 6, gapMs = 1000) {
+// Every way to reach a room a hub just made for a crew, best first: the directory (whichever pod holds it; it lags ~2 s behind
+// the room's creation, so ask a few times), then the relay in a "relay~room" id (the relay of whoever built the link), then
+// any extra endpoint given (the hub's own). The caller tries each in turn. [{ endpoint, roomId, relayRoomId, tag }]
+export async function crewRoomCandidates(id, extraEndpoint = '', tries = 4, gapMs = 1000) {
   const bare = String(id).includes('~') ? String(id).split('~', 2)[1] : String(id)
-  for (let i = 0; i < tries; i++) {
+  const out = []
+  for (let i = 0; i < tries && !out.length; i++) {
     const loc = await locateRoom(bare).catch(() => null)
-    if (loc) return loc
-    if (i < tries - 1) await new Promise((r) => setTimeout(r, gapMs))
+    if (loc) out.push({ ...loc, tag: 'directory' })
+    else if (i < tries - 1) await new Promise((r) => setTimeout(r, gapMs))
   }
-  return locateRoom(id).catch(() => null)
+  if (String(id).includes('~')) {
+    const rel = await locateRoom(id).catch(() => null)
+    if (rel) out.push({ ...rel, tag: 'relay' })
+  }
+  if (extraEndpoint) out.push({ endpoint: extraEndpoint, roomId: bare, relayRoomId: '', tag: 'hub' })
+  return out
 }
 
 // Open rooms of one kind across ALL pods (the matchmaker's directory), fullest first: { endpoint, roomId,

@@ -250,9 +250,9 @@ const crewNet = crewParam
         if (SAVE.url) return SAVE.url.replace(/^http/, 'ws')
         if (crewParam !== 'new') {
           // Joining a friend's room: the matchmaker's directory says where it lives (full or gone = null).
-          const loc = await bloxity.locateCrewRoom(crewParam)
-          if (!loc) throw new Error('that crew is full or gone')
-          return { endpoint: loc.endpoint, roomId: loc.roomId, relayRoomId: loc.relayRoomId }
+          const list = await bloxity.crewRoomCandidates(crewParam, new URLSearchParams(location.search).get('hubEndpoint') || '')
+          if (!list.length) throw new Error('that crew is full or gone')
+          return list
         }
         const id = bloxity.authState.user ? String(bloxity.authState.user.id ?? '') : ''
         const e = await bloxity.resolveServerEndpoint(id)

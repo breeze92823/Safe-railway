@@ -86,17 +86,27 @@ export function createCrewNet({ endpoint, auth, name = '', route = 0, roomId = '
     setStatus('connecting')
     try {
       const a = await auth() // { token } or { dev }
-      // The endpoint is a ws url, or { endpoint, roomId, relayRoomId } when a friend's invite named the room (Boxity's directory).
-      let target = typeof endpoint === 'function' ? await endpoint() : endpoint
-      let join = roomId
-      if (target && typeof target === 'object') {
-        st.relay = target.relayRoomId || ''
-        if (target.roomId) join = target.roomId
-        target = target.endpoint
-      }
-      const client = new Client(target)
+      // The endpoint is a ws url, { endpoint, roomId, relayRoomId } (a friend's invite / the hub's crew), or a list of those to try in turn.
+      const found = typeof endpoint === 'function' ? await endpoint() : endpoint
+      const tries = (Array.isArray(found) ? found : [found]).map((t) => (t && typeof t === 'object' ? t : { endpoint: t }))
       const opts = { ...a, name, ...(route ? { route } : {}) }
-      room = join && join !== 'new' ? await client.joinById(join, opts) : await client.create('crew', opts)
+      const failed = []
+      for (const t of tries) {
+        const join = t.roomId || (String(roomId).includes('~') ? String(roomId).split('~', 2)[1] : roomId)
+        for (let k = 0; k < 2 && !room; k++) {
+          try {
+            st.relay = t.relayRoomId || ''
+            const client = new Client(t.endpoint)
+            room = join && join !== 'new' ? await client.joinById(join, opts) : await client.create('crew', opts)
+          } catch (e) {
+            room = null
+            if (k === 0) await new Promise((r) => setTimeout(r, 1200))
+            else failed.push(`${t.tag || 'server'}: ${e?.message || e}`)
+          }
+        }
+        if (room) break
+      }
+      if (!room) throw new Error(failed.join(' | ') || 'no server')
       st.roomId = room.roomId
       room.onMessage('welcome', (m) => {
         st.seat = m.seat

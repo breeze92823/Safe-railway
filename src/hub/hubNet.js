@@ -45,6 +45,7 @@ export function createHubNet() {
         st.relay = e.relayRoomId || ''
       }
       st.http = target.replace(/^ws/, 'http')
+      st.wsEndpoint = target
       st.auth = a
       const opts = { ...a, name: bloxity.displayName() }
       // CrazyGames "Play with friends" opens ?instantMultiplayer=true: a fresh private room only invited friends can join.
@@ -56,6 +57,7 @@ export function createHubNet() {
           const loc = await bloxity.locateRoom(launch)
           if (loc) {
             room = await new Client(loc.endpoint).joinById(loc.roomId, opts)
+            st.wsEndpoint = loc.endpoint
             st.relay = loc.relayRoomId || st.relay
           }
         } catch {
@@ -68,6 +70,7 @@ export function createHubNet() {
           try {
             room = await new Client(r.endpoint).joinById(r.roomId, opts)
             st.relay = r.relayRoomId || ''
+            st.wsEndpoint = r.endpoint
             break
           } catch {
             room = null // full, gone or not a hub: try the next
