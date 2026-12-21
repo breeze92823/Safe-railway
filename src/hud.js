@@ -167,7 +167,7 @@ export function createHud(actions) {
     'div',
     'keys hidden',
     root,
-    '<kbd>E</kbd><kbd>Q</kbd> throttle &nbsp;<kbd>X</kbd><kbd>Z</kbd> brake<br><kbd>C</kbd> shovel (hold, release in the green)<br><kbd>G</kbd> firebox door &nbsp;<kbd>H</kbd> whistle &nbsp;<kbd>J</kbd> water<br><kbd>F</kbd> leave the cab &nbsp;walk out the back to the tender',
+    '<kbd>E</kbd><kbd>Q</kbd> throttle &nbsp;<kbd>X</kbd><kbd>Z</kbd> brake<br><kbd>C</kbd> shovel (hold, release in the green)<br><kbd>G</kbd> firebox door &nbsp;<kbd>H</kbd> whistle &nbsp;<kbd>J</kbd> water &nbsp;<kbd>V</kbd> reverse<br><kbd>F</kbd> leave the cab &nbsp;walk out the back to the tender',
   )
   const cross = el('div', 'cross hidden', root)
   const hover = el('div', 'hover hidden', root)
@@ -199,10 +199,11 @@ export function createHud(actions) {
   const doorBtn = holdButton(grid, 'door', 'DOOR', () => actions.door())
   const whistleBtn = holdButton(grid, 'whistle', 'WHISTLE', () => actions.whistle(true), () => actions.whistle(false))
   const waterBtn = holdButton(grid, 'water', 'WATER', () => actions.valve())
+  const reverseBtn = holdButton(grid, 'reverse', 'REVERSE', () => actions.reverse())
   holdButton(grid, 'leave', 'LEAVE', () => actions.leave())
 
   // Last-shown values, so the DOM is only touched on change.
-  const last = { read: null, pull: null, fill: -1, echo: '', echoP: -1, riding: null, prompt: null, hover: null, cross: null, ring: -2, sweet: null, door: null, valve: null, whistle: null, rows: {}, patch: null }
+  const last = { read: null, pull: null, fill: -1, echo: '', echoP: -1, riding: null, prompt: null, hover: null, cross: null, ring: -2, sweet: null, door: null, reverse: null, valve: null, whistle: null, rows: {}, patch: null }
 
   function setRow(k, text, low) {
     if (last.rows[k] === text) return
@@ -321,6 +322,8 @@ export function createHud(actions) {
       throttle.show(sim.throttleTarget, sim.throttle)
       brake.show(sim.brakeTarget, sim.brakeForce)
       if (sim.doorOpen !== last.door) doorBtn.classList.toggle('on', (last.door = sim.doorOpen))
+      const rv = sim.throttleTarget < -0.02
+      if (rv !== last.reverse) reverseBtn.classList.toggle('on', (last.reverse = rv))
       if (sim.valveOpen !== last.valve) waterBtn.classList.toggle('on', (last.valve = sim.valveOpen))
       if (sim.whistle !== last.whistle) whistleBtn.classList.toggle('on', (last.whistle = sim.whistle))
     },

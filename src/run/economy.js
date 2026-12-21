@@ -3,7 +3,9 @@ import { currentRoute } from '../routes.js'
 
 // The cash box and the run's books (Phase 9). No drawing, no browser: plain numbers, so the
 // arithmetic can be tested alone (scripts/economy-test.mjs) and the result object saved in
-// Phase 10. Everything is whole dollars. The cash box never goes below $0.
+// Phase 10. Everything is whole dollars. Fines and bills never push the cash box below $0, but COAL
+// can be bought on credit (the loan): the cash box then shows NEGATIVE, up to a credit limit, and the
+// borrowed part costs +25% interest at the payout.
 //
 //   float + fares + bounties + bandits - penalties - coal - water (+ tow) = cash box
 //   cash box + completion bonus - loan repaid (principal + 25%) = net crew payout
@@ -140,7 +142,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
     robbed() {
       counts.robbed++
       const [lo, hi] = cfg.penalty.robbery
-      return take('robbed', s.cash * (lo + random() * (hi - lo)) * (solo() ? CREW_SIZE.solo.robbery : 1))
+      return take('robbed', Math.max(0, s.cash) * (lo + random() * (hi - lo)) * (solo() ? CREW_SIZE.solo.robbery : 1))
     },
     // Phase 15: a bounded loss from a special bandit or an event ('shed' | 'blast' | 'herd'): what the box can cover, never below $0.
     fine(kind, amount) {
@@ -156,17 +158,29 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
       return take('leftBehind', cfg.penalty.leftBehind)
     },
 
-    // --- Coal and water: bought only from the cash box ---
+    // --- Coal and water: paid from the cash box; coal can go on credit (the cash box then shows negative) ---
+    creditLimit() {
+      return Math.round(route.coalPerLeg * cfg.loan.legs)
+    },
     coalQuote(coal, tender) {
       const missing = Math.max(0, tender - coal)
-      const afford = Math.floor(s.cash / perShovel + 1e-9)
-      const shovels = Math.min(Math.floor(missing), afford)
-      return { missing: Math.floor(missing), shovels, cost: Math.ceil(shovels * perShovel - 1e-9), full: Math.ceil(Math.floor(missing) * perShovel - 1e-9) }
+      const afford = Math.floor((s.cash + this.creditLimit()) / perShovel + 1e-9)
+      const shovels = Math.min(Math.floor(missing), Math.max(0, afford))
+      const cost = Math.ceil(shovels * perShovel - 1e-9)
+      const credit = Math.max(0, cost - Math.max(0, s.cash)) // the part the cash box cannot pay: goes on the loan
+      return { missing: Math.floor(missing), shovels, cost, credit, full: Math.ceil(Math.floor(missing) * perShovel - 1e-9) }
     },
     buyCoal(coal, tender) {
       const q = this.coalQuote(coal, tender)
       if (q.shovels <= 0) return 0
-      take('coal', q.cost)
+      ledger.coal += q.cost
+      s.cash -= q.cost
+      if (q.credit > 0) {
+        s.loan += q.credit
+        counts.loans++
+      }
+      emit('coal', -q.cost, 0)
+      if (q.credit > 0) emit('loan', q.credit, 0)
       return q.shovels
     },
     buyWater(missing) {
@@ -176,17 +190,13 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
       take('water', cost)
       return true
     },
-    // Coal on credit: one leg's worth (less what the tender can still hold), owed +25% at the payout.
+    // Kept for callers: "the loan" is now just buying coal when the cash box is short.
     canLoan(coal, tender) {
-      return counts.loans < cfg.loan.max && coal < cfg.loan.below && tender - coal >= 1 && s.cash < route.coalPerLeg
+      const q = this.coalQuote(coal, tender)
+      return q.shovels > 0 && q.credit > 0
     },
     takeLoan(coal, tender) {
-      const shovels = Math.floor(Math.min(route.shovelsPerLeg, tender - coal))
-      if (shovels <= 0) return 0
-      s.loan += Math.round(shovels * perShovel)
-      counts.loans++
-      emit('loan', Math.round(shovels * perShovel), 0)
-      return shovels
+      return this.buyCoal(coal, tender)
     },
     // The rescue tow: a share of the cash box (at least the minimum, or what is there) and a reputation hit.
     tow() {
@@ -194,7 +204,7 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
       s.rep += cfg.tow.rep
       return take('tow', this.towCost())
     },
-    towCost: () => Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share * (solo() ? CREW_SIZE.solo.tow : 1)))),
+    towCost: () => Math.max(0, Math.min(s.cash, Math.max(cfg.tow.min, Math.round(s.cash * cfg.tow.share * (solo() ? CREW_SIZE.solo.tow : 1))))),
 
     // The books at the end of the run -> the saveable result.
     // seatIds: the seats the payout is split between (co-op: those who rode; default every tally slot).
@@ -203,9 +213,11 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
       const fullness = clamp(aboard / route.fullAt, 0, 1)
       const share = clamp((fullness - 0.5) / 0.5, 0, 1) // 0% at half full or less, 100% when full
       const bonus = Math.round(route.bonus * share * pot())
-      const repay = Math.ceil(s.loan * (1 + cfg.loan.interest) - 1e-9)
+      // The borrowed principal is already out of the cash box (it shows negative); only the interest is still due.
+      const interest = Math.ceil(s.loan * cfg.loan.interest - 1e-9)
+      const repay = s.loan + interest
       const gross = s.cash + bonus
-      const net = Math.max(0, gross - repay)
+      const net = Math.max(0, gross - interest)
       const team = Math.round(net * cfg.split.team)
       const personal = net - team
       const ids = seatIds ?? Array.from(tally, (_, i) => i)
@@ -238,9 +250,9 @@ export function createEconomy({ cfg = ECONOMY, route = currentRoute(), random = 
         ledger: { ...ledger },
         counts: { ...counts },
         bonus: { amount: bonus, fullness, share, aboard, fullAt: route.fullAt },
-        loan: { principal: s.loan, repay, interest: repay - s.loan },
+        loan: { principal: s.loan, repay, interest },
         cashBox: s.cash,
-        unpaidLoan: Math.max(0, repay - gross),
+        unpaidLoan: Math.max(0, interest - gross),
         net,
         team,
         personal,

@@ -5,6 +5,7 @@ import { isHeld } from '../input.js'
 import { player } from '../player.js'
 import { FAR, groundUnder } from '../train/deck.js'
 import { vibrate } from '../audio/engineAudio.js'
+import { createWaterGuide } from './waterGuide.js'
 
 // The water tower's moving parts and the job of taking on water. The spout
 // arm hangs from a bracket on the tank; a chain runs down from a pulley beside
@@ -153,6 +154,12 @@ export function createTower({ scene, stations, train, riding, hud, particles, sf
   let full = false
   let told = false
   let sendT = 0
+  // Water by hand: bucket 0..1 is how full the carried bucket is; pouring empties it into the tender tank.
+  let bucket = 0
+  let pouring = false
+  let handSplash = 0
+  const B = WATER.bucket
+  const guide = createWaterGuide()
 
   // What the falling water lands on below a world point: car deck top or the ground.
   function landY(p) {
@@ -195,22 +202,82 @@ export function createTower({ scene, stations, train, riding, hud, particles, sf
     const reachLo = p.y + 0.5
     const reachHi = p.y + 2.35
     near = !riding.inCab && dx * dx + dz * dz < WATER.reach * WATER.reach && reachHi > handleY && reachLo < topY
-    hud.setPull(near ? 'Hold <kbd>E</kbd> to pull the spout chain' : null, 'PULL CHAIN')
-    const pulling = (near && (isHeld('KeyE') || buttonHeld)) || forced
-    if (pulling !== wasPulling) {
-      wasPulling = pulling
-      sfx.play('chain', { x: chainW.x, y: handleY + 0.6, z: chainW.z }, { rate: pulling ? 1 : 0.85 })
-      if (pulling) vibrate(15)
-    }
+    const holding = (isHeld('KeyE') || buttonHeld) && !riding.inCab
 
     // --- Aim: along the line toward the hatch, within reach ---
     const tender = train.cars[1]
     hatchW.set(H.x, H.y, H.z).applyMatrix4(tender.body.matrixWorld)
     stations.toLocal(cur, hatchW.x, hatchW.z, loc)
     const du = loc.u - stations.towerU
-    const onLine = Math.abs(loc.v + H.x) < 0.6
+    const onLine = Math.abs(loc.v + H.x) < 1.5
     const reachable = onLine && Math.abs(du) <= WATER.hitWindow
-    const aimU = reachable ? du : 0
+    // With the hatch under the spout the chain does the job; otherwise E at the chain fills a bucket to carry by hand.
+    const handMode = near && !reachable && !forced
+    const pulling = (near && holding && !handMode) || forced
+    if (pulling !== wasPulling) {
+      wasPulling = pulling
+      sfx.play('chain', { x: chainW.x, y: handleY + 0.6, z: chainW.z }, { rate: pulling ? 1 : 0.85 })
+      if (pulling) vibrate(15)
+    }
+    const sim0 = train.engineSim.sim
+    const hdx = p.x - hatchW.x
+    const hdz = p.z - hatchW.z
+    const nearHatch = !riding.inCab && hdx * hdx + hdz * hdz < B.hatchReach * B.hatchReach && p.y < hatchW.y + 1.5 && p.y > hatchW.y - 4.5
+    const fillingBucket = handMode && holding && bucket < 1
+    const pouringNow = nearHatch && holding && bucket > 0 && sim0.tank < 1 && !pulling
+    if (fillingBucket) {
+      bucket = Math.min(1, bucket + dt / B.fillTime)
+      if (bucket >= 1) {
+        hud.banner('Bucket full', 'Carry it to the tender and pour it into the hatch', 'good', 2.2)
+        sfx.play('chime', null)
+      }
+    }
+    if (pouringNow) {
+      const amount = Math.min(bucket, dt / B.pourTime)
+      bucket -= amount
+      if (train.engineSim.remote) {
+        sendT -= dt
+        if (sendT <= 0) {
+          sendT = 0.2
+          net?.cmd?.({ c: 'water' })
+        }
+      } else sim0.tank = Math.min(1, sim0.tank + amount * B.tank)
+      if (bucket <= 0.0001) {
+        bucket = 0
+        hud.banner('Bucket empty', sim0.tank < 0.3 ? 'Go back to the chain for another bucket' : 'Water tank has water again', 'good', 2)
+      }
+    }
+    if (fillingBucket || pouringNow) {
+      handSplash -= dt
+      if (handSplash <= 0) {
+        handSplash = 0.28
+        const sp = fillingBucket ? chainW : hatchW
+        sfx.play('splash', { x: sp.x, y: sp.y + (fillingBucket ? 1 : 0), z: sp.z }, { gain: 0.6 })
+        for (let i = 0; i < 4; i++) {
+          const a = Math.random() * Math.PI * 2
+          particles.emit('water', sp.x + Math.cos(a) * 0.15, sp.y + (fillingBucket ? 1 : 0.2), sp.z + Math.sin(a) * 0.15, Math.cos(a) * 0.8, 1.8 + Math.random() * 1.5, Math.sin(a) * 0.8, 0.6)
+        }
+      }
+    }
+    pouring = pouringNow
+    if (near && !handMode) hud.setPull('Hold <kbd>E</kbd> to pull the spout chain', 'PULL CHAIN')
+    else if (near && bucket < 1) {
+      const m = Math.max(1, Math.round(Math.abs(du) - WATER.hitWindow + 1))
+      const alt = onLine && Math.abs(du) < 40 ? ` (or ${du > 0 ? 'back the train up' : 'pull forward'} ${m} m so the hatch is under the spout)` : ''
+      hud.setPull(`Hold <kbd>E</kbd> to fill your bucket by hand${alt}`, 'FILL BUCKET')
+    } else if (nearHatch && bucket > 0 && sim0.tank < 1) hud.setPull('Hold <kbd>E</kbd> to pour the bucket into the tender tank', 'POUR')
+    else hud.setPull(null, 'PULL CHAIN')
+    guide.update(dt, {
+      tank: sim0.tank,
+      stopped: stations.stopped,
+      near,
+      handMode,
+      bucket,
+      nearHatch,
+      pouring,
+      filling: fillingBucket,
+    })
+    const aimU = reachable ? Math.max(-WATER.armReach, Math.min(WATER.armReach, du)) : 0
     const dv = -H.x - T.pivot.v
     const hd = Math.min(T.arm * 0.999, Math.hypot(dv, aimU))
     const lowPitch = -Math.acos(hd / T.arm)
@@ -245,7 +312,7 @@ export function createTower({ scene, stations, train, riding, hud, particles, sf
     rig.sleeve.updateMatrixWorld(true)
     tip.set(0, -0.84, 0).applyMatrix4(rig.sleeve.matrixWorld)
     const sim = train.engineSim.sim
-    intoHatch = reachable && Math.hypot(tip.x - hatchW.x, tip.z - hatchW.z) < 0.6
+    intoHatch = reachable // the arm swings as far as it can toward the hatch; no exact stop needed
     if (flowing > 0.02) {
       const yHit = intoHatch ? hatchW.y : landY(tip)
       hit.set(tip.x, yHit, tip.z)
@@ -281,7 +348,7 @@ export function createTower({ scene, stations, train, riding, hud, particles, sf
       // Missed the tender: say how far to move the train (once per pull).
       if (!intoHatch && !told && Math.abs(du) < 40 && onLine) {
         told = true
-        const m = Math.max(1, Math.round(Math.abs(du) - WATER.hitWindow * 0.5))
+        const m = Math.max(1, Math.round(Math.abs(du) - WATER.hitWindow + 1))
         hud.banner('Missed the hatch!', du > 0 ? `Back the train up about ${m} m` : `Pull the train forward about ${m} m`, 'bad', 2.4)
       }
       // Splashes: off the hatch rim (few) or the deck and ground (many); overflow when full.
@@ -330,6 +397,12 @@ export function createTower({ scene, stations, train, riding, hud, particles, sf
     },
     get near() {
       return near
+    },
+    get bucket() {
+      return bucket
+    },
+    get guide() {
+      return guide
     },
     get flowing() {
       return flowing

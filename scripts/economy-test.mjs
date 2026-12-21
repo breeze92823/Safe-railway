@@ -23,7 +23,7 @@ eq(e.wrongArrest(), 75, 'wrong arrest -75')
 const before = e.cash; const rob = e.robbed(); eq(rob, Math.round(before * 0.14 * S.robbery), 'robbed 14% x solo share (rng .5)')
 let r = e.result({ aboard: 10 })
 eq(r.bonus.amount, 50, 'full coaches -> full bonus')
-eq(r.float + r.ledger.fares + r.ledger.bounties + r.ledger.bandits - r.ledger.wrongArrest - r.ledger.robbed - r.ledger.leftBehind - r.ledger.tow - r.ledger.coal - r.ledger.water + r.bonus.amount - r.loan.repay, r.net, 'rows add up to net')
+eq(r.float + r.ledger.fares + r.ledger.bounties + r.ledger.bandits - r.ledger.wrongArrest - r.ledger.robbed - r.ledger.leftBehind - r.ledger.tow - r.ledger.coal - r.ledger.water + r.bonus.amount - r.loan.interest, r.net, 'rows add up to net')
 eq(r.team + r.personal, r.net, 'team + personal = net'); eq(r.players[0].total, r.net, 'solo gets both')
 
 // Bonus scaling.
@@ -32,12 +32,14 @@ for (const [a, want] of [[0, 0], [5, 0], [6, 10], [7.5, 25], [10, 50], [14, 50]]
 // Cash box never negative; penalties take what is there.
 e = createEconomy(); e.wrongArrest(); e.wrongArrest(); eq(e.cash, 0, 'cash floor 0'); eq(e.ledger.wrongArrest, FLOAT, 'only what was there')
 
-// Loan: only when short and low, one leg, repaid +25%.
-e = createEconomy(); e.buyCoal(0, 24); eq(e.cash, FLOAT - Math.ceil(24 * 20 / 18 - 1e-9), 'spent the float on a full tender'); 
+// Loan: coal bought with an empty cash box goes on credit, the cash box shows NEGATIVE, only the 25% interest is due at the payout.
+e = createEconomy(); e.buyCoal(0, 24); eq(e.cash, FLOAT - Math.ceil(24 * 20 / 18 - 1e-9), 'spent the float on a full tender')
 eq(e.canLoan(1, 24), true, 'loan offered when dry and broke')
-const ls = e.takeLoan(1, 24); eq(ls, 18, 'loan = one leg'); eq(e.loanOwed, 20, 'owed principal')
-r = e.result({ aboard: 10 }); eq(r.loan.repay, 25, 'repay 20 + 25%'); eq(r.net, Math.max(0, e.cash + 50 - 25), 'net after repay')
-e = createEconomy(); e.fare(2); eq(e.canLoan(1, 24), false, 'no loan with $50 in the box')
+const ls = e.takeLoan(1, 24); eq(ls > 0, true, 'coal bought on credit'); eq(e.cash < 0, true, 'cash box shows negative'); eq(e.loanOwed > 0, true, 'principal recorded')
+eq(e.cash >= -e.creditLimit(), true, 'never past the credit limit')
+const owed = e.loanOwed
+r = e.result({ aboard: 10 }); eq(r.loan.interest, Math.ceil(owed * 0.25), 'interest 25%'); eq(r.loan.repay, owed + r.loan.interest, 'repay = principal + interest'); eq(r.net, Math.max(0, e.cash + 50 - r.loan.interest), 'net after interest')
+e = createEconomy(); e.fare(2); eq(e.canLoan(1, 24), false, 'no loan needed with cash in the box')
 
 // Tow: 30% of the box, at least $50 (or what is there), reputation hit.
 e = createEconomy(); e.fare(10); eq(e.cash, FLOAT + 150, 'cash'); eq(e.tow(), Math.max(50, Math.round((FLOAT + 150) * 0.3 * S.tow)), 'tow 30% x solo share, at least $50'); eq(e.rep, -10, 'rep hit')

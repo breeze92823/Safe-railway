@@ -12,6 +12,8 @@ import { LEDGER, RUN } from '../config.js'
 //   - payout screen: rows count up one after another, the net, the 70/30 split, a coin burst
 
 const money = (n) => `$${Math.abs(n)}`
+// The cash box can go negative (coal on credit): shown with a minus sign and in red.
+const cashText = (n) => (n < 0 ? `\u2212$${-n}` : `$${n}`)
 const signed = (n) => (n < 0 ? `\u2212$${-n}` : `+$${n}`)
 const lerp = (a, b, t) => a + (b - a) * t
 const ease = (t) => 1 - (1 - t) * (1 - t)
@@ -30,7 +32,7 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
 
   // --- Cash readout ---
   const cash = el('div', 'run-cash', root)
-  const cashVal = el('b', '', cash, money(economy.cash))
+  const cashVal = el('b', '', cash, cashText(economy.cash))
   const cashSub = el('span', '', cash, '')
   // The note, the shop and the chips join the HUD's top column (.hud-flow) so they stack, never overlap, on a phone.
   const flow = host.querySelector('.hud-flow') ?? root
@@ -138,7 +140,8 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     payout: false, seq: 0, rowT: 0, rowCount: 0, netT: -1, result: null, flip: false, noteText: '', subText: '', shopKey: '',
     walletFrom: 0, walletTo: 0, walletT: -1, walletShown: -1,
   }
-  cashVal.textContent = money(Math.round(st.shown))
+  cashVal.textContent = cashText(Math.round(st.shown))
+  cashVal.classList.toggle('debt', st.shown < 0)
 
   function setCash(target) {
     if (target === st.to) return
@@ -243,17 +246,18 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     if (r.counts.robbed) parts.push('robbed')
     if (r.counts.leftBehind) parts.push('left behind')
     if (r.counts.tows) parts.push('rescue tow')
+    if (r.counts.tow) parts.push('team recall')
     if (r.counts.shed) parts.push('last car lost')
     if (r.counts.blast) parts.push('dynamite blast')
     if (r.counts.limit) parts.push('bridge speed limit')
     if (r.counts.rival) parts.push('lost a race')
     if (r.counts.herd) parts.push('cattle')
     const targets = {
-      float: r.float, fares: L.fares, bounties: L.bounties, bandits: L.bandits, penalties: -pen, coal: -(L.coal + L.water), bonus: r.bonus.amount, loan: -r.loan.repay,
+      float: r.float, fares: L.fares, bounties: L.bounties, bandits: L.bandits, penalties: -pen, coal: -(L.coal + L.water), bonus: r.bonus.amount, loan: -r.loan.interest,
     }
     const details = {
       float: 'The depot float', fares: `${r.counts.fares} passengers boarded`, bounties: `${r.counts.bounties} outlaw${r.counts.bounties === 1 ? '' : 's'} arrested`, bandits: `${r.counts.bandits} dropped`,
-      penalties: parts.join(', '), coal: 'Water was free', bonus: `${Math.round(r.bonus.fullness * 100)}% full: ${Math.round(r.bonus.share * 100)}% of the bonus`, loan: `${money(r.loan.principal)} + 25%`,
+      penalties: parts.join(', '), coal: 'Water was free', bonus: `${Math.round(r.bonus.fullness * 100)}% full: ${Math.round(r.bonus.share * 100)}% of the bonus`, loan: r.loan.principal > 0 ? `25% interest on ${money(r.loan.principal)} of coal on credit` : 'No coal on credit',
     }
     for (const row of rows) {
       const t = targets[row.key]
@@ -468,7 +472,8 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
         const n = Math.round(st.shown)
         if (n !== st.text) {
           st.text = n
-          cashVal.textContent = money(n)
+          cashVal.textContent = cashText(n)
+          cashVal.classList.toggle('debt', n < 0)
         }
         st.tickT -= dt
         if (st.tickT <= 0 && st.t < 1) {

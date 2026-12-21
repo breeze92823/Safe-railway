@@ -322,6 +322,7 @@ const hud = createHud({
   door: () => cab.toggleDoor(),
   whistle: (on) => cab.setWhistle(on),
   valve: () => cab.toggleValve(),
+  reverse: () => cab.toggleReverse(),
   pullDown: () => tower?.pullDown(),
   pullUp: () => tower?.pullUp(),
   read: () => wanted?.read(),

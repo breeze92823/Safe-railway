@@ -1,0 +1,31 @@
+.recall-chip {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(120px, 24vh, 190px));
+  transform: translateX(-50%);
+  z-index: 45;
+  min-height: 48px;
+  padding: 10px 18px;
+  border-radius: 24px;
+  border: 2px solid #ffd27a;
+  background: rgba(60, 30, 12, 0.92);
+  color: #ffe9b8;
+  font: 600 clamp(13px, 3.4vmin, 17px) 'Fredoka', system-ui, sans-serif;
+  touch-action: none;
+  cursor: pointer;
+  animation: recall-pulse 1.2s ease-in-out infinite;
+}
+.recall-chip.hidden {
+  display: none;
+}
+.recall-chip kbd {
+  background: #fff3;
+  border-radius: 4px;
+  padding: 0 5px;
+  margin-left: 4px;
+}
+@keyframes recall-pulse {
+  50% {
+    box-shadow: 0 0 0 6px rgba(255, 210, 122, 0.25);
+  }
+}

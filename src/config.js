@@ -335,8 +335,8 @@ export const ENGINE = {
   power: 8.4, // m/s^3
   // pull(p) through these points (zones: cold crawls, green full, hot faster).
   pull: [[0, 0], [0.2, 0.08], [0.45, 0.55], [0.6, 0.9], [0.75, 1.0], [0.9, 1.25], [1, 1.3]],
-  reverseSpeed: 3, // m/s cap backing up
-  reversePull: 0.5, // share of forward pull in the reverse notch
+  reverseSpeed: 5, // m/s cap backing up
+  reversePull: 0.8, // share of forward pull in the reverse notch
   rolling: 0.02, // m/s^2 rolling resistance
   drag: 0.00082, // m/s^2 per (m/s)^2
   gravity: 9.8, // grade term: g * grade
@@ -408,10 +408,13 @@ export const WATER = {
   reach: 1.9, // m (horizontal) from the player to the chain that can grab it
   pullTime: 0.55, // s the spout takes to swing down (and up again when let go)
   fillRate: 0.11, // tank fraction per s while water runs into the hatch
-  hitWindow: 2.0, // m along the line the spout can reach: farther and it splashes the deck
+  hitWindow: 9, // m along the line the hatch may be off the tower and still take water (a bit past STATION.boardWindow: no exact stop needed)
+  armReach: 2.6, // m along the line the arm itself swings; further off it hangs at its limit and the water still goes in
   stream: { radius: 0.13, scroll: 3.2 }, // falling water look
   spray: { high: 34, low: 9 }, // splash droplets per s by preset (High / Low)
   wet: { dry: 9 }, // s the wet patch on the tender takes to dry (High and Medium)
+  // Water by hand: when the train is not under the spout, hold E at the tower's chain to fill a bucket, carry it to the tender hatch and hold E to pour.
+  bucket: { fillTime: 1.3, pourTime: 1.5, tank: 0.25, hatchReach: 2.6 }, // s to fill, s to pour, tank fraction one bucket gives, m from the hatch you can pour
 }
 
 // Passengers (passengers/): a pooled crowd drawn with five instanced meshes.
@@ -819,7 +822,7 @@ export const ECONOMY = {
     robbery: [0.08, 0.2], // an outlaw who slips through takes this share of the cash box
     leftBehind: 25, // small fine at the respawn, dollars only (never more than the cash box)
   },
-  loan: { interest: 0.25, below: 8, max: 2 }, // coal on credit when under `below` shovels and short of cash; repaid +25% from the payout
+  loan: { interest: 0.25, legs: 2 }, // coal on credit when the cash box is short: it goes NEGATIVE, down to `legs` legs' worth of coal; the borrowed part costs +25% at the payout
   tow: { stall: 90, share: 0.3, min: 50, rep: -10, warnAt: 30, speed: 13, accel: 2.2, brake: 1.9, ahead: 260 }, // s stalled; share of the cash box; reputation hit
   reputation: 0, // a run's reputation change starts at 0 (the save keeps the running total)
   split: { team: 0.7, personal: 0.3 },
@@ -1692,6 +1695,7 @@ export const CREW = {
   robbedMax: 2, // escaped outlaws that rob the cash box per stop
   attackExclude: 140, // m either side of the canyon bridge where the room starts no attack
   hold: 60, // s a dropped player's seat is kept
+  recall: { cost: 20, after: 4, gap: 5 }, // team recall: $ from the cash box, s a seat must have been off the train, s between two recalls
   rescue: { after: 1.5, again: 20, gap: 4 }, // s a faller must lie before a rope counts; s before the same seat can be 'rescued' again; s between one rescuer's ropes
 }
 

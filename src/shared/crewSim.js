@@ -57,6 +57,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   const rescued = new Uint8Array(seatsMax)
   const onGround = new Uint8Array(seatsMax)
   const lastRope = new Float64Array(seatsMax).fill(-1e9)
+  let lastRecall = -1e9
   // Who is aboard (no AI crew: an empty seat stays empty). present = the seat holds a player (connected, or dropped and held for
   // CREW.hold); connected = the player is here now; car = the train car of their last pose (0 = the engine: the cab).
   const present = new Uint8Array(seatsMax)
@@ -487,6 +488,25 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
         lastRope[seat] = t
         if (first) economy.credit(payee(seat), CREW.tally.rescue)
         emit('rescue', { by: seat, target, paid: first })
+        return true
+      }
+      // Team recall: any seat pays CREW.recall.cost from the cash box and EVERY seat that has been off the train a while
+      // (left behind, or the train is gone) is put back aboard. The clients move the players on the event.
+      case 'recall': {
+        if (!seated.has(seat) || t - lastRecall < CREW.recall.gap) return false
+        let mask = 0
+        for (const i of seated) if (onGround[i] && fallenAt[i] >= 0 && t - fallenAt[i] >= CREW.recall.after) mask |= 1 << i
+        if (!mask || economy.cash < CREW.recall.cost) return false
+        lastRecall = t
+        const paid = economy.fine('tow', CREW.recall.cost)
+        for (let i = 0; i < seatsMax; i++) {
+          if (mask & (1 << i)) {
+            fallenAt[i] = -1
+            fellEnd[i] = t
+            rescued[i] = 1
+          }
+        }
+        emit('recall', { by: seat, mask, paid })
         return true
       }
       case 'fire': {

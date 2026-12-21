@@ -116,6 +116,7 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
   }
 
   // --- Purchases at a stop ---
+  const coalLabel = (q) => (q.missing <= 0 ? 'TENDER FULL' : q.shovels <= 0 ? 'CREDIT LIMIT REACHED' : q.credit > 0 ? `BUY COAL ON LOAN $${q.cost} (+25%) [I]` : `BUY COAL $${q.cost} [I]`)
   const atStop = () => s.state === 'running' && stations.stopped && s.legsDone < R.legs
   // anywhere = the dev key (K): buy from the cash box away from a platform too (still charged).
   function buyCoal(anywhere = false) {
@@ -123,24 +124,19 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
     if (!(atStop() || (anywhere && s.state === 'running'))) return
     const q = economy.coalQuote(sim.coal, maxCoal)
     if (q.missing <= 0) return hud.banner('Tender full', 'No coal needed', 'good', 1.6)
-    if (q.shovels <= 0) return hud.banner('Cash box empty', 'Take the company loan for coal', 'bad', 2.2)
+    if (q.shovels <= 0) return hud.banner('Credit limit reached', 'The company will not lend more coal. Earn some fares first', 'bad', 2.4)
     const n = economy.buyCoal(sim.coal, maxCoal)
     sim.coal = Math.min(maxCoal, sim.coal + n)
     sfx.play('coalHit', null)
     pop(-q.cost, tenderPos())
     cashSfx.loss()
-    hud.banner(n < q.missing ? 'Coal bought' : 'Tender full', n < q.missing ? `${n} shovels for $${q.cost}: all the cash box could pay` : `${n} shovels for $${q.cost}`, 'good', 2)
+    if (q.credit > 0) hud.banner('Coal on loan', `${n} shovels for $${q.cost}: $${q.credit} borrowed, the cash box shows negative. Repay +25% at the payout`, 'bad', 3.4)
+    else hud.banner(n < q.missing ? 'Coal bought' : 'Tender full', n < q.missing ? `${n} shovels for $${q.cost}: all the cash box could pay` : `${n} shovels for $${q.cost}`, 'good', 2)
     s.last.coal = -1
   }
+  // The company loan is just buying coal the cash box cannot cover: the cash box goes negative.
   function takeLoan() {
-    if (crew) return atStop() ? void crew.cmd({ c: 'loan' }) : undefined
-    if (!atStop() || !economy.canLoan(sim.coal, maxCoal)) return
-    const n = economy.takeLoan(sim.coal, maxCoal)
-    if (n <= 0) return
-    sim.coal = Math.min(maxCoal, sim.coal + n)
-    sfx.play('coalHit', null)
-    hud.banner('Company loan', `Coal for one leg on credit: repaid from the payout plus 25%`, 'good', 3)
-    s.last.coal = -1
+    buyCoal()
   }
 
   // --- The rescue tow ---
@@ -278,8 +274,8 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
         const q = economy.coalQuote(sim.coal, maxCoal)
         const loan = economy.canLoan(sim.coal, maxCoal)
         const info = `Tender ${coalInt} of ${maxCoal}. Water is free at the tower`
-        const coalText = q.missing <= 0 ? 'TENDER FULL' : q.shovels <= 0 ? 'NO CASH FOR COAL' : q.shovels < q.missing ? `BUY COAL $${q.cost} (all you can afford) [I]` : `BUY COAL $${q.cost} [I]`
-        ui.setShop(true, info, coalText, q.shovels > 0, loan ? `COMPANY LOAN: one leg, repay +25% [0]` : '', store)
+        const coalText = coalLabel(q)
+        ui.setShop(true, info, coalText, q.shovels > 0, '', store)
       }
     }
   }
@@ -298,7 +294,7 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
     if (!stopped) return ui.setShop(false, '', '', false, '')
     const q = economy.coalQuote(sim.coal, maxCoal)
     const loan = economy.canLoan(sim.coal, maxCoal)
-    ui.setShop(true, `Tender ${coalInt} of ${maxCoal}. Water is free at the tower`, q.missing <= 0 ? 'TENDER FULL' : q.shovels <= 0 ? 'NO CASH FOR COAL' : `BUY COAL $${q.cost} [I]`, q.shovels > 0, loan ? 'COMPANY LOAN: one leg, repay +25% [0]' : '', store)
+    ui.setShop(true, `Tender ${coalInt} of ${maxCoal}. Water is free at the tower`, coalLabel(q), q.shovels > 0, '', store)
   }
   // The room's numbers: cash box, leg, the run's state (not the payout: that is crewPayout).
   function crewSync(r) {

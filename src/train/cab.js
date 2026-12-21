@@ -408,6 +408,22 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
       sfx.play('lever', worldOf(K.brake.x, F + 0.8, K.brake.z), { rate: 0.8 })
     }
   }
+  // Reverse gear (V / REVERSE button): the train must be (nearly) stopped. It lets go of the brake and
+  // pushes the throttle into the reverse notch; press again to put the throttle back to neutral.
+  function toggleReverse() {
+    if (sim.throttleTarget < 0) {
+      setThrottle(0)
+      hud.banner('Forward again', 'Throttle in neutral', 'good', 1.4)
+      return
+    }
+    if (train.speed > 0.5) {
+      hud.banner('Stop first', 'Brake until the train stands still, then reverse', 'bad', 1.8)
+      return
+    }
+    setBrake(0)
+    setThrottle(-0.35)
+    hud.banner('REVERSE', 'Backing up. Press V again for neutral, brake to stop', 'good', 2)
+  }
   function toggleDoor() {
     sim.doorOpen = !sim.doorOpen
     sfx.play('door', worldOf(0, F + K.door.y, BH + 0.2), { rate: sim.doorOpen ? 1 : 0.9 })
@@ -460,6 +476,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
   onKey('KeyH', () => riding.inCab && setWhistle(true))
   onKeyUp('KeyH', () => setWhistle(false))
   onKey('KeyJ', () => riding.inCab && toggleValve())
+  onKey('KeyV', () => riding.inCab && toggleReverse())
 
   // --- Mouse on the 3D controls ---
   const canvas = document.querySelector('canvas')
@@ -662,6 +679,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
     setBrake,
     toggleDoor,
     toggleValve,
+    toggleReverse,
     setWhistle,
     shovelDown,
     shovelUp,

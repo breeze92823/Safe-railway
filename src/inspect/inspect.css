@@ -558,3 +558,10 @@ body.engaged .touch-cluster {
   background: #3a2616;
 }
 
+
+/* Wide layouts: sit clear of the departure timer chip. */
+@media (min-width: 701px) and (min-height: 521px) {
+  .insp-bar {
+    top: calc(var(--safe-t) + 112px);
+  }
+}

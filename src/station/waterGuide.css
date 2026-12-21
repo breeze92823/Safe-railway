@@ -1,0 +1,115 @@
+.water-guide {
+  position: fixed;
+  left: max(8px, env(safe-area-inset-left));
+  top: max(30%, calc(var(--hud-top, 12px) + 70px));
+  width: clamp(190px, 62vw, 300px);
+  max-height: 60dvh;
+  overflow: auto;
+  z-index: 40;
+  padding: 10px 12px 12px;
+  border-radius: 12px;
+  background: rgba(24, 18, 12, 0.82);
+  border: 1px solid rgba(255, 214, 140, 0.35);
+  color: #f6ecd6;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: clamp(11px, 3vmin, 14px);
+  pointer-events: none;
+}
+.water-guide.hidden {
+  display: none;
+}
+.water-guide .wg-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #7fd3ff;
+  font-size: 1.15em;
+}
+.water-guide .wg-x {
+  pointer-events: auto;
+  min-width: 44px;
+  min-height: 44px;
+  margin: -10px -8px -10px 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font-size: 1.6em;
+  touch-action: none;
+}
+.water-guide .wg-sub {
+  opacity: 0.8;
+  margin: 2px 0 6px;
+}
+.water-guide .wg-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: wg;
+}
+.water-guide li {
+  counter-increment: wg;
+  position: relative;
+  padding: 4px 0 4px 28px;
+  opacity: 0.55;
+}
+.water-guide li::before {
+  content: counter(wg);
+  position: absolute;
+  left: 0;
+  top: 4px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #4b3b28;
+  text-align: center;
+  line-height: 20px;
+  font-size: 0.85em;
+}
+.water-guide li b {
+  display: block;
+}
+.water-guide li span {
+  display: none;
+  font-size: 0.92em;
+  opacity: 0.9;
+}
+.water-guide li.now {
+  opacity: 1;
+}
+.water-guide li.now::before {
+  background: #3aa7e8;
+  color: #fff;
+}
+.water-guide li.now span {
+  display: block;
+}
+.water-guide li.done {
+  opacity: 0.75;
+}
+.water-guide li.done::before {
+  content: '\2713';
+  background: #3f8f4a;
+}
+.water-guide li.done b {
+  text-decoration: line-through;
+}
+.water-guide kbd {
+  background: #fff3;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+.water-guide .wg-bar {
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 3px;
+  background: #fff2;
+  overflow: hidden;
+}
+.water-guide .wg-bar i {
+  display: block;
+  height: 100%;
+  background: #4fb8ff;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 0.12s;
+}

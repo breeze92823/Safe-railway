@@ -38,6 +38,9 @@
   font-size: clamp(11px, 2.9vmin, 13px);
   opacity: 0.8;
 }
+.run-cash b.debt {
+  color: #ff6b5a;
+}
 .run-cash.up b {
   color: #8dff9a;
 }
@@ -356,3 +359,21 @@
 }
 
 .run-news { max-height: 9em; overflow-y: auto; }
+
+/* Wide layouts: the platform shop (BUY COAL / DEPOT STORE / ROUTE MAP) and the note live on the left edge,
+   so the top-centre column (cash, departure timer, Board / Refuse / Arrest bar) is never covered. */
+@media (min-width: 701px) and (min-height: 521px) {
+  .hud .run-shop {
+    left: calc(var(--safe-l, 0px) + var(--pad, 12px));
+    top: 50%;
+    transform: translateY(-50%);
+    width: clamp(170px, 16vw, 230px);
+  }
+  .hud .run-note {
+    left: calc(var(--safe-l, 0px) + var(--pad, 12px));
+    top: 26%;
+    transform: none;
+    white-space: normal;
+    max-width: clamp(170px, 16vw, 230px);
+  }
+}
