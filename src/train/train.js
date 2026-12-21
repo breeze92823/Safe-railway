@@ -208,6 +208,7 @@ export function createTrain(scene, particles, opts = {}) {
   // --- Rescue tow (Phase 9): a scripted pull to a stop mark: ease up to ECONOMY.tow.speed, brake to rest on it ---
   const tow = { on: false, target: 0 }
   const shock = { left: 0 }
+  let speedCap = 0 // m/s, 0 = none: the tutorial's governor (onboarding/tutorial.js) eases the train back above it
   function towAccel(dt) {
     const T = ECONOMY.tow
     const dist = tow.target - state.s
@@ -234,6 +235,11 @@ export function createTrain(scene, particles, opts = {}) {
       // Phase 15: a blast or a herd stops the train over a few seconds (solo; a crew run's train follows the room)
       a = -state.speed / Math.max(shock.left, dt)
       shock.left -= dt
+    }
+    if (speedCap > 0 && state.speed > speedCap - 1.5 && a > 0) {
+      // The governor: pulling fades out over the last 1.5 m/s and the train eases back if it is above the cap.
+      a *= Math.max(0, (speedCap - state.speed) / 1.5)
+      if (state.speed > speedCap) a = Math.min(a, -0.35)
     }
     state.speed = Math.max(-TRAIN.maxSpeed, Math.min(TRAIN.maxSpeed, state.speed + a * dt))
     if (Math.abs(state.speed) < 1e-4) state.speed = 0
@@ -527,6 +533,10 @@ export function createTrain(scene, particles, opts = {}) {
     },
     cars,
     engine,
+    // A gentle top speed (m/s; 0 = none), for the tutorial's first drive.
+    setSpeedCap(v) {
+      speedCap = v || 0
+    },
     forceStop(sec) {
       shock.left = Math.max(shock.left, sec)
     },

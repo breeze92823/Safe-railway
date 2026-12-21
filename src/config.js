@@ -1027,6 +1027,10 @@ export const TUTORIAL = {
   damage: 0.4, // rider damage scale while the tutorial is active (1 = normal)
   caption: { char: 0.05, min: 2.6, gap: 0.3, linger: 1.2, maxQueue: 4 }, // s per character, shortest line, gap between lines, how long a caption stays after it is read (captions only: Gus has no voice)
   nag: { first: 14, again: 28, max: 2 }, // s a hint waits before a reminder; s between; most reminders
+  // Pace of the engine lessons (tutorial.js): a top speed while learning to drive (Route 1 runs at up to ~17 m/s), a
+  // check mark that stays up, the least time a step is shown, the least time a control badge stays before another
+  // replaces it, and the tender kept topped up (the tutorial is no place to run dry).
+  pace: { speedCap: 9, flash: 1.6, minStep: 2.2, badgeHold: 1.4, coalFloor: 6 },
 }
 
 // The Outlaw Ledger, the daily wanted poster and contracts (Phase 17a; shared/daily.js, save/progress.js, backend catalog.ts

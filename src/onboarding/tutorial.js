@@ -30,6 +30,7 @@ import { BADGES, createBadge } from './badge.js'
 //   - Old Gus speaks in captions only (gus.js). SKIP finishes the tutorial at once (the tip is forfeited, saved as `skip`).
 
 const T = TUTORIAL
+const P = TUTORIAL.pace
 const B = ONBOARD.bits
 const Z = BOILER.zones
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
@@ -88,6 +89,11 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     closeDoorT: 0,
     inRed: false,
     override: '',
+    badgeShown: '',
+    badgeWant: '',
+    badgeT: 0,
+    wantT: 0,
+    badgeNow: false,
     wave: 0,
     gusP: null,
     glowEl: null,
@@ -396,6 +402,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     S.subT = 0
     S.flash = 0
     S.stuckSaid = false
+    S.badgeNow = true // the new step's badge shows at once
     stepEl.classList.remove('done')
     showMe.classList.add('hidden')
     const st = STEPS[i]
@@ -432,6 +439,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     passengers.setScript((st) => (stations.current === st && run.legsDone === 0 ? { waiting: T.waiting } : null))
     director.setScript({ riders: T.attack.riders, after: T.attack.after, length: 75 })
     combat.damageScale = T.damage
+    train.setSpeedCap?.(P.speedCap) // a gentler drive while learning
     lasso.setLocked(true)
     run.setForgiveWrong?.(true)
     // The first station was placed with a random crowd at boot: place it again, in the same spot.
@@ -459,6 +467,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     director.setScript(null)
     director.armScript(false)
     combat.damageScale = 1
+    train.setSpeedCap?.(0)
     lasso.setLocked(false)
     run.setForgiveWrong?.(false)
     glowSel('')
@@ -616,8 +625,14 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       fix('fixRed')
       if (inCab) ov = sim.throttleTarget > 0.1 ? 'throttleDown' : !sim.doorOpen ? 'door' : ''
     } else if (S.inRed && p < 0.78) S.inRed = false
+    // The coal and first-drive lessons are not interrupted by anything but a burst or the red (one thing at a time).
+    if (COAL.has(id) || FIRST.has(id)) {
+      S.override = ov
+      S.coalMode = false
+      return
+    }
     // The needle low (outside the coal steps): door, shovel, door.
-    const low = p < (FIRST.has(id) ? 0.25 : 0.45) && !sim.burst && sim.coal > 0
+    const low = p < 0.45 && !sim.burst && sim.coal > 0
     if (low && inCab && !COAL.has(id) && !stations.stopped) S.low += dt // parked at a platform: no need to feed her yet
     else if (!low) S.low = Math.max(0, S.low - dt)
     if (!COAL.has(id) && inCab) {
@@ -647,7 +662,6 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
         fix('fixWater')
         ov = 'valve'
       }
-      if (sim.coal <= 3 && sim.coal > 0) fix('fixCoalLow')
     } else if (!inCab) S.coalMode = false
     // Walked out of the cab while she rolls, with nobody driving (not in a fight, not at a stop).
     // (or got down short of the platform): back in the cab.
@@ -702,6 +716,19 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       const b = BADGES[name]
       if (b?.cab && !riding.inCab && name !== 'gauge') name = S.override ? name : ''
     }
+    // One highlight at a time and no flicker: a new badge must be wanted for a moment, and a shown badge stays at
+    // least P.badgeHold s, before it is replaced (a new step replaces it at once).
+    S.badgeT += realDt
+    if (name !== S.badgeWant) {
+      S.badgeWant = name
+      S.wantT = 0
+    } else S.wantT += realDt
+    if (name !== S.badgeShown && (S.badgeNow || !S.badgeShown || (S.wantT >= 0.4 && S.badgeT >= P.badgeHold))) {
+      S.badgeShown = name
+      S.badgeT = 0
+    }
+    S.badgeNow = false
+    name = S.badgeShown
     S.fixT = Math.max(0, S.fixT - realDt)
     const urgent = S.fixT > 0 || (S.stuckSaid && S.flash <= 0)
     badge.show(name, urgent)
@@ -714,9 +741,10 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     }
     glowSel(touch && name && BADGES[name]?.dom ? BADGES[name].dom : '')
     // Gauge: the dial glows and the caption chip shows the pressure.
-    const wantGauge = S.flash <= 0 && (step.chip || S.coalMode || S.inRed || S.override === 'door' || S.override === 'shovel')
+    const wantGauge = S.flash <= 0 && (step.chip || S.coalMode || S.inRed)
+    const dial = S.flash <= 0 && (step.id === 'gauge' || S.inRed) // the dial itself glows only when it IS the lesson
     S.pulse += realDt
-    cab.setHint(wantGauge ? 0.5 + 0.5 * Math.sin(S.pulse * 6.5) : 0)
+    cab.setHint(dial ? 0.5 + 0.5 * Math.sin(S.pulse * 6.5) : 0)
     chipSet(wantGauge)
     if (wantGauge) {
       const pc = Math.round(clamp(sim.pressure, 0, 1) * 100)
@@ -852,8 +880,9 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     } else {
       S.subT += realDt
       step.tick?.(dt)
-      if (step.done()) {
-        S.flash = 0.8
+      // Each step stays up a little while even if it is done at once: time to read it before the next one.
+      if (S.subT >= P.minStep && step.done()) {
+        S.flash = P.flash
         stepEl.classList.add('done')
         showMe.classList.add('hidden')
       } else {
@@ -867,6 +896,11 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
         }
         if (S.subT > 15 && step.assist && showMe.classList.contains('hidden')) showMe.classList.remove('hidden')
       }
+    }
+    // The tutorial never runs dry: Gus tops the tender up (once said; it is a lesson, not a coal budget).
+    if (sim.coal < P.coalFloor) {
+      sim.coal = Math.max(sim.coal, BOILER.start.coal)
+      gus.say('coalTopUp')
     }
     watch(dt, step)
     fight(dt)

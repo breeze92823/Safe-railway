@@ -68,7 +68,7 @@ export const LINES = {
   fixDoorOpen: { fix: true, cool: 12, v: ['The door is still open, the heat is running out! Shut it: {door}.'] },
   fixBurst: { fix: true, cool: 8, v: ['She burst! {hammer} every glowing leak on the boiler before the timer runs out!'] },
   fixWater: { fix: true, cool: 20, v: ['Boiler water is low! Open the water valve: {valve}. Shut it again when it is full.'] },
-  fixCoalLow: { fix: true, cool: 40, v: ['Coal is running low. Shovel only when the needle drops, and buy more at the station.'] },
+  coalTopUp: { keep: true, cool: 90, v: ["Tender's getting low, I've topped her up for you. Out on the line you buy coal at the stations."] },
   fixLeftCab: { fix: true, cool: 8, v: ['Not yet! Nobody is driving. Back in the cab: {board}.'] },
   fixThrottleOpen: { fix: true, cool: 5, v: ['The throttle is still open! Close it first: {throttleDown}.'] },
   fixTooFast: { fix: true, cool: 6, v: ['Too fast for the platform! Brake harder: {brakeOn}.'] },
