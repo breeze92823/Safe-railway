@@ -26,10 +26,14 @@ renderer.toneMappingExposure = 0.95
 renderer.shadowMap.enabled = quality !== 'low'
 renderer.shadowMap.type = PCFSoftShadowMap
 const dprCap = quality === 'low' ? 1 : COARSE_POINTER ? 1.5 : 2
+// Adaptive resolution: the render scale drops while frames are slow and climbs back when there is headroom.
+let dpr = Math.min(devicePixelRatio, dprCap)
+const DPR_MIN = Math.min(dpr, quality === 'low' ? 0.6 : 0.75)
 const resize = () => {
-  renderer.setPixelRatio(Math.min(devicePixelRatio, dprCap))
+  renderer.setPixelRatio(dpr)
   renderer.setSize(innerWidth, innerHeight)
   camera.aspect = innerWidth / innerHeight
+  camera.fov = camera.aspect < 0.8 ? 72 : 62 // portrait phones see more of the plaza
   camera.updateProjectionMatrix()
 }
 const scene = new Scene()
@@ -39,8 +43,8 @@ addEventListener('resize', resize)
 resize()
 
 const net = createHubNet()
-const FALLBACK_LAYOUT = { bounds: { x: 40, zMin: -27, zMax: 30 }, spawn: { x: 0, z: 12, yaw: Math.PI }, platforms: [-21, -7, 7, 21].map((x) => ({ x, z: -16, hx: 5, hz: 4 })) }
-const world = createHubWorld({ scene, layout: FALLBACK_LAYOUT, quality })
+const FALLBACK_LAYOUT = { bounds: { x: 44, zMin: -27, zMax: 30 }, spawn: { x: 0, z: 12, yaw: Math.PI }, platforms: [-30, -10, 10, 30].map((x) => ({ x, z: -16, hx: 5, hz: 4 })) }
+const world = createHubWorld({ scene, layout: FALLBACK_LAYOUT, quality, renderer })
 const avatars = createHubAvatars({ scene, maxFull: quality === 'low' ? 7 : COARSE_POINTER ? 10 : 16 })
 
 // --- me ---
@@ -82,7 +86,31 @@ const controls = {
 const ui = createHubUi({ net, controls, getUnlocked: () => progress.unlocked, getSelected: () => progress.selected })
 
 // --- input ---
+// --- camera: click the world to take the mouse (pointer lock), Esc gives it back (the browser does that itself).
+// Esc on a FREE cursor opens Bloxity's menu, the same as the game. An Esc that only released the lock (or came
+// within a moment of it) never opens the menu, so the two never fight.
+const canvasEl = renderer.domElement
+const isLocked = () => document.pointerLockElement === canvasEl
+let unlockedAt = 0
+document.addEventListener('pointerlockchange', () => {
+  if (!isLocked()) unlockedAt = performance.now()
+})
+function requestLock() {
+  if (isLocked() || COARSE_POINTER) return
+  try {
+    const r = canvasEl.requestPointerLock?.()
+    if (r instanceof Promise) r.catch(() => {}) // refused (sandboxed frame, cooldown after Esc): drag still works
+  } catch {
+    // no pointer lock
+  }
+}
+const releaseLock = () => isLocked() && document.exitPointerLock?.()
 addEventListener('keydown', (e) => {
+  if (e.code === 'Escape') {
+    if (!e.repeat && !isLocked() && performance.now() - unlockedAt > 400) bloxity.showMenu()
+    return
+  }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
   if (e.repeat) return
   keys.add(e.code)
   if (e.code >= 'Digit1' && e.code <= 'Digit4') controls.emote(Number(e.code.slice(5)) - 1)
@@ -91,18 +119,25 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => keys.delete(e.code))
 addEventListener('blur', () => keys.clear())
 {
-  // drag anywhere on the canvas to look around (mouse or touch)
-  const c = renderer.domElement
+  // mouse: click locks the cursor and the mouse steers; until the lock lands (or where it is refused) a drag turns it.
+  // touch: drag anywhere on the world to look around.
+  const c = canvasEl
   let drag = null
+  const turn = (dx, dy) => {
+    camYaw -= dx * 0.0045
+    camPitch = Math.min(1.1, Math.max(0.12, camPitch + dy * 0.0035))
+  }
+  addEventListener('mousemove', (e) => isLocked() && turn(e.movementX || 0, e.movementY || 0))
   c.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button === 0 && !ui.root.classList.contains('picking')) requestLock()
+    if (isLocked()) return
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY }
     c.setPointerCapture(e.pointerId)
     ui.hideHint()
   })
   c.addEventListener('pointermove', (e) => {
-    if (!drag || e.pointerId !== drag.id) return
-    camYaw -= (e.clientX - drag.x) * 0.0055
-    camPitch = Math.min(1.1, Math.max(0.12, camPitch + (e.clientY - drag.y) * 0.004))
+    if (!drag || e.pointerId !== drag.id || isLocked()) return
+    turn((e.clientX - drag.x) * 1.2, (e.clientY - drag.y) * 1.15)
     drag.x = e.clientX
     drag.y = e.clientY
   })
@@ -261,8 +296,23 @@ let sendAt = 0
 let t = 0
 let first = true
 net.connect()
+let slowMs = 16
+let tuneAt = 0
+function tuneResolution(nowMs, ms) {
+  slowMs += (ms - slowMs) * 0.05
+  if (nowMs - tuneAt < 2000) return
+  tuneAt = nowMs
+  const cap = Math.min(devicePixelRatio, dprCap)
+  const next = slowMs > 24 ? Math.max(DPR_MIN, dpr - 0.15) : slowMs < 15 ? Math.min(cap, dpr + 0.1) : dpr
+  if (Math.abs(next - dpr) > 0.01) {
+    dpr = next
+    renderer.setPixelRatio(dpr)
+    renderer.setSize(innerWidth, innerHeight)
+  }
+}
 function frame(nowMs) {
   const dt = Math.min(0.1, (nowMs - last) / 1000)
+  if (!document.hidden) tuneResolution(nowMs, nowMs - last)
   last = nowMs
   t += dt
   if (!leaving) walk(dt)
@@ -279,6 +329,7 @@ function frame(nowMs) {
   if (net.st.slots) world.setSlots(net.st.slots, net.st.slotsAt, nameOf, nowMs)
   world.update(dt, t, camera.position)
   ui.update(dt, nowMs)
+  if (ui.root.classList.contains('picking') || leaving) releaseLock() // the picker's buttons need the cursor (the crew chip: Esc, then click)
   // my position to the room, 10/s
   if (nowMs - sendAt > 100 && net.connected) {
     sendAt = nowMs
@@ -293,4 +344,4 @@ function frame(nowMs) {
 }
 requestAnimationFrame(frame)
 
-if (import.meta.env.DEV) window.__hub = { net, world, avatars, me, progress: () => progress, teleport: (x, z) => ((me.x = x), (me.z = z)), camera, renderer, setCam: (y, p) => ((camYaw = y), (camPitch = p)), emote: controls.emote, ui }
+if (import.meta.env.DEV) window.__hub = { net, world, avatars, me, progress: () => progress, teleport: (x, z) => ((me.x = x), (me.z = z)), camera, renderer, dpr: () => dpr, setCam: (y, p) => ((camYaw = y), (camPitch = p)), emote: controls.emote, ui }

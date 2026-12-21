@@ -69,6 +69,7 @@ function nameSprite(text, color = '#f1e2b8') {
 }
 
 export function createHubAvatars({ scene, maxFull = 14 }) {
+  let lastCount = -1
   const ents = new Map() // player idx (or -1 = me) -> entity
   const farMat = new MeshStandardMaterial({ roughness: 0.8 })
   const farMesh = new InstancedMesh(new CapsuleGeometry(0.34, 1.0, 3, 8), farMat, 40)
@@ -143,19 +144,35 @@ export function createHubAvatars({ scene, maxFull = 14 }) {
   }
 
   // players: Map idx -> {name, avatar, x, z, yaw, speed, flags, emote, emoteT}; me: {x,z,yaw,speed,emote,emoteT,name,avatar}
+  // Reused every frame (no garbage on phones): the draw list, the frame stamp that marks who is still here, the animator input.
+  const list = []
+  const input = { grounded: true, speed: 0, verticalVelocity: 0, turn: 0, act: 0 }
+  const UP = new Vector3(0, 1, 0)
+  let stamp = 0
+  let cx = 0
+  let cz = 0
+  const byDistance = (a, b) => (a.isMe ? -1 : b.isMe ? 1 : (a.x - cx) ** 2 + (a.z - cz) ** 2 - ((b.x - cx) ** 2 + (b.z - cz) ** 2))
+  let sortT = 0
+
+  // players: Map idx -> {name, avatar, tx, tz, tyaw, speed, emote, emoteT}; me: {x,z,yaw,speed,emote,emoteT,name,avatar}
   function update(dt, players, me, camPos) {
-    const list = []
+    stamp++
+    list.length = 0
     const mine = ensure(-1, me.name || 'You', me.avatar, true)
-    Object.assign(mine, { x: me.x, z: me.z, yaw: me.yaw, speed: me.speed, emote: me.emote, emoteT: me.emoteT })
+    mine.x = me.x
+    mine.z = me.z
+    mine.yaw = me.yaw
+    mine.speed = me.speed
+    mine.emote = me.emote
     mine.wantAvatar = me.avatar
+    mine.stamp = stamp
     list.push(mine)
-    const seen = new Set([-1])
+    const k = 1 - Math.exp(-9 * dt)
     for (const p of players.values()) {
       if (!p.seen) continue
       const e = ensure(p.i, p.name || 'Player', p.avatar, false)
-      seen.add(p.i)
+      e.stamp = stamp
       e.wantAvatar = p.avatar
-      const k = 1 - Math.exp(-9 * dt)
       e.x += (p.tx - e.x) * k
       e.z += (p.tz - e.z) * k
       if (!e.placed) (e.x = p.tx), (e.z = p.tz), (e.yaw = p.tyaw), (e.placed = true)
@@ -164,22 +181,28 @@ export function createHubAvatars({ scene, maxFull = 14 }) {
       e.yaw += d * k
       e.speed = p.speed
       e.emote = p.emoteT > 0 ? p.emote : -1
-      e.emoteT = p.emoteT
       list.push(e)
     }
-    for (const [key, e] of [...ents]) {
-      if (!seen.has(key)) {
+    for (const [key, e] of ents) {
+      if (e.stamp !== stamp) {
         scene.remove(e.group)
         disposeAnimator(e.animator)
         e.tag.material.map.dispose()
         ents.delete(key)
       }
     }
-    // The nearest `maxFull` (and always me) get the full rig.
-    list.sort((a, b) => (a.isMe ? -1 : b.isMe ? 1 : (a.x - camPos.x) ** 2 + (a.z - camPos.z) ** 2 - ((b.x - camPos.x) ** 2 + (b.z - camPos.z) ** 2)))
+    // The nearest `maxFull` (and always me) get the full rig; re-ranked 4 times a second.
+    cx = camPos.x
+    cz = camPos.z
+    if ((sortT -= dt) <= 0 || list.length !== lastCount) {
+      sortT = 0.25
+      lastCount = list.length
+      list.sort(byDistance)
+      list.forEach((e, i) => (e.rank = i))
+    }
     let far = 0
-    list.forEach((e, i) => {
-      const full = i < maxFull
+    for (const e of list) {
+      const full = e.isMe || e.rank < maxFull
       if (full && !e.built && !e.building) {
         e.building = true
         buildLook(e, e.wantAvatar).finally(() => (e.building = false))
@@ -194,18 +217,18 @@ export function createHubAvatars({ scene, maxFull = 14 }) {
       if (full) {
         e.group.position.set(e.x, 0.0, e.z)
         e.group.rotation.y = e.yaw
-        const act = e.emote >= 0 ? EMOTES[e.emote].act : 0
-        e.animator?.update(dt, { grounded: true, speed: e.speed, verticalVelocity: 0, turn: 0, act })
-        const dist = Math.hypot(e.x - camPos.x, e.z - camPos.z)
-        e.tag.visible = dist < 40
+        input.speed = e.speed
+        input.act = e.emote >= 0 ? EMOTES[e.emote].act : 0
+        e.animator?.update(dt, input)
+        e.tag.visible = (e.x - cx) ** 2 + (e.z - cz) ** 2 < 1600
       } else if (far < 40) {
         pos.set(e.x, 0.85, e.z)
-        q.setFromAxisAngle(new Vector3(0, 1, 0), e.yaw)
+        q.setFromAxisAngle(UP, e.yaw)
         farMesh.setMatrixAt(far, m4.compose(pos, q, sc))
         farMesh.setColorAt(far, col.set(e.color))
         far++
       }
-    })
+    }
     farMesh.count = far
     farMesh.instanceMatrix.needsUpdate = true
     if (farMesh.instanceColor) farMesh.instanceColor.needsUpdate = true

@@ -28,7 +28,7 @@ export function createHubUi({ net, controls, getUnlocked, getSelected }) {
   document.body.appendChild(root)
   const title = el('div', 'hub-title', 'JUNCTION TOWN<small></small>')
   const toast = el('div', 'hub-toast')
-  const hint = el('div', 'hub-hint', matchMedia('(pointer: coarse)').matches ? '' : 'WASD to walk · drag to look · step on a platform to start a crew · 1-4 emotes')
+  const hint = el('div', 'hub-hint', matchMedia('(pointer: coarse)').matches ? '' : 'Click to steer the camera · Esc to release · WASD to walk · step on a platform to start a crew · 1-4 emotes')
   root.append(title, toast, hint)
 
   // --- picker ---
@@ -175,6 +175,7 @@ export function createHubUi({ net, controls, getUnlocked, getSelected }) {
     crew.classList.toggle('on', mineOpen >= 0)
     hint.style.display = mineOpen >= 0 || mineChoosing >= 0 ? 'none' : ''
     root.classList.toggle('busy', mineOpen >= 0 || mineChoosing >= 0)
+    root.classList.toggle('picking', mineChoosing >= 0)
     if (mineOpen < 0) crewSlot = -1
   }
 
