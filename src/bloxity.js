@@ -345,10 +345,21 @@ export async function locateRoom(id) {
 // Every way to reach a room a hub just made for a crew, best first: the directory (whichever pod holds it; it lags ~2 s behind
 // the room's creation, so ask a few times), then the relay in a "relay~room" id (the relay of whoever built the link), then
 // any extra endpoint given (the hub's own). The caller tries each in turn. [{ endpoint, roomId, relayRoomId, tag }]
-export async function crewRoomCandidates(id, extraEndpoint = '', tries = 4, gapMs = 1000) {
+// FIRST a fresh relay from the matchmaker: a relay lives only while someone's socket uses it, so once the whole crew has left the
+// hub page the relay in the link (and the directory's) answers 404. A new resolve reaches the game's pod (one pod until it holds
+// seatCap players), which is where the hub made the room.
+export async function crewRoomCandidates(id, extraEndpoint = '', tries = 2, gapMs = 1000) {
   const bare = String(id).includes('~') ? String(id).split('~', 2)[1] : String(id)
   const out = []
-  for (let i = 0; i < tries && !out.length; i++) {
+  try {
+    const uid = authState.user ? String(authState.user.id ?? '') : ''
+    const fresh = await resolveServerEndpoint(uid)
+    if (fresh?.endpoint) out.push({ endpoint: fresh.endpoint, roomId: bare, relayRoomId: fresh.relayRoomId || '', tag: 'fresh' })
+  } catch {
+    // no matchmaker answer: the old routes below
+  }
+  const before = out.length
+  for (let i = 0; i < tries && out.length === before; i++) {
     const loc = await locateRoom(bare).catch(() => null)
     if (loc) out.push({ ...loc, tag: 'directory' })
     else if (i < tries - 1) await new Promise((r) => setTimeout(r, gapMs))

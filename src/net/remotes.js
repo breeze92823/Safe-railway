@@ -64,6 +64,10 @@ export function createRemotes({ scene, train, net }) {
   const rosterOf = (seat) => net.st.roster[seat]
   const cars = train.cars
   const slots = [null, null, null]
+  // What each seat is playing now (an emote id, '' = none) and the clips: kept here so an emote that arrives before the avatar is
+  // built, or while its look reloads (a new animator), still shows.
+  const emoteIds = ['', '', '']
+  const emoteClips = [null, null, null]
   const v = new Vector3()
   const pa = POSE()
   const pb = POSE()
@@ -87,6 +91,8 @@ export function createRemotes({ scene, train, net }) {
     s.root = root
     s.group.add(root)
     s.animator = makeAnimator(root)
+    s.animator?.setEmote(emoteClips[s.seat])
+    s.animator?.setWalk(s.walk ?? null)
   }
   async function loadLook(s) {
     const gen = ++s.gen
@@ -115,7 +121,11 @@ export function createRemotes({ scene, train, net }) {
       setRoot(s, g)
       s.kit = kit
       s.look = prof?.avatar ?? ''
-      bloxity.getWalkClip(look?.equipped?.walkId).then((clip) => gen === s.gen && s.animator?.setWalk(clip)) // their Boxity walk, if any
+      bloxity.getWalkClip(look?.equipped?.walkId).then((clip) => {
+        if (gen !== s.gen) return
+        s.walk = clip
+        s.animator?.setWalk(clip)
+      }) // their Boxity walk, if any
     } catch (err) {
       console.warn('[remotes] look failed', err)
     }
@@ -288,9 +298,12 @@ export function createRemotes({ scene, train, net }) {
     fallenCandidate,
     // A crew mate's Boxity emote (id '' = stop) and their group, for a chat bubble above the head.
     async playEmote(seat, id) {
-      const s = slots[seat]
-      if (!s?.animator) return
-      s.animator.setEmote(id ? await bloxity.getEmoteClip(id) : null)
+      if (seat < 0 || seat > 2) return
+      emoteIds[seat] = id
+      const clip = id ? await bloxity.getEmoteClip(id) : null
+      if (emoteIds[seat] !== id) return // a newer pick came in while the clip loaded
+      emoteClips[seat] = clip
+      slots[seat]?.animator?.setEmote(clip)
     },
     groupOf: (seat) => (slots[seat]?.shown ? slots[seat].group : null),
     probe,
