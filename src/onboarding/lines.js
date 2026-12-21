@@ -1,58 +1,88 @@
-// Old Gus's lines (Phase 12). Text only: the voice is a synthesized mumble (gus.js) and every line
-// is also a caption, so the lesson works with the sound off. Tokens in {braces} become the key on a
-// keyboard or the button's name on touch (gus.js `control`). Lines that can repeat have 3-5 variants.
-//   prio 1 = urgent (jumps the queue); once = never said twice in a session; cool = min seconds
-//   between two of the same line.
+// Old Gus's lines (Phase 12, reworked: captions only, no voice). Tokens in {braces} become the key on a
+// keyboard or the button's name on touch (gus.js KEYS). Lines that can repeat have a few variants.
+//   prio 1 = urgent (jumps the queue); once = never said twice in a session; cool = min seconds between two
+//   of the same line; keep = still shown on a phone (gus.setQuiet: there only corrections and keep lines show);
+//   fix = a correction (the player did something wrong): red, urgent, cuts a normal line short.
+//
+// The tutorial is a strict step list (tutorial.js). Each step has a `s_<step>` line said when it starts (and
+// again when the player is stuck); `fix*` lines correct a mistake and say how to put it right.
 
 export const LINES = {
   // --- The depot ---
-  intro: { once: true, v: ["Mornin', Engineer! Old Gus, your fireman. Eyes on that gauge: it's your boiler."] },
-  resume: { once: true, v: ["Back again? Same drill. I'll keep it short this time."] },
-  gaugeLook: { once: true, v: ['Needle in the green, she pulls. Too low, she crawls. Too high, she bursts.'] },
-  // --- Coal ---
-  needle: {
-    prio: 1, cool: 18,
-    v: ["Needle's dropping, shovel!", "She's cooling off, feed her coal!", "Steam's falling! Coal in the firebox!", "Needle's sinking, get some coal on!", 'Gauge is low, shovel some coal, friend!'],
-  },
-  door: { once: true, v: ['First, open the firebox door: {door}. Then shovel: {shovel}.'] },
-  shovelNow: { cool: 20, v: ['Door is open. Now {shovel} to shovel it in.', 'Shovel it! {shovel} throws a scoop.', 'Coal now: {shovel}. Release when the ring is bright.'] },
-  doorShut: { once: true, v: ['Shut the door ({door}) or the heat all runs out of her.'] },
-  needleOk: { cool: 25, v: ["That's the stuff. Green's where she likes it.", 'Good scoop! She is warming up.', 'There she goes, back in the green.', 'Nice. Keep her happy.'] },
-  // --- Throttle and brake ---
-  brakeOff: { once: true, v: ['Brake is on. Ease it off: {brake}.'] },
-  throttle: { once: true, v: ['Now open the throttle: {throttle}. Gently, now.'] },
-  rolling: { once: true, v: ["That's it, we're rolling! Dry Creek is just ahead."] },
-  // --- The red ---
-  red: {
-    prio: 1, cool: 16,
-    v: ["She's in the red! Throttle back, crack the door!", 'Too hot! Ease off the throttle!', 'Pressure is way up, back it off before she bursts!', "Easy, easy! She'll blow if you keep that up!"],
-  },
-  redOk: { cool: 30, v: ['Easy does it. Back in the green.', 'Whew. That was close.', 'Good. She settled down.'] },
-  // --- Stopping ---
-  approach: { once: true, v: ['Station ahead. Close the throttle and brake easy: {brake}.'] },
-  brakeMore: { cool: 12, v: ['Brake a little more, we are coming in fast.', 'Too quick! Squeeze the brake.', 'Slow her down, the platform is right there.'] },
-  stopSmooth: { cool: 30, v: ['Smooth Stop! Right between the posts.', 'Smooth as butter. The passengers like that.', "Pretty as a picture. That's a Smooth Stop."] },
-  overshoot: { prio: 1, cool: 20, v: ['Overshot! Pull the throttle back into REV to back up.', 'Too far! Reverse her, nice and slow.', 'Went past the posts. Back her up a touch.'] },
-  short: { cool: 20, v: ['Short of the posts. Creep forward a hair.', 'A little further, between the striped posts.', 'Nudge her ahead, just to the marks.'] },
-  // --- The poster and the arrest ---
-  climbDown: { once: true, v: ['Hop down: {board}. Then to the Wanted board: {read}.'] },
-  poster: { once: true, v: ['One poster today. See that big scar? That is our man.'] },
-  walkUp: { once: true, v: ['He is in the line. Walk up to the table and have a look at him.'] },
-  arrest: { once: true, v: ["That's him, the scar! Arrest: {arrest}. Tap again to confirm."] },
-  arrested: { once: true, v: ['Got him! Bounty is in the cash box. Good eye.'] },
-  boardingDone: { once: true, v: ['The rest are aboard. Back up to the cab: {board}.'] },
-  backToCab: { cool: 25, v: ['Back in the cab, Engineer, we have a schedule.', 'Up you go. The train will not drive itself.'] },
-  goAgain: { cool: 30, v: ['All aboard! Brake off, throttle up, and we are rolling.', 'Everyone is on. Release the brake and open her up.'] },
-  // --- The attack ---
-  bandits: { prio: 1, once: true, v: ["Riders! Three of 'em! Out of the cab, I'll throw you the lasso!"] },
-  outCab: { cool: 15, v: ['Step out of the cab: {board}. You cannot rope from the controls.'] },
-  lassoGive: { prio: 1, once: true, v: ['Here, catch! Hold {lasso} for the lasso, swing it, let go to throw.'] },
-  lassoSwing: { cool: 14, v: ['Swing it round: {swing}. Let go to throw it at a rider.', 'Throw it at a rider. The aim assist will help you.', 'Rope him! Release to throw.'] },
-  lassoGood: { once: true, v: ['Yeehaw! That one is off his horse!'] },
-  gusHelp: { prio: 1, cool: 12, v: ["I'll get that one, Engineer!", 'Hold on, I have got him!', 'Stay down, I have this one!'] },
-  beaten: { once: true, v: ['Bandits beaten! Fine rope work.'] },
-  // --- Arrival ---
-  arrive: { once: true, v: ['End of the line! You are a natural. Let us see what the box holds.'] },
-  tip: { once: true, v: ['A little something from old Gus for the road: ${tip}. Buy yourself something nice.'] },
-  skipped: { once: true, v: ["Know your trade, then. I'll be in the cab if you need me."] },
+  intro: { keep: true, once: true, v: ["Mornin', Engineer! Old Gus, your fireman. Let's take her out one step at a time."] },
+  resume: { keep: true, once: true, v: ['Back again? Same drill, one step at a time.'] },
+
+  // --- One line per step (tutorial.js STEPS) ---
+  s_gauge: { cool: 8, v: ['See that dial? That needle is your steam. Keep it in the GREEN: low she crawls, red she bursts.'] },
+  s_door: { cool: 8, v: ['Needle is low. To feed the fire, first open the firebox door: {door}.'] },
+  s_shovel: { cool: 8, v: ['Door is open. Now {shovel}, and let go when the ring turns GREEN. Two scoops.'] },
+  s_doorClose: { cool: 8, v: ['Good fire! Now shut the door again: {door}. An open door lets the heat out.'] },
+  s_brakeOff: { cool: 8, v: ['The brake is on. Take it off: {brakeOff}.'] },
+  s_throttle: { cool: 8, v: ['Now open the throttle: {throttleUp}. A little at a time.'] },
+  s_cruise: { cool: 12, v: ["We're rolling! Keep an eye on the needle. Low? Door, shovel, door. Red? Ease the throttle: {throttleDown}."] },
+  s_thrClose: { cool: 8, v: ['Station ahead! First close the throttle: {throttleDown}, all the way to 0.'] },
+  s_brakeIn: { cool: 10, v: ['Now brake: {brakeOn}. Watch the bar, start when it says BRAKE, stop between the striped posts.'] },
+  s_stepOff: { cool: 10, v: ['Nice stop! Climb down to the platform: {board}.'] },
+  s_poster: { cool: 12, v: ['Find the Wanted board on the platform and read it: {read}. Remember his face.'] },
+  s_posterOpen: { keep: true, once: true, v: ['One poster today. See that big scar? That is our man. Close it when you have a good look.'] },
+  s_table: { cool: 12, v: ['Now walk up to the table by the train. The passengers come to you one by one.'] },
+  s_arrest: { cool: 12, v: ['Look at each face. Honest folk: {boardP}. The scarred man: {arrest}, then press it again to confirm.'] },
+  s_backCab: { cool: 12, v: ['Everyone is sorted. Back to the engine, climb into the cab: {board}.'] },
+  s_goAgain: { cool: 10, v: ['Same as before: brake off ({brakeOff}), then throttle ({throttleUp}).'] },
+  s_watch: { cool: 20, v: ['Keep her in the green, Engineer. Bandits ride this stretch, keep your eyes open.'] },
+  s_outCab: { keep: true, prio: 1, cool: 8, v: ["Riders! Three of 'em! Step out of the cab: {board}. You can't fight from the controls."] },
+  s_lassoPick: { prio: 1, cool: 8, v: ['Here, catch! Take the lasso: {lasso}.'] },
+  s_swing: { cool: 8, v: ['Now {swing} to swing the loop over your head. Hold it until the loop is big.'] },
+  s_throw: { cool: 8, v: ['Point at a rider, he gets a red outline. Then let go to throw!'] },
+  s_rest: { cool: 14, v: ['Get the rest! Rope them, or take the revolver: {gun}. {aim} to aim, {fire} to shoot, {reload} reloads. A headshot counts double.'] },
+  s_end1: { cool: 12, v: ['Bandits beaten! Back to the cab: {board}.'] },
+  s_cruise2: { cool: 20, v: ['Last stretch. Keep her in the green and watch for the end of the line.'] },
+
+  // --- Good news ---
+  scoopGood: { cool: 3, v: ['Clean scoop! Right in the green.', 'Beauty! That is how it is done.'] },
+  scoopOk: { cool: 3, v: ['That one went in. Try letting go in the green for a better scoop.'] },
+  needleOk: { cool: 25, v: ["That's the stuff. Green's where she likes it.", 'There she goes, back in the green.'] },
+  rolling: { once: true, v: ["That's it, we're rolling! the first station is just ahead."] },
+  stopSmooth: { cool: 30, v: ['Smooth Stop! Right between the posts.', "Pretty as a picture. That's a Smooth Stop."] },
+  arrested: { keep: true, once: true, v: ['Got him! Bounty is in the cash box. Good eye.'] },
+  lassoGood: { cool: 4, v: ['Yeehaw! That one is off his horse!', 'Roped him! Next one!'] },
+  gusHelp: { keep: true, prio: 1, cool: 10, v: ["I'll take this one, you try the next!", "I've got this one, Engineer. Go for another!"] },
+  beaten: { keep: true, once: true, v: ['Bandits beaten! Fine work.'] },
+  arrive: { keep: true, once: true, v: ['End of the line! You are a natural. Let us see what the box holds.'] },
+  tip: { keep: true, once: true, v: ['A little something from old Gus for the road: ${tip}. Buy yourself something nice.'] },
+  skipped: { keep: true, once: true, v: ["Know your trade, then. I'll be in the cab if you need me."] },
+  showMe: { keep: true, prio: 1, cool: 2, v: ['Watch me, like this. Your turn next!'] },
+  stuck: { cool: 15, v: ['Take your time. The glowing badge shows what to press.'] },
+
+  // --- Corrections: what went wrong, and how to fix it ---
+  fixDoorShut: { fix: true, cool: 4, v: ['The door is shut, the coal bounced off! Open it first: {door}.'] },
+  fixEarly: { fix: true, cool: 3, v: ['Too early! Keep holding until the ring turns GREEN, then let go.'] },
+  fixLate: { fix: true, cool: 3, v: ['Too late, the ring went past the green! Let go as soon as it turns GREEN.'] },
+  fixNoCoal: { fix: true, cool: 10, v: ['The tender is empty! Buy coal at the next station.'] },
+  fixWrongBrakeKey: { fix: true, cool: 4, v: ['That puts the brake ON! To take it off: {brakeOff}.'] },
+  fixBrakeOn: { fix: true, cool: 5, v: ["She won't move, the brake is still on! {brakeOff} first."] },
+  fixReverse: { fix: true, cool: 5, v: ["That's reverse! To go forward: {throttleUp}."] },
+  fixTooMuch: { fix: true, cool: 12, v: ['Easy! Too much throttle drains the steam. Ease off a bit: {throttleDown}.'] },
+  fixLow: { fix: true, cool: 14, v: ['Needle is dropping! Open the door ({door}), shovel ({shovel}), shut the door.'] },
+  fixRed: { fix: true, cool: 10, v: ["She's in the red! Ease the throttle ({throttleDown}) or crack the door ({door}) a moment."] },
+  fixDoorOpen: { fix: true, cool: 12, v: ['The door is still open, the heat is running out! Shut it: {door}.'] },
+  fixBurst: { fix: true, cool: 8, v: ['She burst! {hammer} every glowing leak on the boiler before the timer runs out!'] },
+  fixWater: { fix: true, cool: 20, v: ['Boiler water is low! Open the water valve: {valve}. Shut it again when it is full.'] },
+  fixCoalLow: { fix: true, cool: 40, v: ['Coal is running low. Shovel only when the needle drops, and buy more at the station.'] },
+  fixLeftCab: { fix: true, cool: 8, v: ['Not yet! Nobody is driving. Back in the cab: {board}.'] },
+  fixThrottleOpen: { fix: true, cool: 5, v: ['The throttle is still open! Close it first: {throttleDown}.'] },
+  fixTooFast: { fix: true, cool: 6, v: ['Too fast for the platform! Brake harder: {brakeOn}.'] },
+  fixOvershoot: { fix: true, cool: 6, v: ['Went past the posts! Hold {throttleDown} past 0 into REV to back up, then {brakeOn} between the posts.'] },
+  fixShort: { fix: true, cool: 6, v: ['A little short! Take the brake off ({brakeOff}), creep forward ({throttleUp}), then brake between the posts.'] },
+  fixWrongArrest: { fix: true, cool: 4, v: ['Wrong man! He was honest. Check the poster again ({posters}) and look for the big scar.'] },
+  fixLetThrough: { fix: true, cool: 4, v: ['That was our man, the scar! He slipped aboard. Watch the faces closely next time.'] },
+  fixPoint: { fix: true, cool: 6, v: ["Look close, Engineer: this one has the big scar. That's him! {arrest}."] },
+  fixShort_lasso: { fix: true, cool: 3, v: ['Let go too soon! Hold it until the loop is big, then let go.'] },
+  fixNothing: { fix: true, cool: 3, v: ['Nothing to catch there! Point at a rider first, wait for the red outline.'] },
+  fixMiss: { fix: true, cool: 3, v: ['Missed! Wait until he is close and outlined in red, then let go.'] },
+  fixInCab: { fix: true, cool: 6, v: ['You cannot rope from the controls! Step out: {board}.'] },
+  fixNoLasso: { fix: true, cool: 6, v: ['Your lasso is put away. Take it again: {lasso}.'] },
+  fixCover: { fix: true, cool: 12, v: ['You are hurt! Get behind the cab for cover, your health comes back in a few seconds.'] },
+  lassoEasy: { keep: true, prio: 1, once: true, v: ["Tricky, eh? I'll slow things down for you while you swing."] },
+  shovelEasy: { keep: true, prio: 1, cool: 30, v: ["Here, I'll throw one in for you. Watch the ring and try again."] },
 }

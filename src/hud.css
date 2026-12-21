@@ -37,6 +37,30 @@
 .rail-toggle {
   display: none; /* the one-button menus are portrait only */
 }
+/* Wide layouts: ROUTE MAP / CREW / LEDGER stack down the right edge, vertically centred, clear of the
+   top-right column. (Phones use the one-button menu further down.) */
+@media (min-width: 701px) and (min-height: 521px) {
+  .hud .hud-chips {
+    display: flex;
+    position: absolute;
+    top: 50%;
+    right: calc(var(--safe-r) + var(--pad));
+    transform: translateY(-50%);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    z-index: 4;
+  }
+  .hud .hud-chips > .run-btn {
+    position: static;
+    transform: none;
+    margin: 0;
+    min-width: 108px;
+  }
+  .hud .hud-chips:not(:has(> :not(.rail-toggle):not(.hidden))) {
+    display: none;
+  }
+}
 .touch-ui .kb {
   display: none; /* "[M]" key hints on the buttons, keyboard only */
 }

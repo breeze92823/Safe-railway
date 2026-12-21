@@ -1,4 +1,5 @@
-/* Old Gus's captions, the SKIP chip and the hint glows (Phase 12). DOM only: 0 draw calls.
+/* Old Gus's captions (text only, no voice), the SKIP chip, the hint glows, the control badges and the
+   station distance bar (Phase 12, tutorial rework). DOM only: 0 draw calls.
    Lives inside .hud (it inherits --hud-top / --clear-l / --safe-*, kept out of Boxity's toolbar and
    chat rectangles) in the lower third, above the touch controls, readable at 360 px wide. */
 .gus-stack {
@@ -130,9 +131,267 @@
 .gus-stack.mid { bottom: calc(var(--safe-b) + 50%); }
 .gus-stack.mid .gus-skip { display: none; }
 
-/* Phase 17: the tutorial's step line ("STEP 2 of 7: Release the brake" + the one thing to do + a progress bar), above the captions. */
+/* Phase 17: the tutorial's step line ("STEP 3 of 14: Release the brake" + the one thing to do + a progress bar), above the captions. */
 .gus-steps { position: relative; width: 100%; padding: 6px 12px 9px; border-radius: 14px; background: rgba(34, 22, 14, 0.82); border: 2px solid var(--brass); text-align: left; pointer-events: none; overflow: hidden; }
 .gus-steps.hidden { display: none; }
 .gus-steps b { display: block; font-size: clamp(13px, 3.8vw, 15px); color: #ffe9a8; }
 .gus-steps span { display: block; font-size: clamp(11px, 3.3vw, 13px); color: #f3e4c4; }
 .gus-steps i { position: absolute; left: 0; bottom: 0; height: 4px; width: var(--p, 0%); background: #e2b04e; transition: width 0.4s; }
+
+/* --- Tutorial rework: corrections, control badges, the distance bar, "Show me" (tutorial.js, badge.js) --- */
+/* A correction: what went wrong and how to put it right. */
+.gus-cap.fix {
+  border-color: #ff6a4a;
+  background: rgba(70, 18, 10, 0.9);
+  box-shadow: 0 0 16px rgba(255, 90, 60, 0.55);
+}
+.gus-cap.fix .gus-who::after { content: ' · FIX IT'; color: #ffb39a; }
+/* The step is done: a check mark for a moment before the next one. */
+.gus-steps.done { border-color: #6fdc6a; box-shadow: 0 0 14px rgba(111, 220, 106, 0.55); }
+.gus-steps.done b { color: #b6f5a8; }
+/* The gauge chip: a "+" pops when a scoop lands. */
+.gus-gauge b {
+  position: absolute;
+  right: -26px;
+  top: -6px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #7dff6e;
+  text-shadow: 0 0 6px #000;
+  opacity: 0;
+}
+.gus-gauge b.pop { animation: tut-plus 1.1s ease-out; }
+@keyframes tut-plus {
+  0% { opacity: 0; transform: translateY(6px) scale(0.6); }
+  20% { opacity: 1; transform: translateY(0) scale(1.25); }
+  100% { opacity: 0; transform: translateY(-14px) scale(1); }
+}
+/* The shovel ring says when to let go. */
+.tut-on .shovel-ring.sweet { font-size: 0; }
+.tut-on .shovel-ring.sweet::after { content: 'LET GO!'; font-size: clamp(12px, 3.4vmin, 15px); font-weight: 700; color: #8cff7e; }
+
+/* The control badge: a card with the key / mouse / finger and a short label, pointing at the control. */
+.tut-badge {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 6px 10px;
+  border-radius: 12px;
+  background: rgba(34, 22, 14, 0.92);
+  border: 2px solid #ffd36a;
+  color: #fff6e6;
+  font: 600 clamp(12px, 3.4vw, 14px) / 1.2 'Fredoka', system-ui, sans-serif;
+  box-shadow: 0 0 12px rgba(255, 200, 90, 0.55);
+  pointer-events: none;
+  will-change: transform;
+}
+.tut-badge.hidden, .tut-badge .hidden { display: none !important; }
+.tut-badge.pop .tb-ctl, .tut-badge.pop .tb-txt { animation: gus-in 0.25s cubic-bezier(0.2, 1.5, 0.4, 1); }
+.tut-badge.urgent { border-color: #ff6a4a; animation: tb-urgent 0.7s ease-in-out infinite; }
+@keyframes tb-urgent {
+  0%, 100% { box-shadow: 0 0 8px rgba(255, 106, 74, 0.5); }
+  50% { box-shadow: 0 0 22px 6px rgba(255, 106, 74, 0.9); }
+}
+.tut-badge.docked { position: relative; transform: none !important; max-width: 100%; }
+.tut-badge.docked .tb-arrow { display: none; }
+.tb-ctl { display: flex; align-items: center; gap: 4px; flex: none; }
+.tb-txt { min-width: 0; }
+/* The arrow under (or over) the card, at the control. */
+.tb-arrow {
+  position: absolute;
+  bottom: -10px;
+  width: 0;
+  height: 0;
+  margin-left: -9px;
+  border-left: 9px solid transparent;
+  border-right: 9px solid transparent;
+  border-top: 10px solid #ffd36a;
+}
+.tut-badge.urgent .tb-arrow { border-top-color: #ff6a4a; }
+.tut-badge.below .tb-arrow { bottom: auto; top: -10px; border-top: 0; border-bottom: 10px solid #ffd36a; }
+.tut-badge.below.urgent .tb-arrow { border-bottom-color: #ff6a4a; }
+/* Keycaps: a held key presses down and stays down while HOLD fills. */
+.tb-key {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 7px;
+  background: linear-gradient(#fff8e8, #e9dcc0);
+  color: #2a1c12;
+  border: 1px solid #8a6a3a;
+  box-shadow: 0 3px 0 #8a6a3a;
+  font: 700 16px/28px 'Fredoka', system-ui, sans-serif;
+  text-align: center;
+  animation: tb-press 1.2s ease-in-out infinite;
+}
+.tb-key.hold { animation: tb-hold 2s ease-in-out infinite; }
+@keyframes tb-press {
+  0%, 60%, 100% { transform: translateY(0); box-shadow: 0 3px 0 #8a6a3a; }
+  70%, 85% { transform: translateY(3px); box-shadow: 0 0 0 #8a6a3a; }
+}
+@keyframes tb-hold {
+  0%, 10% { transform: translateY(0); box-shadow: 0 3px 0 #8a6a3a; }
+  15%, 85% { transform: translateY(3px); box-shadow: 0 0 0 #8a6a3a; background: #ffe7a0; }
+  90%, 100% { transform: translateY(0); box-shadow: 0 3px 0 #8a6a3a; }
+}
+.tb-hold {
+  position: relative;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  overflow: hidden;
+}
+.tb-hold i { position: absolute; left: 0; bottom: 0; height: 3px; background: #8cff7e; animation: tb-fill 2s linear infinite; }
+@keyframes tb-fill { 0%, 12% { width: 0; } 85% { width: 100%; } 100% { width: 100%; opacity: 0; } }
+/* A mouse with the button to use lit: click blinks, hold stays lit, release lights then lets go. */
+.tb-mouse {
+  position: relative;
+  width: 24px;
+  height: 34px;
+  border-radius: 12px;
+  border: 2px solid #fff6e6;
+  overflow: hidden;
+  flex: none;
+}
+.tb-mouse i { position: absolute; top: 0; width: 50%; height: 42%; border-bottom: 2px solid #fff6e6; }
+.tb-mouse .l { left: 0; border-right: 1px solid #fff6e6; }
+.tb-mouse .r { right: 0; border-left: 1px solid #fff6e6; }
+.tb-mouse.left .l, .tb-mouse.both .l, .tb-mouse.both .r { animation: tb-click 1.1s steps(1) infinite; }
+.tb-mouse.both .r { animation-delay: 0.55s; }
+.tb-mouse.left.hold .l { animation: tb-mhold 2s ease-in-out infinite; }
+.tb-mouse.left.release .l { animation: tb-mrelease 2s ease-in-out infinite; }
+@keyframes tb-click { 0% { background: #ffd36a; } 40% { background: transparent; } }
+@keyframes tb-mhold { 0%, 10% { background: transparent; } 15%, 90% { background: #ffd36a; } 100% { background: transparent; } }
+@keyframes tb-mrelease { 0%, 60% { background: #ffd36a; } 65%, 100% { background: transparent; box-shadow: inset 0 0 0 2px #8cff7e; } }
+/* Touch: a finger dot on the real button with a ripple; sliders show the way to slide. */
+.tb-finger { position: relative; width: 30px; height: 30px; flex: none; }
+.tb-finger i {
+  position: absolute;
+  left: 7px;
+  top: 7px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff6e6;
+  box-shadow: 0 0 0 3px rgba(255, 211, 106, 0.6);
+}
+.tb-finger.tap i { animation: tb-tap 1.1s ease-out infinite; }
+.tb-finger.hold i { animation: tb-fhold 2s ease-in-out infinite; }
+.tb-finger.release i { animation: tb-frelease 2s ease-in-out infinite; }
+.tb-finger.up i { animation: tb-up 1.4s ease-in-out infinite; }
+.tb-finger.down i { animation: tb-down 1.4s ease-in-out infinite; }
+.tb-finger.up::before, .tb-finger.down::before { content: ''; position: absolute; left: 14px; top: 0; bottom: 0; width: 2px; background: rgba(255, 246, 230, 0.4); }
+@keyframes tb-tap { 0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 211, 106, 0.9); } 30% { transform: scale(0.8); } 100% { transform: scale(1); box-shadow: 0 0 0 12px rgba(255, 211, 106, 0); } }
+@keyframes tb-fhold { 0%, 10% { transform: scale(1); } 15%, 85% { transform: scale(0.8); box-shadow: 0 0 0 8px rgba(140, 255, 126, 0.6); } 100% { transform: scale(1); } }
+@keyframes tb-frelease { 0%, 60% { transform: scale(0.8); box-shadow: 0 0 0 6px rgba(255, 211, 106, 0.7); } 70%, 100% { transform: scale(1.1); box-shadow: 0 0 0 0 rgba(140, 255, 126, 0); } }
+@keyframes tb-up { 0% { transform: translateY(8px); opacity: 0.4; } 70% { transform: translateY(-8px); opacity: 1; } 100% { transform: translateY(-8px); opacity: 0; } }
+@keyframes tb-down { 0% { transform: translateY(-8px); opacity: 0.4; } 70% { transform: translateY(8px); opacity: 1; } 100% { transform: translateY(8px); opacity: 0; } }
+
+/* The distance bar into a station: the train, where to start braking, the striped posts. */
+.tut-dist {
+  width: 100%;
+  padding: 5px 10px 8px;
+  border-radius: 12px;
+  background: rgba(34, 22, 14, 0.85);
+  border: 2px solid var(--brass);
+  pointer-events: none;
+}
+.tut-dist.hot { border-color: #ff6a4a; }
+.td-top { display: flex; align-items: baseline; gap: 8px; font-size: clamp(12px, 3.4vw, 14px); }
+.td-top b { color: #ffe9a8; }
+.td-top em { margin-left: auto; font-style: normal; font-weight: 700; color: #8cff7e; }
+.tut-dist.hot .td-top em { color: #ff9d7a; animation: tb-urgent 0.6s ease-in-out infinite; }
+.td-bar { position: relative; height: 12px; margin-top: 4px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); }
+.td-bar i { position: absolute; top: -3px; height: 18px; }
+.td-brake { width: 3px; margin-left: -1px; background: #ff6a4a; }
+.td-brake::after { content: 'BRAKE'; position: absolute; top: -13px; left: -14px; font-size: 9px; font-style: normal; color: #ff9d7a; }
+.td-posts { right: 2%; width: 4%; background: repeating-linear-gradient(90deg, #fff 0 4px, #c0392b 4px 8px); border-radius: 2px; }
+.td-train { width: 14px; height: 14px !important; top: -1px !important; margin-left: -7px; border-radius: 50%; background: #ffd36a; box-shadow: 0 0 6px #000; }
+
+/* "Show me": Gus does the step once (after 15 s stuck). */
+.tut-showme {
+  min-height: 44px;
+  padding: 4px 18px;
+  border-radius: 999px;
+  background: #3f8a3a;
+  border: 2px solid #8cff7e;
+  color: #fff;
+  font: 700 14px 'Fredoka', system-ui, sans-serif;
+  pointer-events: auto;
+  animation: gus-in 0.25s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+.gus-stack.mid .tut-showme { display: none; }
+@media (orientation: landscape) and (max-height: 520px) {
+  .tut-dist { padding: 3px 8px 6px; }
+  .tut-badge { font-size: 12px; padding: 4px 8px; }
+  .tb-key { min-width: 26px; height: 26px; line-height: 24px; font-size: 14px; }
+}
+/* Beside an on-screen button (touch), pointing right at it. */
+.tut-badge.side .tb-arrow {
+  left: auto;
+  right: -10px;
+  top: 50%;
+  bottom: auto;
+  margin: -9px 0 0;
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
+  border-left: 10px solid #ffd36a;
+  border-right: 0;
+}
+.tut-badge.side.urgent .tb-arrow { border-left-color: #ff6a4a; }
+/* Not enough room between the HUD above and the controls below (tutorial.js fit): tighter, then the step's detail
+   line goes (Gus's caption and the badge still say it). */
+.gus-stack.tight { gap: 4px; }
+.gus-stack.tight .gus-gauge, .gus-stack.tight .gus-face, .gus-stack.tight .gus-who { display: none; }
+.gus-stack.tight .gus-cap { padding: 5px 10px; }
+.gus-stack.tight .gus-txt { font-size: clamp(13px, 3.6vw, 15px); }
+.gus-stack.tight .gus-steps { padding: 4px 10px 7px; }
+.gus-stack.tight .tut-dist { padding: 3px 8px 6px; }
+.gus-stack.tighter .gus-steps span { display: none; }
+.gus-stack.tighter .tut-badge.docked { padding: 3px 8px; }
+.gus-stack.tightest .gus-txt { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.gus-stack.tightest .td-top { font-size: 12px; }
+
+/* Keep the game in view: the step box is only as wide as its text, and with a docked badge (which says what to do)
+   it is a single title line. On phones the panels are see-through. */
+.gus-steps { width: auto; max-width: 100%; align-self: center; }
+.gus-stack.has-badge .gus-steps span { display: none; }
+.gus-stack.has-badge .gus-steps { padding: 4px 12px 7px; }
+.tut-badge.docked { align-self: center; }
+.touch-ui .gus-steps, .touch-ui .gus-cap:not(.fix), .touch-ui .tut-dist { background: rgba(34, 22, 14, 0.62); }
+.touch-ui .tut-badge { background: rgba(34, 22, 14, 0.7); }
+.touch-ui .gus-steps b { font-size: clamp(12px, 3.4vw, 14px); }
+
+/* The station panel on a phone during the tutorial (asked for: it covered the game view): the pressure chip, the
+   tender line and the platform buttons in a compact strip. One row of buttons instead of two; taps stay 44 px tall. */
+@media (orientation: portrait) and (max-width: 700px), (orientation: landscape) and (max-height: 520px) {
+  body.tut-on .hud .echo { padding: 2px 10px 2px 2px; gap: 6px; font-size: 12px; }
+  body.tut-on .hud .echo .dial { width: 24px; height: 24px; }
+  body.tut-on .hud .echo .dial::after { height: 9px; }
+  body.tut-on .hud .run-shop:not(.hidden) {
+    display: flex;
+    flex-flow: row wrap;
+    justify-content: center;
+    gap: 4px;
+    width: min(100%, 380px);
+  }
+  body.tut-on .hud .run-shop .run-shop-info { flex: 1 0 100%; padding: 2px 8px; font-size: 11px; background: rgba(34, 22, 14, 0.6); }
+  body.tut-on .hud .run-shop .run-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 44px;
+    padding: 2px 6px;
+    font-size: 12px;
+    line-height: 1.1;
+    border-radius: 10px;
+    opacity: 0.92;
+  }
+  body.tut-on .hud .run-shop .run-btn.off { opacity: 0.5; }
+}

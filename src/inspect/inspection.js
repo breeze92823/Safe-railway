@@ -645,6 +645,10 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
     get engaged() {
       return !!S.p
     },
+    // The passenger at the table now, or null (the tutorial points at the outlaw after a wrong guess or two).
+    get current() {
+      return S.p
+    },
     get session() {
       return session
     },

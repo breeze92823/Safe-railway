@@ -492,7 +492,7 @@ lasso = createLasso({ scene, camera, combat, riding, train, terrain, riders, par
 recover = createRecover({ camera, riding, train, terrain, stations, riders, lasso, hud, ui: lassoUi, sfx: lassoSfx, particles, quality, combat, groundAt: stations.groundAt, run })
 const gus = createGus()
 if (crewNet) director.setScript({ riders: 0, after: 1e9, length: 70 }) // no attacks of its own: the room says when bandits come
-tutorial = createTutorial({ train, cab, riding, stations, passengers, inspection, director, riders, combat, lasso, run, saves, hud, gus, player })
+tutorial = createTutorial({ train, cab, riding, stations, passengers, inspection, director, riders, combat, lasso, run, saves, hud, gus, player, wanted })
 // Crew run: the other players' avatars, the room's HUD and sounds, then join.
 // No AI crew: a solo run is the player alone (danger scaled to one: CREW_SIZE); a crew run draws the other players only.
 const remotes = crewNet ? createRemotes({ scene, train, net: crewNet }) : null

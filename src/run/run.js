@@ -66,6 +66,8 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
     if (n) pop(n, at)
   }
   const bountyListeners = []
+  const wrongListeners = []
+  let forgiveWrong = false
   const resultHooks = [] // Phase 16d: fn(economy) just before the books are closed (a gold shipment's cargo)
   function bounty(look, at, seat = 0) {
     const bit = bitOfOutlaw(look?.outlaw) // the Outlaw Ledger entry this arrest fills (-1: none)
@@ -84,7 +86,9 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
   }
   function wrongArrest(at, seat = 0) {
     void seat
+    for (const fn of wrongListeners) fn()
     if (crew) return void crew.cmd({ c: 'arrest', ok: false })
+    if (forgiveWrong) return 0 // the tutorial: a wrong arrest is a lesson, not a fine
     const n = economy.wrongArrest()
     if (n) {
       pop(-n, at)
@@ -340,6 +344,10 @@ export function createRun({ onMap = () => {}, onLedger = () => {}, startRun = nu
     fare,
     bounty,
     onBounty: (fn) => bountyListeners.push(fn),
+    onWrongArrest: (fn) => wrongListeners.push(fn),
+    setForgiveWrong(on) {
+      forgiveWrong = !!on
+    },
     onBeforeResult: (fn) => resultHooks.push(fn),
     banditDown,
     wrongArrest,

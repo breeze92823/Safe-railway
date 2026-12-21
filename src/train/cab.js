@@ -325,6 +325,8 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
     tapWhistle: 0,
     notchT: 0,
     notchB: 0,
+    lastCharge: 0, // charge of the last throw (S.window is the green)
+    throws: 0,
   }
   // Needle: angle in pressure units, spring-damped.
   const needle = { a: sim.pressure, v: 0, kick: 0 }
@@ -432,6 +434,9 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
   }
   function throwShovel() {
     ctl.clean = ctl.charge >= S.window[0] && ctl.charge <= S.window[1]
+    // The tutorial reads how the scoop was timed (too early / in the green / too late).
+    ctl.lastCharge = ctl.charge
+    ctl.throws++
     ctl.shovel = 'throw'
     ctl.shovelT = 0
   }
@@ -659,6 +664,24 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
     tap(clientX, clientY) {
       if (!riding.inCab) return
       act(pick((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1), false)
+    },
+    // The tutorial's control badges: where a cab control is on screen now (css px). out = { x, y, on }; on is false
+    // when it is behind the camera, off screen or the player is not in the cab. Names: throttle, brake, door, coal,
+    // gauge, valve, whistle.
+    screenOf(name, out) {
+      out.on = false
+      if (!riding.inCab) return out
+      const t = targets.find((x) => x.name === name)
+      if (!t) return out
+      ndc.copy(t.p).applyMatrix4(bodyWorld).project(camera)
+      if (ndc.z > 1 || ndc.x < -1.1 || ndc.x > 1.1 || ndc.y < -1.1 || ndc.y > 1.1) return out
+      out.x = (ndc.x * 0.5 + 0.5) * window.innerWidth
+      out.y = (-ndc.y * 0.5 + 0.5) * window.innerHeight
+      out.on = true
+      return out
+    },
+    get lastThrow() {
+      return { charge: ctl.lastCharge, n: ctl.throws, w0: S.window[0], w1: S.window[1] }
     },
     // Phase 12: the gauge glows (0..1) when the tutorial wants the player to look at it. Brightens the
     // unlit dial face warm (no extra mesh, no allocation).

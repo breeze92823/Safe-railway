@@ -1,31 +1,41 @@
-import { AUDIO, TUTORIAL } from '../config.js'
-import * as audio from '../audio/audio.js'
-import * as synth from '../audio/synth.js'
+import { TUTORIAL } from '../config.js'
 import { LINES } from './lines.js'
 
-// Old Gus's voice (Phase 12). Every line is a caption first (DOM, 0 draws, readable with the sound
-// off) and a synthesized mumble second: one short blip (two syllables of formant babble, 5 variants,
-// one registered sound with max 1, so it can never overlap itself or take more than 1 of the 24
-// voices). The blip is a priority-1 voice-bus sound, so the audio manager re-ducks music, effects and
-// ambience on each one: the music dips for as long as he talks and comes back under a second later.
+// Old Gus's captions (Phase 12; the voice was removed: every line is text only, so the tutorial reads the
+// same with the sound on or off and never ducks the music). DOM only, 0 draw calls.
 //
 // A line queue (fixed size, no allocation while playing): one line at a time, never interrupted;
 // an urgent line goes to the front of the queue; a line already queued or said (`once`, `cool`)
-// is ignored, so nothing stacks or nags. Tap the caption to move on; the SKIP chip (tutorial.js)
-// asks to skip the whole tutorial.
+// is ignored, so nothing stacks or nags. A `fix` line (a correction: the player did something wrong)
+// shows in red, is urgent and cuts a normal line short. The SKIP chip (tutorial.js) asks to skip the
+// whole tutorial.
 
 const C = TUTORIAL.caption
-const touch = () => window.matchMedia?.('(pointer: coarse)').matches
-// What a {token} reads on a keyboard and on a phone.
-const KEYS = { door: ['G', 'DOOR'], shovel: ['C', 'SHOVEL'], throttle: ['E', 'THR slider'], brake: ['X', 'BRK slider'], board: ['F', 'the button'], read: ['E', 'READ POSTERS'], arrest: ['M', 'Arrest'], lasso: ['2', 'LASSO'], swing: ['click', 'SWING'], tip: ['', ''] }
+const touch = () => document.body.classList.contains('touch-ui') || !!window.matchMedia?.('(pointer: coarse)').matches
+// What a {token} reads on a keyboard and on a phone. Brake: X puts it on, Z takes it off; throttle: E opens, Q closes / REV.
+const KEYS = {
+  door: ['G', 'DOOR'],
+  shovel: ['hold C', 'hold SHOVEL'],
+  throttleUp: ['hold E', 'push THR up'],
+  throttleDown: ['hold Q', 'pull THR down'],
+  brakeOn: ['hold X', 'push BRK up'],
+  brakeOff: ['hold Z', 'slide BRK all the way down'],
+  valve: ['J', 'WATER'],
+  board: ['F', 'the button'],
+  read: ['E', 'READ POSTERS'],
+  arrest: ['M', 'Arrest'],
+  boardP: ['B', 'Board'],
+  lasso: ['2', 'LASSO'],
+  swing: ['hold the left mouse button', 'hold SWING'],
+  gun: ['1 or V', 'GUN'],
+  fire: ['left-click', 'FIRE'],
+  aim: ['right-click', 'ZOOM'],
+  reload: ['Q', 'the reload button'],
+  hammer: ['Click', 'Tap'],
+  posters: ['G', 'Posters'],
+}
 
 export function createGus({ root = document.querySelector('.hud') ?? document.body } = {}) {
-  // --- Voice (rendered after the first tap, like the other sounds) ---
-  audio.onReady(async (ctx) => {
-    const sr = ctx.sampleRate
-    audio.register('gus', Array.from({ length: 5 }, (_, v) => audio.makeBuffer([synth.voice(sr, 60 + v, 'gus')])), { ...AUDIO.sounds.gus })
-  })
-
   // --- Caption ---
   const stack = document.createElement('div')
   stack.className = 'gus-stack'
@@ -44,15 +54,16 @@ export function createGus({ root = document.querySelector('.hud') ?? document.bo
 
   // --- Queue ---
   const CAP = C.maxQueue + 1
-  const queue = Array.from({ length: CAP }, () => ({ id: '', text: '', prio: 0 }))
+  const queue = Array.from({ length: CAP }, () => ({ id: '', text: '', prio: 0, fix: false }))
   let qn = 0
   const said = new Map() // id -> time last said (s)
-  const cur = { id: '', text: '', t: 0, dur: 0, blipT: 0, blips: 0, speakT: 0, linger: 0, on: false }
+  const cur = { id: '', text: '', fix: false, prio: 0, t: 0, dur: 0, speakT: 0, mouthT: 0, on: false }
   let clock = 0
   let gap = 0
+  let quiet = null // () => true when only corrections and `keep` lines should show
   let taughtFast = false // a returning player: fewer once-only lessons (tutorial.js decides what to say)
   let last = '' // the last variant text (never twice in a row)
-  const stats = { said: 0, blips: 0, dropped: 0 }
+  const stats = { said: 0, dropped: 0 }
 
   const resolve = (s, vars) => s.replace(/\{(\w+)\}/g, (m, k) => (vars && vars[k] !== undefined ? vars[k] : KEYS[k] ? KEYS[k][touch() ? 1 : 0] : m))
   function pick(def) {
@@ -62,20 +73,27 @@ export function createGus({ root = document.querySelector('.hud') ?? document.bo
     if (s === last) s = v[(v.indexOf(s) + 1) % v.length]
     return s
   }
+  function copy(to, from) {
+    to.id = from.id
+    to.text = from.text
+    to.prio = from.prio
+    to.fix = from.fix
+  }
 
   function start(item) {
     cur.id = item.id
     cur.text = item.text
+    cur.fix = item.fix
+    cur.prio = item.prio
     cur.t = 0
     cur.dur = Math.max(C.min, item.text.length * C.char)
-    cur.speakT = Math.min(cur.dur, item.text.length * 0.05)
-    cur.blipT = 0
-    cur.blips = 0
-    cur.linger = 0
+    cur.speakT = Math.min(cur.dur, item.text.length * 0.04) // the face "talks" while the line appears
+    cur.mouthT = 0
     cur.on = true
     txt.textContent = item.text
     cap.classList.remove('hidden', 'out')
-    cap.classList.toggle('urgent', item.prio > 0)
+    cap.classList.toggle('urgent', item.prio > 0 && !item.fix)
+    cap.classList.toggle('fix', item.fix)
     // Restart the pop-in animation without allocating.
     cap.style.animation = 'none'
     void cap.offsetWidth
@@ -84,20 +102,24 @@ export function createGus({ root = document.querySelector('.hud') ?? document.bo
     stats.said++
   }
 
-  return {
+  const api = {
     // Queue a line by id. vars fills extra {tokens}. Returns true if it was accepted.
     say(id, vars = null) {
       const def = LINES[id]
       if (!def) return false
+      // Quiet (a phone: little room over the game): only corrections and the lines marked `keep` are shown, the step
+      // box and the control badge already say the rest.
+      if (quiet && quiet() && !def.fix && !def.keep) return false
       if (cur.on && cur.id === id) return false
       for (let i = 0; i < qn; i++) if (queue[i].id === id) return false
       const when = said.get(id)
       if (when !== undefined && (def.once || clock - when < (def.cool ?? 0))) return false
-      const prio = def.prio ?? 0
+      const fix = !!def.fix
+      const prio = fix ? Math.max(1, def.prio ?? 1) : (def.prio ?? 0)
       let at = qn
       if (prio > 0) {
         at = 0
-        while (at < qn && queue[at].prio > 0) at++
+        while (at < qn && queue[at].prio >= prio) at++
       }
       if (qn >= CAP) {
         // Full: drop the newest low-priority line, or this one.
@@ -109,32 +131,31 @@ export function createGus({ root = document.querySelector('.hud') ?? document.bo
         stats.dropped++
         if (at > qn) at = qn
       }
-      for (let i = qn; i > at; i--) {
-        queue[i].id = queue[i - 1].id
-        queue[i].text = queue[i - 1].text
-        queue[i].prio = queue[i - 1].prio
-      }
+      for (let i = qn; i > at; i--) copy(queue[i], queue[i - 1])
       const text = resolve(pick(def), vars)
       last = text
       queue[at].id = id
       queue[at].text = text
       queue[at].prio = prio
+      queue[at].fix = fix
       qn++
+      // A correction or an urgent line cuts a normal line short: it matters more than the chat.
+      if (prio > 0 && cur.on && !cur.fix && cur.prio === 0 && cur.t > 0.6) cur.t = Math.max(cur.t, cur.dur + C.linger - 0.15)
       return true
     },
     // The line is stale (what it was about has happened): leave it out if it has not started.
     drop(id) {
       for (let i = 0; i < qn; i++) {
         if (queue[i].id !== id) continue
-        for (let j = i; j < qn - 1; j++) {
-          queue[j].id = queue[j + 1].id
-          queue[j].text = queue[j + 1].text
-          queue[j].prio = queue[j + 1].prio
-        }
+        for (let j = i; j < qn - 1; j++) copy(queue[j], queue[j + 1])
         qn--
         return true
       }
       return false
+    },
+    // Forget that a line was said, so a `once` / `cool` line can come back (a stuck player's reminder).
+    forget(id) {
+      said.delete(id)
     },
     // Dismiss the line being shown (a tap on the caption).
     next() {
@@ -147,6 +168,9 @@ export function createGus({ root = document.querySelector('.hud') ?? document.bo
       face.classList.remove('talk')
     },
     said: (id) => said.has(id),
+    setQuiet(fn) {
+      quiet = fn
+    },
     setFast(v) {
       taughtFast = v
     },
@@ -155,6 +179,12 @@ export function createGus({ root = document.querySelector('.hud') ?? document.bo
     },
     get speaking() {
       return cur.on && cur.t < cur.speakT
+    },
+    get current() {
+      return cur.on ? cur.id : ''
+    },
+    get currentFix() {
+      return cur.on && cur.fix
     },
     get busy() {
       return cur.on || qn > 0
@@ -171,14 +201,11 @@ export function createGus({ root = document.querySelector('.hud') ?? document.bo
       if (cur.on) {
         cur.t += realDt
         if (cur.t < cur.speakT) {
-          // The mumble: a blip every ~0.24 s while he talks.
-          cur.blipT -= realDt
-          if (cur.blipT <= 0) {
-            cur.blipT = C.blip[0] + Math.random() * (C.blip[1] - C.blip[0])
-            const rate = 0.92 + Math.random() * 0.2 + (cur.blips % 3 === 2 ? 0.07 : 0)
-            if (audio.isReady() && audio.play('gus', { rate })) stats.blips++
-            cur.blips++
-            face.classList.toggle('talk', cur.blips % 2 === 0)
+          // No sound: the face bobs while the line pops in, so it still reads as Gus talking.
+          cur.mouthT -= realDt
+          if (cur.mouthT <= 0) {
+            cur.mouthT = 0.16
+            face.classList.toggle('talk')
           }
         } else face.classList.remove('talk')
         if (cur.t >= cur.dur + C.linger) {
@@ -191,14 +218,11 @@ export function createGus({ root = document.querySelector('.hud') ?? document.bo
         gap -= realDt
         if (gap <= 0) {
           start(queue[0])
-          for (let j = 0; j < qn - 1; j++) {
-            queue[j].id = queue[j + 1].id
-            queue[j].text = queue[j + 1].text
-            queue[j].prio = queue[j + 1].prio
-          }
+          for (let j = 0; j < qn - 1; j++) copy(queue[j], queue[j + 1])
           qn--
         }
       } else if (!cap.classList.contains('hidden') && cap.classList.contains('out') && (gap -= realDt) < -0.4) cap.classList.add('hidden')
     },
   }
+  return api
 }

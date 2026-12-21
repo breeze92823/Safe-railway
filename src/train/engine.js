@@ -56,6 +56,7 @@ export function createEngineSim(opts = {}) {
     hold: false, // nobody in the cab (BOILER.hold): slower burn, the safety valve keeps it out of the red
     brakeForce: 1, // lags behind the lever
     doorOpen: false,
+    doorOpenFor: 0, // s the door has been open since it opened or the last shovel landed (BOILER.doorGrace)
     valveOpen: false,
     whistle: false,
     // Red-zone warning and burst.
@@ -86,6 +87,7 @@ export function createEngineSim(opts = {}) {
     if (!sim.doorOpen || sim.burst) result = 'wasted' // clangs off the shut door
     else {
       result = clean ? 'clean' : 'ok'
+      sim.doorOpenFor = 0 // feeding: the door's grace starts again
       if (pendingCount < MAX_PENDING) {
         pending[pendingCount * 2] = BOILER.shovel.delay
         pending[pendingCount * 2 + 1] = clean ? BOILER.shovel.cleanCoal : BOILER.shovel.coal
@@ -174,7 +176,10 @@ export function createEngineSim(opts = {}) {
     const hot = sim.pressure >= Z.green
     sim.fire = Math.max(0, sim.fire - B.burn * (0.25 + sim.heat) * (hot ? B.hotBurn : 1) * (sim.hold ? B.hold.burn : 1) * dt)
     let heatTarget = Math.min(1, sim.fire * B.fireToHeat)
-    if (sim.doorOpen) heatTarget *= B.doorCool
+    // The open door bites only above the green or once it has been left open a while with no coal going in.
+    sim.doorOpenFor = sim.doorOpen ? sim.doorOpenFor + dt : 0
+    const doorBites = sim.doorOpen && (sim.pressure >= Z.green || sim.doorOpenFor > B.doorGrace)
+    if (doorBites) heatTarget *= B.doorCool
     sim.heat += (heatTarget - sim.heat) * (1 - Math.exp(-dt / B.heatEase))
 
     // Pressure.
@@ -185,7 +190,7 @@ export function createEngineSim(opts = {}) {
     sim.steamUse = use
     let dp = B.heatGain * sim.heat * (sim.water < B.lowWater ? B.lowWaterGain : 1)
     dp -= B.idleLoss + B.steamUse * use
-    if (sim.doorOpen) dp -= B.doorLoss * (0.3 + sim.heat)
+    if (doorBites) dp -= B.doorLoss * (0.3 + sim.heat)
     if (sim.pressure >= Z.hot) dp -= B.safetyVent
     if (sim.hold && sim.pressure > B.hold.cap) dp = Math.min(dp, -B.hold.vent) // an empty cab never bursts
     // Water: steam use drains the boiler; the injector refills it from the tank.

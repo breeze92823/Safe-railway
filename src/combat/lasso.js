@@ -269,6 +269,13 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
     if (st.selected) setSelected(false)
   })
 
+  // What happened to a throw, for the tutorial: 'short' (let go before the loop was ready), 'throw' (kind
+  // aimed at: 'rider' | 'horse' | 'rail' | 'mate' | null = nothing in reach), 'miss'. fn(what, kind, swingT).
+  const listeners = []
+  function tell(what, kind, swingT) {
+    for (const fn of listeners) fn(what, kind, swingT)
+  }
+
   // --- Swing and throw ---
   function swingStart() {
     if (!st.selected || st.state !== 'idle' || !allowed()) return
@@ -293,6 +300,7 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
     ui.setSwinging(false)
     if (st.swingT < LASSO.swing.ready) {
       cancelSwing()
+      tell('short', null, st.swingT)
       return
     }
     throwLoop()
@@ -338,6 +346,7 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
       pz[i] = qz[i] = hand.z
     }
     st.head.copy(st.from)
+    tell('throw', hadTarget || null, st.swingT)
     sfx.play('throw', hand, { rate: 0.9 + st.rps * 0.06 })
     vibrate(14)
     ui.aim('', 0, 0)
@@ -435,6 +444,7 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
     missed()
   }
   function missed() {
+    tell('miss', st.kind || null, st.swingT)
     st.state = 'slack'
     st.t = 0
     st.slapped = false
@@ -771,6 +781,12 @@ export function createLasso({ scene, camera, combat, riding, train, terrain, rid
     buildGrabs,
     setHandlers(h) {
       Object.assign(handlers, h)
+    },
+    onThrow(fn) {
+      listeners.push(fn)
+    },
+    get swingT() {
+      return st.state === 'swing' ? st.swingT : 0
     },
     setMateProvider(fn) {
       mateProvider = fn

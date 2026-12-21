@@ -308,6 +308,9 @@ export const BOILER = {
   steamUse: 0.024, // pressure per s at full throttle at speed
   doorLoss: 0.016, // pressure per s while the firebox door is open (scaled by heat)
   doorCool: 0.5, // heat target multiplier while the door is open
+  // Feeding the fire is free: the open door only costs pressure (doorLoss) and heat (doorCool) when the needle is above the
+  // green (venting the red still works) or when it is left open doorGrace s with no shovel landing.
+  doorGrace: 6,
   safetyVent: 0.006, // pressure per s the safety valve lets off in the red
   // Water: boiler level 0..1 falls with steam use; the injector (water valve) refills it from the tank.
   waterUse: 0.007, // boiler level per s at full steam use
@@ -1022,7 +1025,7 @@ export const TUTORIAL = {
   waiting: 6, // honest passengers at Dry Creek (they board without papers); with the outlaw that is 6 aboard
   attack: { after: 230, riders: 3, give: 40 }, // m after leaving Dry Creek the 3 riders come; s of attack before Gus lends a hand
   damage: 0.4, // rider damage scale while the tutorial is active (1 = normal)
-  caption: { char: 0.045, min: 2.2, gap: 0.35, linger: 0.9, blip: [0.21, 0.27], maxQueue: 4 }, // s per character, shortest line, gap between lines, how long a caption stays after the voice stops, blip interval
+  caption: { char: 0.05, min: 2.6, gap: 0.3, linger: 1.2, maxQueue: 4 }, // s per character, shortest line, gap between lines, how long a caption stays after it is read (captions only: Gus has no voice)
   nag: { first: 14, again: 28, max: 2 }, // s a hint waits before a reminder; s between; most reminders
 }
 
@@ -1300,7 +1303,6 @@ export const AUDIO = {
     tick: { max: 1, cooldown: 0.5, gain: 0.35, pitch: 0.02, bus: 'interface' },
     scuffle: { max: 2, cooldown: 0.12, gain: 0.55, pitch: 0.12 },
     voice: { max: 1, cooldown: 0.15, gain: 0.7, pitch: 0.06, bus: 'voice', priority: 1 }, // answers: syllable babble
-    gus: { max: 1, cooldown: 0.07, gain: 0.8, pitch: 0.08, bus: 'voice', priority: 1 }, // Old Gus's mumble: one blip a couple of syllables, re-ducks the music for as long as he talks (Phase 12)
     gunshot: { max: 4, cooldown: 0.08, gain: 0.95, pitch: 0.05, group: 'gun', rank: 1, echo: 1 }, // at most 4 at once (quality bar); yours outrank the bandits' in the group
     ricochet: { max: 2, cooldown: 0.1, gain: 0.5, pitch: 0.12 },
     thwack: { max: 2, cooldown: 0.1, gain: 0.7, pitch: 0.1 },
