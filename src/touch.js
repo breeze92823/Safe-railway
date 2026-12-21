@@ -173,10 +173,8 @@ export function installTouch(actions) {
   installLook(right)
 
   const top = el('div', 'touch-top')
-  top.append(
-    button('small', ICONS.day, actions.day),
-    button('small', ICONS.respawn, actions.respawn),
-  )
+  // actions.day is left out while night is switched off (TIME_OF_DAY.allowNight): the button would do nothing.
+  top.append(...[actions.day && button('small', ICONS.day, actions.day), button('small', ICONS.respawn, actions.respawn)].filter(Boolean))
 
   let sprinting = false
   const cluster = el('div', 'touch-cluster')

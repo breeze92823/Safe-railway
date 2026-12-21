@@ -236,7 +236,7 @@ export function createLighting(scene, renderer, preset) {
     // Phase 15: a night run (a fade to night / back to day), rain and a sandstorm (0..1 targets, eased in a few seconds), and the
     // preset's fog range (main.js sets it here, so weather can thicken it and give it back).
     setNight(on) {
-      target = on ? 1 : 0
+      target = on && TIME_OF_DAY.allowNight ? 1 : 0
     },
     setWeather(rain, sand) {
       wx.tRain = rain
@@ -276,7 +276,7 @@ export function createLighting(scene, renderer, preset) {
       applyFill()
     },
     toggleDayNight() {
-      target = target === 1 ? 0 : 1
+      target = target === 1 || !TIME_OF_DAY.allowNight ? 0 : 1
     },
     setShadows(next) {
       sun.castShadow = next.shadows

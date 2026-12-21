@@ -1,7 +1,7 @@
 import { kickShake } from '../camera.js'
 import { BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, Color, CylinderGeometry, InstancedMesh, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, Object3D, Sprite, SpriteMaterial, Vector3 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { CANYON, HAZARDS } from '../config.js'
+import { CANYON, HAZARDS, TIME_OF_DAY } from '../config.js'
 import { origin } from '../origin.js'
 import { heightAt, sampleAt } from '../track.js'
 import { mulberry32 } from '../textures.js'
@@ -571,6 +571,7 @@ export function createEvents({ scene, camera, train, terrain, particles, sfx, ba
   }
   function setWeather(w) {
     if (!enabled) w = 0
+    if (w === 1 && !TIME_OF_DAY.allowNight) w = 0 // daylight only: a night run is a clear run
     if (w === weather && w !== 0) return
     if (w === weather) {
       applyWeather()

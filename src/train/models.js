@@ -237,6 +237,7 @@ export function buildEngine(materials) {
   b.box('roof', 3.1, 0.12, cabD + 0.5, 0, floor + 2.12, cabZ)
   b.box('roof', 2.6, 0.1, cabD + 0.3, 0, floor + 2.22, cabZ)
   b.box('black', 0.8, 0.12, 0.8, 0, floor + 2.32, cabZ)
+  b.box('lamp', 0.22, 0.07, 0.22, 0, floor + 2.025, cabZ) // ceiling lamp (its light: LIGHT.train.cab)
   // Rear drawbar and the fall plate bridging the gap to the tender.
   b.box('black', 0.25, 0.25, 0.4, 0, 1.0, 4.7)
   b.box('iron', 1.2, 0.04, 0.65, 0, floor + 0.04, 5.125)
@@ -420,6 +421,8 @@ export function buildCoach(materials, seed = 0) {
   // Lamps' chimneys on the roof.
   const chimneys = [-3.5, 0, 3.5]
   for (const z of chimneys) b.cyl('black', 0.1, 0.35, 0, wallTop + 0.75, z, 'y', 8)
+  // Ceiling lamps under the chimneys (the light itself: LIGHT.train.coach).
+  for (const z of chimneys) b.box('lamp', 0.26, 0.08, 0.26, 0, wallTop - 0.03, z)
 
   // Deck (car space). Floor tops: floor + 0.06; roof tops from the boxes above.
   const FL = floor + 0.06

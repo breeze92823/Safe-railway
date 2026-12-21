@@ -623,11 +623,13 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
   // At night the inspection is lit as if by the inspector's lantern.
   let baseExposure = renderer.toneMappingExposure
   let setExposure = -1
-  function light(night) {
+  // minFill: a floor on the warm fill from elsewhere (the Low preset's train interior, main.js); only the inspection's own
+  // share drives the exposure boost.
+  function light(night, minFill = 0) {
     if (renderer.toneMappingExposure !== setExposure) baseExposure = renderer.toneMappingExposure
     const k0 = S.blend * night
     const k = k0 * k0 * (3 - 2 * k0)
-    lighting?.setFill(k)
+    lighting?.setFill(Math.max(k, minFill))
     const want = baseExposure * (1 + I.camera.nightBoost * k)
     if (want !== renderer.toneMappingExposure) renderer.toneMappingExposure = want
     setExposure = renderer.toneMappingExposure

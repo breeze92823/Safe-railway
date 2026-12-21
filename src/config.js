@@ -1426,6 +1426,7 @@ export const LIGHT_FILL = { hemi: 5, env: 3 }
 export const FOG = { near: 140, far: 640 } // far follows the preset's view distance
 // The two lighting moods lighting.js blends between (key N toggles).
 export const TIME_OF_DAY = {
+  allowNight: false, // daylight only for now: N, the touch day/night button and the "Night run" weather do nothing. true brings night back.
   transition: 2.5, // s to blend day <-> night
   day: {
     zenith: '#2f7fd6',
@@ -1464,6 +1465,25 @@ export const LIGHT = {
   shadowRange: 45, // half-width of the sun's shadow box around the player
   lampColor: '#ffb35c',
   lampDistance: 22,
+  // Train interior lights: switched on with the night fade so the cab and coaches stay lit like daytime inside.
+  // A fixed set of point lights (never added or removed, so no shader recompiles); decay 0 = an even, day-like fill
+  // that fades only near `distance`. Positions are car space (x, y, z).
+  train: {
+    color: '#fff0d4', // the day sun's colour
+    cab: { intensity: 2.2, distance: 4.5, at: [0, 3.55, 3.55] },
+    coach: { intensity: 1.7, distance: 6.5, at: [[0, 3.25, -3.2], [0, 3.25, 3.2]] },
+    // The engine's headlight at night, faked (no real light): a soft additive beam cone from the lamp's lens toward `aim` and a
+    // light pool on the track ahead (engine car space, front = -z). Opacities follow the night fade.
+    head: { color: '#ffe2a8', lens: [0, 3.45, -5.52], aim: [0, 1.0, -40], beamLength: 18, beamRadius: 2.8, beamOpacity: 0.45, pool: { width: 6, length: 24, y: 0.32, z: -19, opacity: 1.1 } },
+    // Low preset: no interior point lights; the train's materials glow faintly warm at night and the ambient fill lifts while
+    // the player is inside a car (lowFill, lighting.setFill units).
+    lowGlow: 0.18,
+    lowGlowColor: '#ffd9a0',
+    lowFill: 0.45,
+    // Window glass at night: a faint warm tint only, so the outside stays visible from inside (the interior lights do the glow).
+    glassGlow: 0.3,
+    glassOpacity: 0.06,
+  },
 }
 
 // Default (fallback) character look, used only when player.glb cannot load.
@@ -1477,7 +1497,7 @@ export const MATERIAL_PBR = {
 // --- Graphics presets, picked by the Bloxity graphics_quality setting ----------
 export const GRAPHICS_PRESETS = {
   // view = m of terrain drawn around the train/player, scenery = density 0..1
-  Low: { shadows: false, shadowMap: 512, antialias: false, dpr: 1, bloom: false, particles: 0.35, view: 330, scenery: 0.4, spatialAudio: false },
+  Low: { trainLights: false, shadows: false, shadowMap: 512, antialias: false, dpr: 1, bloom: false, particles: 0.35, view: 330, scenery: 0.4, spatialAudio: false },
   Medium: { shadows: true, shadowMap: 1024, antialias: false, dpr: 1.25, bloom: false, particles: 0.6, view: 450, scenery: 0.7, spatialAudio: true },
   High: { shadows: true, shadowMap: 2048, antialias: true, dpr: 2, bloom: true, particles: 1, view: 600, scenery: 1, spatialAudio: true },
   Ultra: { shadows: true, shadowMap: 4096, antialias: true, dpr: 2, bloom: true, particles: 1, view: 720, scenery: 1, spatialAudio: true },

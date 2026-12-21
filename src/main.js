@@ -1,5 +1,5 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
-import { AUDIO, FEATURES, CAMERA, CANYON, DEV_MODE, FOG, GRAPHICS_PRESETS, ORIGIN, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
+import { AUDIO, FEATURES, CAMERA, CANYON, DEV_MODE, FOG, GRAPHICS_PRESETS, LIGHT, ORIGIN, TIME_OF_DAY, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import * as cfg from './config.js'
 import { inputState, install as installInput, onKey } from './input.js'
@@ -133,6 +133,8 @@ let track = null
 let particles = null
 let perf = null
 let presetName = ''
+let lastPreset = null
+let onPresetTrain = null // the train's interior lights follow the preset (set once the train exists)
 let ceiling = null // Phase 17d: the preset the player chose, while adaptive quality has stepped below it
 
 function applyPreset(name, auto = false) {
@@ -155,6 +157,8 @@ function applyPreset(name, auto = false) {
     lighting?.setFogRange(Math.min(FOG.near, fogFar * 0.3), fogFar)
   }
   perf?.setPreset(presetName)
+  lastPreset = next
+  onPresetTrain?.(next)
 }
 
 // Settings come from the portal's settings menu (or their defaults offline).
@@ -255,6 +259,8 @@ const crewNet = crewParam
   : null
 const remoteEngine = crewNet ? createRemoteEngine(crewNet) : null
 const train = createTrain(scene, particles, remoteEngine ? { engineSim: remoteEngine } : {})
+onPresetTrain = (p) => train.setRealLights(p.trainLights !== false)
+onPresetTrain(lastPreset ?? preset)
 const stations = createStations({ scene, train })
 if (crewNet) stations.setExternal(true)
 
@@ -520,17 +526,17 @@ const crewGame = crewNet
 const crewUi = createCrewUi({ net: crewNet, run, saves, bloxity, pendingRoom })
 crewNet?.connect()
 const jumpers = createJumpers({ riders, train, camera, passengers, reveal, director, combat, riding, sfx: anySfx, sfxStep: sfx, particles, hud, quality })
+// Part D: a shotgun pellet throws a bandit on the train back along the shot, like a shove (into the car's frame, as shove.js does).
+combat.setKnock((r, dir) => {
+  const c = train.cars[r.jci]
+  jumpers.shoved(r, Math.cos(c.yaw) * dir.x - Math.sin(c.yaw) * dir.z, Math.sin(c.yaw) * dir.x + Math.cos(c.yaw) * dir.z)
+})
 shove = createShove({ camera, riding, train, jumpers, combat, inspection, ui: lassoUi, sfx: lassoSfx, particles, lasso, recover })
 shove.setExtra((eye, fwd, reach) => events.shoveAt(eye, fwd, reach))
 // --- Phase 10: what the player owns and wears, applied to the game; the store; the save mark ---
 const loadout = createLoadout({ gun, train, sfx, plates: createPlates(train) })
 loadout.apply(saves.progress)
 // Phase 17a: today's wanted poster waits at its stop until it has been arrested once today (the save says when).
-// Part D: a shotgun pellet throws a bandit on the train back along the shot, like a shove (into the car's frame, as shove.js does).
-combat.setKnock((r, dir) => {
-  const c = train.cars[r.jci]
-  jumpers.shoved(r, Math.cos(c.yaw) * dir.x - Math.sin(c.yaw) * dir.z, Math.sin(c.yaw) * dir.x + Math.cos(c.yaw) * dir.z)
-})
 function refreshDaily() {
   const day = dayOf(saves.now())
   passengers?.setDaily(saves.progress.ledger.dailyDay === day ? null : dailyFor(day, currentRoute().legs))
@@ -704,7 +710,7 @@ if (import.meta.env.DEV || DEV_MODE) {
   // Y: a bandit attack now (with its warning).
   onKey('KeyY', () => director.now())
 }
-installTouch({ day: () => lighting.toggleDayNight(), respawn: () => respawnPlayer() })
+installTouch({ day: TIME_OF_DAY.allowNight ? () => lighting.toggleDayNight() : null, respawn: () => respawnPlayer() })
 
 // Adaptive quality: sustained low frame rate steps the preset down one notch.
 const ORDER = ['Ultra', 'High', 'Medium', 'Low']
@@ -811,7 +817,10 @@ function frame(stepDt) {
   world.update(dt, camera)
   lighting.update(dt, playerGroup.position)
   night += ((lighting.isNight() ? 1 : 0) - night) * Math.min(1, dt / 2)
-  inspection.light(night) // after lighting.update: a lantern's worth of exposure on a night close-up
+  // Low preset: no interior point lights, so the ambient fill lifts at night while the player is inside the cab or a coach.
+  const insideTrain = !!riding && (riding.inCab || (player.riding && !player.onRoof && riding.carIndex >= 2 && !riding.exposed))
+  const trainFill = (lastPreset ?? preset).trainLights === false && insideTrain ? night * LIGHT.train.lowFill : 0
+  inspection.light(night, trainFill < 0.003 ? 0 : trainFill) // after lighting.update: a lantern's worth of exposure on a night close-up
   train.setNight(night)
   cab.setNight(night)
   stations.setNight(night)

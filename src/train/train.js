@@ -1,5 +1,5 @@
-import { BoxGeometry, Color, Euler, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, Vector3 } from 'three'
-import { ECONOMY, PARTICLES, TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
+import { AdditiveBlending, BoxGeometry, Color, ConeGeometry, DoubleSide, Euler, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, PointLight, Quaternion, ShaderMaterial, Vector3 } from 'three'
+import { ECONOMY, LIGHT, PARTICLES, TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
 import { origin, onRebase } from '../origin.js'
 import { RAPIER, onTick } from '../physics.js'
 import * as physics from '../physics.js'
@@ -73,6 +73,80 @@ export function createTrain(scene, particles, opts = {}) {
   // `detached`: it then coasts to a stop on its own arc position and `tailIndex` is the last car still on the train.
   const SHED = { decel: 1.5 }
   const shedCar = cars[cars.length - 1]
+
+  // --- Interior lights (night): one in the cab, two per coach. Kept on the train group (not under a car) so a shed car hiding
+  // never changes the scene's light count; placed every frame from their car's pose. ---
+  const LT = LIGHT.train
+  const interior = [] // { car, light, local, level }
+  function addInterior(car, cfg, at) {
+    const light = new PointLight(LT.color, 0, cfg.distance, 0)
+    light.castShadow = false
+    root.add(light)
+    interior.push({ car, light, local: new Vector3(...at), level: cfg.intensity })
+  }
+  addInterior(cars[0], LT.cab, LT.cab.at)
+  for (const c of cars.slice(2)) for (const at of LT.coach.at) addInterior(c, LT.coach, at) // cars: engine, tender, coaches
+  // Headlight (night): NO real light, so it costs nothing per pixel on weak phones. A soft additive beam cone from the lens and
+  // a light pool on the track ahead, both parented to the engine body (meshes: hiding them by day is free, no recompiles).
+  const HD = LT.head
+  const headLens = new Vector3(...HD.lens)
+  const headAim = new Vector3(...HD.aim)
+  const glowMat = (frag) =>
+    new ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: AdditiveBlending,
+      side: DoubleSide,
+      uniforms: { color: { value: new Color(HD.color) }, opacity: { value: 0 } },
+      vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+        void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -mv.xyz; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `uniform vec3 color; uniform float opacity; varying vec2 vUv; varying vec3 vN; varying vec3 vV;
+        vec3 safeNorm(vec3 v) { return v * inversesqrt(max(dot(v, v), 1e-8)); }
+        void main() { ${frag} a = clamp(a, 0.0, 1.0); gl_FragColor = vec4(color * a, a); }`,
+    })
+  // Beam: brightest at the lens, gone at the far end, soft at its silhouette so it reads as light, not a solid.
+  const beamGeo = new ConeGeometry(HD.beamRadius, HD.beamLength, 20, 1, true)
+  beamGeo.rotateX(Math.PI / 2) // apex to +z
+  beamGeo.translate(0, 0, -HD.beamLength / 2) // apex at the lens, opening forward (-z)
+  const beamMat = glowMat('float t = clamp(vUv.y, 0.0, 1.0); float e = abs(dot(safeNorm(vN), safeNorm(vV))); float a = opacity * t * t * e * e;')
+  const beam = new Mesh(beamGeo, beamMat)
+  beam.position.copy(headLens)
+  beam.rotation.x = Math.atan2(headAim.y - headLens.y, headLens.z - headAim.z) // tilt down toward the aim point
+  // Pool: a soft oval of light on the track ahead (radial falloff, stronger toward the engine).
+  const P = HD.pool
+  const poolGeo = new PlaneGeometry(P.width, P.length)
+  poolGeo.rotateX(-Math.PI / 2)
+  const poolMat = glowMat('vec2 d = (vUv - 0.5) * 2.0; float r = dot(d, d); float a = opacity * max(0.0, 1.0 - r) * (0.55 + 0.45 * vUv.y);')
+  const pool = new Mesh(poolGeo, poolMat)
+  pool.position.set(0, P.y, P.z)
+  for (const m of [beam, pool]) {
+    m.renderOrder = 2
+    m.frustumCulled = false
+    m.visible = false
+    cars[0].body.add(m)
+  }
+
+  // Low preset: the interior point lights are switched off (setRealLights) and the train's own materials get a faint warm
+  // self-glow at night instead; main.js also lifts the ambient fill while the player is inside a car.
+  let realLights = true
+  const glowMats = ['iron', 'black', 'red', 'wood', 'coach', 'trim', 'roof', 'plate'].map((k) => materials[k])
+  const warmGlow = new Color(LT.lowGlowColor)
+
+  let interiorLevel = 0
+  function placeInterior() {
+    beamMat.uniforms.opacity.value = HD.beamOpacity * interiorLevel
+    poolMat.uniforms.opacity.value = P.opacity * interiorLevel
+    beam.visible = pool.visible = interiorLevel > 0
+    if (!realLights) return
+    for (const it of interior) {
+      const car = it.car
+      it.light.intensity = car.detached ? 0 : it.level * interiorLevel
+      if (it.light.intensity === 0) continue
+      car.root.updateMatrix()
+      car.body.updateMatrix()
+      it.light.position.copy(it.local).applyMatrix4(car.body.matrix).applyMatrix4(car.root.matrix)
+    }
+  }
 
   // --- Instanced wheels and rods ---
   const wheelMat = new MeshStandardMaterial({ color: TRAIN.colors.red, roughness: 0.5, metalness: 0.2 })
@@ -529,9 +603,28 @@ export function createTrain(scene, particles, opts = {}) {
     onChuff: (fn) => listeners.chuff.push(fn),
     onClack: (fn) => listeners.clack.push(fn),
     setNight(t) {
-      materials.glass.emissiveIntensity = t * 1.8
-      materials.glass.opacity = 0.14 + t * 0.4 // lit windows at night
+      materials.glass.emissiveIntensity = t * LT.glassGlow
+      materials.glass.opacity = 0.14 + t * LT.glassOpacity // a faint warm tint at night: the outside stays visible
       materials.lamp.emissiveIntensity = 1.2 + t * 4
+      const level = t < 0.02 ? 0 : t
+      if (!realLights && level !== interiorLevel) {
+        for (const m of glowMats) {
+          m.emissive.copy(warmGlow)
+          m.emissiveIntensity = level * LT.lowGlow
+        }
+      }
+      interiorLevel = level
+      placeInterior()
+    },
+    // Graphics preset: real interior lights (Medium and up) or the cheap self-glow (Low). Toggling light visibility recompiles
+    // shaders once, which only happens on a preset change.
+    setRealLights(on) {
+      if (on === realLights) return
+      realLights = on
+      for (const it of interior) it.light.visible = on
+      for (const m of glowMats) m.emissiveIntensity = on ? 0 : interiorLevel * LT.lowGlow
+      if (!on) for (const m of glowMats) m.emissive.copy(warmGlow)
+      placeInterior()
     },
   }
 }
