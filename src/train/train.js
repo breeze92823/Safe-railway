@@ -1,5 +1,5 @@
 import { AdditiveBlending, BoxGeometry, Color, ConeGeometry, DoubleSide, Euler, Group, InstancedMesh, Matrix4, Mesh, MeshStandardMaterial, PlaneGeometry, PointLight, Quaternion, ShaderMaterial, Vector3 } from 'three'
-import { ECONOMY, LIGHT, PARTICLES, TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
+import { ECONOMY, LIGHT, PARTICLES, TIME_OF_DAY, TRACK, TRAIN, PLAYER_DIMS } from '../config.js'
 import { origin, onRebase } from '../origin.js'
 import { RAPIER, onTick } from '../physics.js'
 import * as physics from '../physics.js'
@@ -84,8 +84,12 @@ export function createTrain(scene, particles, opts = {}) {
     root.add(light)
     interior.push({ car, light, local: new Vector3(...at), level: cfg.intensity })
   }
-  addInterior(cars[0], LT.cab, LT.cab.at)
-  for (const c of cars.slice(2)) for (const at of LT.coach.at) addInterior(c, LT.coach, at) // cars: engine, tender, coaches
+  // Daylight only (TIME_OF_DAY.allowNight false): no interior lights at all. Even at zero brightness each one cost every lit pixel
+  // on screen a light loop (five of them: a real cost on phones). Turning night back on brings them back.
+  if (TIME_OF_DAY.allowNight) {
+    addInterior(cars[0], LT.cab, LT.cab.at)
+    for (const c of cars.slice(2)) for (const at of LT.coach.at) addInterior(c, LT.coach, at) // cars: engine, tender, coaches
+  }
   // Headlight (night): NO real light, so it costs nothing per pixel on weak phones. A soft additive beam cone from the lens and
   // a light pool on the track ahead, both parented to the engine body (meshes: hiding them by day is free, no recompiles).
   const HD = LT.head
@@ -155,7 +159,11 @@ export function createTrain(scene, particles, opts = {}) {
   let smallCount = 0
   for (const c of cars) for (const a of c.def.axles) a.driver ? (driverCount += 2) : (smallCount += 2)
   const drivers = new InstancedMesh(wheelGeometry(TRAIN.driverRadius, 14), wheelMat, driverCount)
-  const smalls = new InstancedMesh(wheelGeometry(TRAIN.truckWheelRadius, 0), materials.black, smallCount)
+  // Its own copy of the black: one material shared by an InstancedMesh and plain meshes makes three.js switch its shader program
+  // twice every frame (and rebuild the program key each time). It glows with the rest at night (glowMats).
+  const smallsMat = materials.black.clone()
+  glowMats.push(smallsMat)
+  const smalls = new InstancedMesh(wheelGeometry(TRAIN.truckWheelRadius, 0), smallsMat, smallCount)
   const rods = new InstancedMesh(new BoxGeometry(1, 1, 1), steel, 6)
   for (const m of [drivers, smalls, rods]) {
     m.castShadow = true

@@ -489,7 +489,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
   // A station's crowd: its outlaws first (2-4, all but maybe one in disguise), then
   // honest travellers, some of whom share a trait or two with a poster.
   // Phase 12: the scripted first run asks for one obvious outlaw (a big scar, no disguise) and a few
-  // honest passengers who board freely (no papers). `scripted(st)` returns { waiting } or null.
+  // honest passengers who board freely (no papers). `scripted(st)` returns { waiting, outlaws? (default 1), papers? (honest ones go to the table) } or null.
   let scripted = null
   let crowdSeed = 0
   let dailyNow = null // Phase 17a: { stop, kind, seed, name } or null (set by main from the server day)
@@ -498,7 +498,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     crowdSeed = 0
     const sc = scripted ? scripted(st) : null
     const [k0, k1] = CREW_SIZE.outlaws[crewSize()] // fewer outlaws for fewer hands (a full crew: OUTLAWS.perStation)
-    const k = sc ? 1 : k0 + Math.floor(R() * (k1 - k0 + 1))
+    const k = sc ? (sc.outlaws ?? 1) : k0 + Math.floor(R() * (k1 - k0 + 1)) // the scripted run says how many (the first lesson: none)
     const kinds = DISGUISE.kinds.slice()
     const outlaws = []
     for (let i = 0; i < k; i++) {
@@ -545,7 +545,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     const looks = outlaws.slice()
     for (let i = k; i < n; i++) {
       const c = makeLook(R)
-      if (sc) c.noPapers = true // boards without papers
+      if (sc && !sc.papers) c.noPapers = true // boards without papers (the first lesson); `papers: true` sends them to the table (the inspection lesson)
       looks.push(!sc && R() < OUTLAWS.lookalike ? shareTraits(c, outlaws[Math.floor(R() * k)], R) : c)
     }
     // Papers, answer, bag and nerves (may hand an outlaw a bag, so before dressing).

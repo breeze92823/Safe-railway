@@ -122,6 +122,15 @@ if (vPat > 0.5) {
   const lowest = Object.fromEntries(TYPES.map((t) => [t, 0])) // slots below this are all taken
   let top = 0 // highest used index + 1 (instance count of heads)
   const col = new Color()
+  // alloc/free change which slots are in use: the next upload sends every slot (zeroed ones included), not just the range in use.
+  let fullDue = false
+  function uploadAll() {
+    fullDue = true
+    for (const t of TYPES) {
+      meshes[t].instanceMatrix.clearUpdateRanges()
+      meshes[t].instanceMatrix.needsUpdate = true
+    }
+  }
 
   function takeSlot(t, i) {
     if (t === 'head') return i
@@ -176,10 +185,8 @@ if (vPat > 0.5) {
       }
       patterns.box.needsUpdate = true
       patterns.ball.needsUpdate = true
-      for (const t of TYPES) {
-        meshes[t].instanceColor.needsUpdate = true
-        meshes[t].instanceMatrix.needsUpdate = true
-      }
+      for (const t of TYPES) meshes[t].instanceColor.needsUpdate = true
+      uploadAll()
       refreshCount()
       return i
     },
@@ -193,14 +200,28 @@ if (vPat > 0.5) {
         }
       }
       used[i] = 0
-      for (const t of TYPES) meshes[t].instanceMatrix.needsUpdate = true
+      uploadAll()
       refreshCount()
     },
     hide(parts) {
       for (const p of parts) arrays[p.type].set(ZERO, p.slot * 16)
     },
+    // Per-frame upload of the posed matrices: only the slots in use (mesh.count), not the whole pool. Slots past the count are never
+    // drawn, and a slot is zeroed and fully re-uploaded (alloc/free leave no update range) before it comes back into use.
     touch() {
-      for (const t of TYPES) meshes[t].instanceMatrix.needsUpdate = true
+      if (fullDue) {
+        uploadAll() // alloc/free since the last touch: send every slot once more
+        fullDue = false
+        return
+      }
+      for (const t of TYPES) {
+        const m = meshes[t]
+        if (!m.count) continue
+        const a = m.instanceMatrix
+        a.clearUpdateRanges()
+        a.addUpdateRange(0, m.count * 16)
+        a.needsUpdate = true
+      }
     },
     get count() {
       return top

@@ -76,8 +76,8 @@ export function createCrewUi({ net, run, saves, bloxity, pendingRoom = '' }) {
   }
 
   const signedIn = () => !!bloxity.authState.user || (import.meta.env.DEV && new URLSearchParams(location.search).has('devUser'))
-  const lessonDone = () => !!saves.progress.onboarding?.done
-  const canStart = () => signedIn() && lessonDone()
+  const lessonDone = () => true // the lesson no longer gates crews
+  const canStart = () => true // guests may start / join crews too
   const params = (crew) => {
     const u = new URL(location.href)
     u.searchParams.delete('roomId')
@@ -164,7 +164,7 @@ export function createCrewUi({ net, run, saves, bloxity, pendingRoom = '' }) {
       return
     }
     inviteBtn.classList.toggle('hidden', !pendingRoom)
-    const why = !signedIn() ? 'Sign in to Boxity to play with friends: your payout goes to your account.' : !lessonDone() ? "Finish (or skip) Old Gus's lesson first: it is a solo ride." : ''
+    const why = ''
     setText(lead, 'lead', why || 'Play together: up to 3 on one train.')
     for (const b of [startBtn, joinBtn, inviteBtn]) b.classList.toggle('off', !!why)
     if (force || why) setText(msg, 'msg', why ? '' : last.msg === 'Code copied' ? '' : last.msg)

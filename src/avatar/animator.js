@@ -18,6 +18,47 @@ const kneeCurve = (phase) => {
 }
 
 const L = ANIM.locomotion
+const DEG = Math.PI / 180
+
+// Boxity clips (emotes, walks) name the standard 22-bone rig; this rig poses 12. The shoulder bones are the arms' lift, the
+// upper-arm twist and the other offsets have no counterpart here and are ignored (an unknown bone is never an error).
+const CLIP_BONES = { ArmL_Offset: 'ArmL1', ArmR_Offset: 'ArmR1', ArmL2: 'ArmL2', ArmR2: 'ArmR2', Spine1: 'Spine1', Spine2: 'Spine2', Neck1: 'Neck1', LegL1: 'LegL1', LegR1: 'LegR1', LegL2: 'LegL2', LegR2: 'LegR2' }
+const sample = [0, 0, 0]
+// Smoothstep between keys [[t, xDeg, yDeg, zDeg], ...]; clamped outside. Writes into `sample`.
+function sampleTrack(keys, t) {
+  const last = keys[keys.length - 1]
+  if (t <= keys[0][0]) {
+    sample[0] = keys[0][1]; sample[1] = keys[0][2]; sample[2] = keys[0][3]
+    return
+  }
+  if (t >= last[0]) {
+    sample[0] = last[1]; sample[1] = last[2]; sample[2] = last[3]
+    return
+  }
+  for (let i = 0; i < keys.length - 1; i++) {
+    const a = keys[i]
+    const b = keys[i + 1]
+    if (t >= a[0] && t <= b[0]) {
+      let u = (t - a[0]) / (b[0] - a[0] || 1)
+      u = u * u * (3 - 2 * u)
+      for (let j = 0; j < 3; j++) sample[j] = a[j + 1] + (b[j + 1] - a[j + 1]) * u
+      return
+    }
+  }
+}
+// Adds (or sets, with `replace`) a clip's bones at time t, scaled by weight.
+function writeClip(pose, clip, t, weight, replace) {
+  const len = clip.len || 1
+  const tt = clip.loop === false ? Math.min(t, len) : t % len
+  for (const name in clip.tracks) {
+    const bone = CLIP_BONES[name]
+    const keys = clip.tracks[name]
+    if (!bone || !keys?.length) continue
+    sampleTrack(keys, tt)
+    if (replace) pose.set(bone, sample[0] * DEG * weight, sample[1] * DEG * weight, sample[2] * DEG * weight)
+    else pose.add(bone, sample[0] * DEG * weight, sample[1] * DEG * weight, sample[2] * DEG * weight)
+  }
+}
 
 export function makeAnimator(root) {
   if (!root) return null
@@ -46,6 +87,20 @@ class PlayerAnimator {
     this.bank = 0
     this.actTime = 0
     this.actBlend = 0
+    this.emote = null // a Boxity emote clip playing (stops on movement)
+    this.emoteTime = 0
+    this.emoteBlend = 0
+    this.walk = null // the player's chosen Boxity walk clip (replaces the walk, not the run)
+    this.walkTime = 0
+  }
+
+  // A Boxity emote (clip or null to stop). Replaces the arms/torso pose while it plays; any movement ends it.
+  setEmote(clip) {
+    this.emote = clip && clip.tracks ? clip : null
+    this.emoteTime = 0
+  }
+  setWalk(clip) {
+    this.walk = clip && clip.tracks ? clip : null
   }
 
   dispose() {
@@ -62,6 +117,7 @@ class PlayerAnimator {
     this.writePose(dt, input)
     this.blend(dt)
     if (input.act !== undefined) this.actOverlay(dt, input.act)
+    this.emoteOverlay(dt, input)
     this.rig.applyPose(this.output)
     this.applyVisual(dt, input)
   }
@@ -111,6 +167,11 @@ class PlayerAnimator {
         const frequency = clamp(input.speed / L.strideDistance, L.minFrequency, L.maxFrequency)
         this.phase = (this.phase + frequency * TAU * dt) % TAU
         this.writeLocomotion(t, input.speed)
+        // The player's own Boxity walk replaces the stride while walking (the run stays the game's).
+        if (this.walk && input.speed < L.runSpeed) {
+          this.walkTime += dt * (input.speed / (L.walkSpeed || 1))
+          writeClip(t, this.walk, this.walkTime, 1, true)
+        }
         break
       }
       case 'airborne': {
@@ -128,6 +189,14 @@ class PlayerAnimator {
         break
       }
     }
+  }
+
+  emoteOverlay(dt, input) {
+    if (this.emote && (input.speed > L.idleSpeed || !input.grounded)) this.emote = null
+    this.emoteBlend += ((this.emote ? 1 : 0) - this.emoteBlend) * (1 - Math.exp(-10 * dt))
+    if (this.emoteBlend < 0.01 || !this.emote) return
+    this.emoteTime += dt
+    writeClip(this.output, this.emote, this.emoteTime, this.emoteBlend, true)
   }
 
   // A job gesture over the locomotion pose (the AI crew's shovelling, hammering, aiming, pointing, roping): arms and a lean, added to

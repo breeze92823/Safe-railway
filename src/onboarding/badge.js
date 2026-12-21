@@ -33,6 +33,9 @@ export const BADGES = {
   gun: { kb: { keys: ['1'], mouse: 'both', act: 'press', text: 'Revolver: right-click aim, left-click fire, Q reload' }, tap: { finger: 'tap', text: 'GUN, then ZOOM to aim, FIRE to shoot' }, dom: '.cmb-gun' },
   hammer: { kb: { mouse: 'left', act: 'click', text: 'Click each glowing leak' }, tap: { finger: 'tap', text: 'Tap each glowing leak' } },
   cover: { kb: { text: 'Hurt: get behind the cab, health comes back' }, tap: { text: 'Hurt: get behind the cab, health comes back' } },
+  tower: { kb: { keys: ['W', 'A', 'S', 'D'], act: 'press', text: 'Walk to the water tower chain' }, tap: { finger: 'hold', text: 'Walk to the water tower chain' } },
+  pull: { kb: { keys: ['E'], act: 'hold', text: 'Hold to pull the spout chain' }, tap: { finger: 'hold', text: 'Hold PULL CHAIN' }, dom: '.hud-btn.climb.pull:not(.read)' },
+  buyCoal: { kb: { keys: ['I'], act: 'press', text: 'Buy coal (from the cash box)' }, tap: { finger: 'tap', text: 'Tap BUY COAL' }, dom: '.run-shop .run-shop-info + .run-btn' },
   outCab: { kb: { keys: ['F'], act: 'press', text: 'Step out of the cab' }, tap: { finger: 'tap', text: 'Tap LEAVE' }, dom: '.hud-btn.leave' },
 }
 

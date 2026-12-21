@@ -19,6 +19,7 @@ import {
 } from 'three'
 import { FOG, LIGHT, LIGHT_FILL, TIME_OF_DAY } from './config.js'
 import { mulberry32 } from './textures.js'
+import { SHADOW_LAYER, stableDepth } from './shadowProxy.js'
 
 // All scene lighting, blended between two moods (TIME_OF_DAY.day / .night):
 //  - a gradient sky shader with a sun/moon disc and glow
@@ -77,6 +78,7 @@ function makeStars(count = 1400) {
 }
 
 export function createLighting(scene, renderer, preset) {
+  let depthTimer = 0
   // The two moods in use: TIME_OF_DAY, or a world's own sky (setMoods).
   let D = TIME_OF_DAY.day
   let N = TIME_OF_DAY.night
@@ -110,6 +112,7 @@ export function createLighting(scene, renderer, preset) {
   sun.shadow.mapSize.set(preset.shadowMap, preset.shadowMap)
   const r = LIGHT.shadowRange
   Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 220 })
+  sun.shadow.camera.layers.enable(SHADOW_LAYER) // merged shadow-only proxies (shadowProxy.js): the view camera never draws them
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.03
   scene.add(hemi, sun, sun.target)
@@ -288,6 +291,12 @@ export function createLighting(scene, renderer, preset) {
     },
     // Called every frame with the player's position so the sun's shadow box and the sky follow them.
     update(dt, focus) {
+      // New shadow casters (spawned riders, crowds) get a fixed depth material (shadowProxy.js): no shader switching in the shadow pass.
+      depthTimer -= dt
+      if (depthTimer <= 0) {
+        depthTimer = 1
+        stableDepth(scene)
+      }
       if (wx.rain !== wx.tRain || wx.sand !== wx.tSand) {
         const k = Math.min(1, dt / 3)
         wx.rain += (wx.tRain - wx.rain) * k

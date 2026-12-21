@@ -117,6 +117,7 @@ export function createCrewNet({ endpoint, auth, name = '', route = 0, roomId = '
         st.profiles = p
         emit('profiles', p)
       })
+      room.onMessage('emote', (m) => emit('emote', m))
       room.onMessage('payout', (m) => emit('payout', m))
       room.onMessage('chipped', (m) => {
         const r = chipWait
@@ -194,6 +195,9 @@ export function createCrewNet({ endpoint, auth, name = '', route = 0, roomId = '
     room.send('pose', poseBuf.slice(0, n))
     st.bytes.up += n + 8
   }
+  function sendEmote(id) {
+    if (room && st.status === 'on') room.send('emote', { id: id || '' })
+  }
   function sendProfile(profile) {
     if (room && st.status === 'on') room.send('profile', profile)
   }
@@ -206,6 +210,7 @@ export function createCrewNet({ endpoint, auth, name = '', route = 0, roomId = '
     ctl,
     sendPose,
     sendProfile,
+    sendEmote,
     again: () => room?.send('again', {}),
     // Dev only (the room refuses it in production): __game.crew.net.dev('devHazard', { kind: 'dynamite' })
     dev: (type, msg = {}) => import.meta.env.DEV && room?.send(type, msg),

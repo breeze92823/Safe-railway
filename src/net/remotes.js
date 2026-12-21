@@ -1,10 +1,13 @@
+import * as THREE from 'three'
 import { Group, Matrix4, SkinnedMesh, Vector3 } from 'three'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { buildDefaultCharacter, loadBaseCharacter } from '../avatar/character.js'
 import { disposeAnimator, makeAnimator } from '../avatar/animator.js'
 import { applyProportions, attachEquippedAccessories } from '../avatar/loader.js'
 import { origin } from '../origin.js'
 import { NET } from './crewNet.js'
+import * as bloxity from '../bloxity.js'
 
 // The other crew members (Phase 13c). At most two avatars are ever alive (a train has 3 seats), built
 // once and reused, so nothing is allocated per frame. Each is drawn from the room's snapshot buffer,
@@ -78,6 +81,8 @@ export function createRemotes({ scene, train, net }) {
   }
   function setRoot(s, root) {
     if (s.root) s.group.remove(s.root)
+    s.kit?.dispose()
+    s.kit = null
     disposeAnimator(s.animator)
     s.root = root
     s.group.add(root)
@@ -95,12 +100,22 @@ export function createRemotes({ scene, train, net }) {
     try {
       const g = await loadBaseCharacter()
       if (gen !== s.gen) return
-      await attachEquippedAccessories(g, look?.equipped ?? null, { skinTextureUrl: look?.skin ?? null })
-      if (gen !== s.gen) return
-      applyProportions(g, look?.proportions ?? null)
-      mergeParts(g)
+      // Boxity's character kit dresses the rig from the outfit key (null when it is off: then the manual path below).
+      const kit = look?.outfitKey ? await bloxity.dressRig(THREE, GLTFLoader, g, look.outfitKey) : null
+      if (gen !== s.gen) {
+        kit?.dispose()
+        return
+      }
+      if (!kit) {
+        await attachEquippedAccessories(g, look?.equipped ?? null, { skinTextureUrl: look?.skin ?? null })
+        if (gen !== s.gen) return
+        applyProportions(g, look?.proportions ?? null)
+        mergeParts(g)
+      }
       setRoot(s, g)
+      s.kit = kit
       s.look = prof?.avatar ?? ''
+      bloxity.getWalkClip(look?.equipped?.walkId).then((clip) => gen === s.gen && s.animator?.setWalk(clip)) // their Boxity walk, if any
     } catch (err) {
       console.warn('[remotes] look failed', err)
     }
@@ -271,6 +286,13 @@ export function createRemotes({ scene, train, net }) {
   }
   return {
     fallenCandidate,
+    // A crew mate's Boxity emote (id '' = stop) and their group, for a chat bubble above the head.
+    async playEmote(seat, id) {
+      const s = slots[seat]
+      if (!s?.animator) return
+      s.animator.setEmote(id ? await bloxity.getEmoteClip(id) : null)
+    },
+    groupOf: (seat) => (slots[seat]?.shown ? slots[seat].group : null),
     probe,
     rec,
     update,

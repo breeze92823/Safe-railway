@@ -234,6 +234,7 @@ export function createWanted({ scene, stations, hud, sfx }) {
   }
 
   function paint(b) {
+    b.todo = 0
     const n = Math.min(MAX, b.outlaws.length)
     for (let i = 0; i < n; i++) {
       paintPoster(b.posters[i], b.outlaws[i])
@@ -242,6 +243,23 @@ export function createWanted({ scene, stations, hud, sfx }) {
     paintBoard(b.canvas, b.posters, n)
     b.tex.needsUpdate = true
   }
+  // A new station's board is painted a poster per frame (update), not all in the frame the station is placed (it is placed far
+  // ahead, out of sight). b.todo: posters still to paint + 1 for the board; 0 when done. finish() paints the rest at once.
+  function paintStep(b) {
+    const n = Math.min(MAX, b.outlaws.length)
+    const i = n + 1 - b.todo
+    if (i < n) {
+      paintPoster(b.posters[i], b.outlaws[i])
+      if (b.outlaws[i].caught) paintCaught(b.posters[i])
+    } else {
+      paintBoard(b.canvas, b.posters, n)
+      b.tex.needsUpdate = true
+    }
+    b.todo--
+  }
+  function finish(b) {
+    while (b.todo > 0) paintStep(b)
+  }
 
   function place(st) {
     const b = boards[st.id]
@@ -249,7 +267,7 @@ export function createWanted({ scene, stations, hud, sfx }) {
     b.serial = st.serial
     b.outlaws = (st.outlaws ?? []).slice(0, MAX)
     position(b)
-    paint(b)
+    b.todo = Math.min(MAX, b.outlaws.length) + 1
     // Repaint once the web font is in (the posters themselves use a system serif;
     // this only matters if the first paint raced the page load).
     fontReady.then(() => b.serial === st.serial && paint(b))
@@ -314,6 +332,7 @@ export function createWanted({ scene, stations, hud, sfx }) {
 
   function openBoard(b) {
     if (open || !b) return
+    finish(b)
     open = b
     releaseKeys()
     if (document.pointerLockElement) document.exitPointerLock?.()
@@ -363,7 +382,14 @@ export function createWanted({ scene, stations, hud, sfx }) {
   function update() {
     for (const b of boards) {
       const vis = !!b.st && !!b.st.mesh?.visible && b.serial === b.st.serial // drawn with its station
+      if (vis && b.todo) finish(b) // never shown half painted
       if (b.mesh.visible !== vis) b.mesh.visible = vis
+    }
+    for (const b of boards) {
+      if (b.todo) {
+        paintStep(b)
+        break
+      }
     }
     near = null
     const st = stations.current

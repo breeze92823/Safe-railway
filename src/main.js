@@ -1,3 +1,4 @@
+import * as THREE from 'three'
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
 import { AUDIO, FEATURES, CAMERA, CANYON, DEV_MODE, FOG, GRAPHICS_PRESETS, LIGHT, ORIGIN, TIME_OF_DAY, SAVE, STATION, TRAIN, WEAPONS, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
@@ -54,6 +55,7 @@ import './shop/shop.css'
 import './routes/routeMap.css'
 import './onboarding/onboarding.css'
 import { createGus } from './onboarding/gus.js'
+import { createVideoPanel } from './shop/videoPanel.js'
 import { createTutorial } from './onboarding/tutorial.js'
 import { firstRunGoals, runGoals } from './onboarding/goals.js'
 import { createRouteMap } from './routes/routeMap.js'
@@ -171,6 +173,11 @@ function applySetting(key, value) {
 }
 bloxity.onSetting(applySetting)
 bloxity.init()
+// Boxity's platform features, wired at once (the SDK wants registerFeature right after init); the handlers late-bind to what
+// exists once the world is built (`hooks`).
+const hooks = { emote: null, chat: null }
+bloxity.installPlatformFeatures({ walks: true, emote: (id) => hooks.emote?.(id), stopEmote: () => hooks.emote?.(''), chat: (m) => hooks.chat?.(m) })
+bloxity.onAdBreak((on) => audio.setAdMute(on)) // the frame loop stops the game while platform.adBreak
 
 // --- Renderer ---------------------------------------------------------------
 const preset = graphicsPreset(bloxity.settings.graphics_quality)
@@ -220,6 +227,8 @@ createPlayerBody() // before the train: its tick runs first, then the train may 
 // A friend's invite opens the page with ?roomId=: it joins at once, unless the player is still in Old Gus's lesson
 // (the tutorial stays solo): then the Crew panel offers it afterwards.
 function lessonDoneCached() {
+  return true // the lesson no longer gates crews
+  // eslint-disable-next-line no-unreachable
   try {
     const q = new URLSearchParams(location.search)
     const id = (import.meta.env.DEV && q.get('devUser')) || localStorage.getItem(`${SAVE.key}:last`) || ''
@@ -525,6 +534,27 @@ const crewGame = crewNet
   : null
 const crewUi = createCrewUi({ net: crewNet, run, saves, bloxity, pendingRoom })
 crewNet?.connect()
+// Boxity extras that need the crew and the HUD: emotes (to the crew too), chat bubbles over the crew's heads, live events.
+hooks.emote = (id) => {
+  getClip(id).then((clip) => animator?.setEmote(clip))
+  crewNet?.sendEmote(id)
+}
+const getClip = (id) => (id ? bloxity.getEmoteClip(id) : Promise.resolve(null))
+crewNet?.on('emote', (m) => {
+  if (m?.seat !== crewNet.seat) remotes?.playEmote(m.seat, m.id)
+})
+hooks.chat = (m) => {
+  if (!crewNet || m.isLocalPlayer) return // first person: your own head is not on screen
+  const seat = crewNet.st.roster.findIndex((r) => r && r.uid && String(r.uid) === String(m.userId))
+  const group = seat >= 0 ? remotes?.groupOf(seat) : null
+  if (group) bloxity.attachChatBubble(THREE, group, bloxity.chatBubble(m), { height: 2.2, scale: 0.4 })
+}
+let lastEventLines = ''
+bloxity.onEventsChanged(() => {
+  const lines = bloxity.eventLines().join(' · ')
+  if (lines && lines !== lastEventLines) hud.banner('Boxity event', lines, 'good', 4)
+  lastEventLines = lines
+})
 const jumpers = createJumpers({ riders, train, camera, passengers, reveal, director, combat, riding, sfx: anySfx, sfxStep: sfx, particles, hud, quality })
 // Part D: a shotgun pellet throws a bandit on the train back along the shot, like a shove (into the car's frame, as shove.js does).
 combat.setKnock((r, dir) => {
@@ -580,7 +610,10 @@ saves.onReject((op, reason) => {
   if (op?.kind === 'buy') hud.banner('Purchase refused', reason === 'funds' ? 'The saved wallet could not pay for it' : 'The server did not accept it', 'bad', 3)
   else if (op?.kind === 'payout') hud.banner('Payout not saved', reason === 'time' || reason === 'rate' ? 'That run was too quick to count' : 'The server did not accept that run', 'bad', 3)
 })
+const videoPanel = createVideoPanel({ saves, hud, onOpen: () => ledgerBook?.isOpen && ledgerBook.close?.() })
 shop = createShop({
+  onFree: () => videoPanel.open(),
+  freeAvailable: () => videoPanel.available,
   chip: crewGame ? (id) => crewGame.chip(id) : null,
   onMap: () => openMap('store'),
   saves,
@@ -741,6 +774,8 @@ const nearest = { s: 0, distance: 0 }
 let fastForward = 0 // dev: frames pumped by __game.fast() skip drawing
 function frame(stepDt) {
   const realDt = stepDt ?? Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
+  // An ad break (a rewarded video or a platform midroll) covers the game: nothing runs and nothing is heard until it ends.
+  if (bloxity.platform.adBreak) return
   const dt = realDt * timescale.update(realDt) // hit-stop and slow motion scale the game's time
   const elapsed = clock.elapsedTime
   perf.begin()
@@ -778,7 +813,11 @@ function frame(stepDt) {
   if (!crewNet) tutorial.update(dt, realDt) // Old Gus: captions, hints, the scripted first run
   saves.update() // a due save goes out (async: never waits on the network)
   saveMark.update()
+  // Banner ads around whichever of the game's screens is up (Boxity decides where; only a change is reported).
+  bloxity.adScreen(shop.isOpen || videoPanel.isOpen || routeMap?.isOpen || ledgerBook?.isOpen ? 'panel' : run.phase === 'payout' ? 'results' : 'gameplay', { skip: ['top-left'] })
   shop.update(realDt)
+  // Free items for videos: the offer popup only at a calm moment (stopped at a platform, nothing else going on).
+  videoPanel.update(realDt, run.phase === 'running' && run.atStop && !shop.isOpen && !routeMap?.isOpen && !ledgerBook?.isOpen && !combat.fighting && !combat.down && !director.busy && !tutorial.active && !inspection.engaged && recover.mode !== 'lost')
   jumpers.update(dt)
   riders.update(dt)
   combat.update(dt)

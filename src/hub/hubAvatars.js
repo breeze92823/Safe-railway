@@ -1,3 +1,4 @@
+import * as bloxity from '../bloxity.js'
 import { CanvasTexture, Color, CapsuleGeometry, Group, InstancedMesh, Matrix4, MeshStandardMaterial, Quaternion, SkinnedMesh, Sprite, SpriteMaterial, SRGBColorSpace, Vector3 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { buildDefaultCharacter, loadBaseCharacter } from '../avatar/character.js'
@@ -91,7 +92,7 @@ export function createHubAvatars({ scene, maxFull = 14 }) {
     const tag = nameSprite(name, isMe ? '#9fe8a8' : '#f1e2b8')
     tag.position.y = 2.35
     group.add(tag)
-    const e = { key, group, tag, name, root: null, animator: null, built: false, look: null, gen: 0, full: false, x: 0, z: 0, yaw: 0, speed: 0, emote: -1, emoteT: 0, color: PALETTE[hash(name) % PALETTE.length], isMe }
+    const e = { key, group, tag, name, root: null, animator: null, built: false, look: null, gen: 0, full: false, x: 0, z: 0, yaw: 0, speed: 0, emote: '', playing: '', emoteT: 0, color: PALETTE[hash(name) % PALETTE.length], isMe }
     return e
   }
   function setRoot(e, root) {
@@ -180,7 +181,7 @@ export function createHubAvatars({ scene, maxFull = 14 }) {
       d = ((d + Math.PI) % TAU + TAU) % TAU - Math.PI
       e.yaw += d * k
       e.speed = p.speed
-      e.emote = p.emoteT > 0 ? p.emote : -1
+      e.emote = p.emoteT > 0 ? p.emote : ''
       list.push(e)
     }
     for (const [key, e] of ents) {
@@ -218,7 +219,13 @@ export function createHubAvatars({ scene, maxFull = 14 }) {
         e.group.position.set(e.x, 0.0, e.z)
         e.group.rotation.y = e.yaw
         input.speed = e.speed
-        input.act = e.emote >= 0 ? EMOTES[e.emote].act : 0
+        input.act = 0
+        if (e.playing !== e.emote) {
+          e.playing = e.emote
+          const id = e.emote
+          bloxity.getEmoteClip(id).then((clip) => e.emote === id && e.animator?.setEmote(clip)) // Boxity's emote clip (null = stop)
+          if (!id) e.animator?.setEmote(null)
+        }
         e.animator?.update(dt, input)
         e.tag.visible = (e.x - cx) ** 2 + (e.z - cz) ** 2 < 1600
       } else if (far < 40) {

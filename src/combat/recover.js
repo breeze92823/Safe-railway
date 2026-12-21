@@ -1,6 +1,8 @@
 import { Vector3 } from 'three'
 import { CAMERA, FALL, LASSO, STATION } from '../config.js'
 import { vibrate } from '../audio/engineAudio.js'
+import * as bloxity from '../bloxity.js'
+import { hideDeathUi, setDeathUiVisible, showDeathUi } from './deathUi.js'
 import { addYaw, feel, getYaw, kickDip } from '../camera.js'
 import { inputState, setStunned } from '../input.js'
 import { player, resetPlayer, setCarriedPose } from '../player.js'
@@ -245,9 +247,45 @@ export function createRecover({ camera, riding, train, terrain, stations, riders
   }
 
   // --- Lost: fade, respawn at the next station ---
+  // Boxity's death screen: its ads and countdown run while the "Left behind" card shows; the player respawns only when
+  // Boxity says so (the countdown is over), or watches a revive video (no fine). Without Boxity: at once, as before.
+  function openDeath() {
+    st.respawnGo = false
+    st.revived = false
+    const handle = bloxity.deathBegin()
+    if (!handle) {
+      st.respawnGo = true
+      return
+    }
+    bloxity.canRevive().then((canRevive) => {
+      if (st.mode !== 'lost') return
+      showDeathUi({
+        handle,
+        text: 'You fell off the train.',
+        canRevive,
+        onRespawn: () => {
+          if (bloxity.deathRespawn()) {
+            hideDeathUi()
+            st.respawnGo = true
+          }
+        },
+        onRevive: async () => {
+          setDeathUiVisible(false)
+          const ok = await bloxity.watchRevive()
+          if (st.mode !== 'lost') return
+          if (ok) {
+            hideDeathUi()
+            st.revived = true
+            st.respawnGo = true
+          } else setDeathUiVisible(true)
+        },
+      })
+    })
+  }
   function lose() {
     st.mode = 'lost'
     st.t = 0
+    openDeath()
     ui.setFade(true)
     setStunned(true)
     lasso.release(false)
@@ -275,12 +313,16 @@ export function createRecover({ camera, riding, train, terrain, stations, riders
     st.mode = 'none'
     stations.setForceVisible(true)
     lasso.release(false)
-    const fine = run?.leftBehind() ?? 0
-    hud.banner('Left behind', `Respawned at ${sta.name}. The train will be along${fine ? `. Fine: $${fine}` : ''}`, 'bad', 3.4)
+    const fine = st.revived ? 0 : run?.leftBehind() ?? 0
+    hud.banner('Left behind', `${st.revived ? 'Revived' : 'Respawned'} at ${sta.name}. The train will be along${fine ? `. Fine: $${fine}` : ''}`, 'bad', 3.4)
     ui.setFade(false)
   }
 
   function reset() {
+    if (st.mode === 'lost') {
+      bloxity.deathHide() // Boxity's menu Reset Character is instant: close the death screen without a countdown
+      hideDeathUi()
+    }
     stations.setForceVisible(false)
     if (st.mode === 'lost') ui.setFade(false)
     if (st.horse) riders.dismount(st.horse)
@@ -367,7 +409,7 @@ export function createRecover({ camera, riding, train, terrain, stations, riders
         rideTick(dt, speed)
         break
       case 'lost':
-        if (st.t > FALL.lost.fade) toStation()
+        if (st.t > FALL.lost.fade && st.respawnGo) toStation()
         break
     }
     // Mash / drag meter.

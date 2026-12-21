@@ -123,6 +123,28 @@ export function createStations({ scene, train }) {
     st.colliders.length = 0
   }
 
+  const straight = new Map() // look -> { mesh, signs, solids } before bending (never drawn; cloned per placement)
+  function straightStation(look) {
+    let b = straight.get(look)
+    if (b) return b
+    const built = buildStation(towerU, look)
+    const glowAttr = (geo, v) => geo.setAttribute('glow', new BufferAttribute(new Float32Array(geo.attributes.position.count).fill(v), 1))
+    glowAttr(built.geometry, 0)
+    glowAttr(built.glass, 1)
+    b = { mesh: mergeGeometries([built.geometry, built.glass]), signs: built.signs, solids: built.solids }
+    built.geometry.dispose()
+    built.glass.dispose()
+    if (straight.size >= 8) {
+      // ~0.9 MB each: keep the last few looks (a route has fewer stations than this).
+      const [oldLook, old] = straight.entries().next().value
+      old.mesh.dispose()
+      old.signs.dispose()
+      straight.delete(oldLook)
+    }
+    straight.set(look, b)
+    return b
+  }
+
   function place(st, from, keep = false, exact = false) {
     ensureAhead(from + STATION.flatSearch + 100)
     st.s0 = exact ? from : levelSpot(from)
@@ -140,17 +162,12 @@ export function createStations({ scene, train }) {
     st.serial++
     st.active = true
 
-    // Geometry: built once per placement (the bend depends on the curve here).
-    const built = buildStation(towerU, lookFor(st.name))
-    const glowAttr = (geo, v) => geo.setAttribute('glow', new BufferAttribute(new Float32Array(geo.attributes.position.count).fill(v), 1))
-    glowAttr(built.geometry, 0)
-    glowAttr(built.glass, 1)
-    const merged = mergeGeometries([built.geometry, built.glass])
-    built.geometry.dispose()
-    built.glass.dispose()
+    // Geometry: the straight model is built once per look (it is seeded, so every build is identical) and cached; each placement
+    // bends a copy to the curve here. Building it took 15-30 ms on desktop, a visible hitch on phones at every departure.
+    const built = straightStation(lookFor(st.name))
     for (const [key, geo, mat, shadow] of [
-      ['mesh', merged, material, true],
-      ['signs', built.signs, st.signMaterial, false],
+      ['mesh', built.mesh.clone(), material, true],
+      ['signs', built.signs.clone(), st.signMaterial, false],
     ]) {
       bend(geo, st.frames, st.ax, st.az)
       if (st[key]) {
@@ -236,6 +253,8 @@ export function createStations({ scene, train }) {
   }
 
   place(pool[0], TRAIN.startS + STATION.first)
+  // Build the rest of this route's station looks now, during loading (2-4 per route), so no departure builds one mid-run.
+  for (const name of currentRoute().stations) straightStation(lookFor(name))
 
   // Render-space point and station heading at (u, v, y) of station st.
   function toRender(st, u, v, y, out) {

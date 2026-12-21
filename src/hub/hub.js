@@ -1,7 +1,7 @@
 import { ACESFilmicToneMapping, PerspectiveCamera, SRGBColorSpace, Vector3, WebGLRenderer, Scene, PCFSoftShadowMap } from 'three'
 import { COARSE_POINTER, ECONOMY, SAVE } from '../config.js'
 import * as bloxity from '../bloxity.js'
-import { createHubAvatars, EMOTES } from './hubAvatars.js'
+import { createHubAvatars } from './hubAvatars.js'
 import { createHubNet, devUser } from './hubNet.js'
 import { createHubUi } from './hubUi.js'
 import { createHubWorld, routeName } from './hubWorld.js'
@@ -11,6 +11,9 @@ import { createHubWorld, routeName } from './hubWorld.js'
 // hub room (backend src/hub) owns the slots; the game itself stays in index.html (solo or ?crew=<room>).
 
 bloxity.init()
+bloxity.installPlatformFeatures({ emote: (id) => controls.emote(id), stopEmote: () => controls.emote('') }) // ad breaks pause the hub; the lobby is a banner-ad screen
+bloxity.adScreen('lobby')
+bloxity.registerFeature('play_with_friends') // ?instantMultiplayer=true opens a private hub room (hubNet.js)
 try {
   sessionStorage.removeItem('ifr-in-game') // back in the hub: the next visit to index.html comes here first
 } catch {
@@ -48,7 +51,7 @@ const world = createHubWorld({ scene, layout: FALLBACK_LAYOUT, quality, renderer
 const avatars = createHubAvatars({ scene, maxFull: quality === 'low' ? 7 : COARSE_POINTER ? 10 : 16 })
 
 // --- me ---
-const me = { x: FALLBACK_LAYOUT.spawn.x, z: FALLBACK_LAYOUT.spawn.z, yaw: Math.PI, speed: 0, emote: -1, emoteT: 0, name: bloxity.displayName(), avatar: '' }
+const me = { x: FALLBACK_LAYOUT.spawn.x, z: FALLBACK_LAYOUT.spawn.z, yaw: Math.PI, speed: 0, emote: '', emoteT: 0, name: bloxity.displayName(), avatar: '' }
 let camYaw = 0
 let camPitch = 0.42
 const CAM_DIST = 7.5
@@ -77,10 +80,11 @@ bloxity.onAvatarChanged(() => {
 })
 
 const controls = {
-  emote(i) {
-    me.emote = i
-    me.emoteT = 2.2
-    net.emote(i)
+  // A Boxity emote id ('' = stop): the emote picker is Boxity's; the hub only plays it and tells the others.
+  emote(id) {
+    me.emote = id
+    me.emoteT = id ? 60 : 0
+    net.emote(id)
   },
 }
 const ui = createHubUi({ net, controls, getUnlocked: () => progress.unlocked, getSelected: () => progress.selected, onGuideDone: () => void saveGuideDone() })
@@ -138,7 +142,6 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault()
   if (e.repeat) return
   keys.add(e.code)
-  if (e.code >= 'Digit1' && e.code <= 'Digit4') controls.emote(Number(e.code.slice(5)) - 1)
   ui.hideHint()
 })
 addEventListener('keyup', (e) => keys.delete(e.code))
@@ -227,8 +230,8 @@ function walk(dt) {
     const d = Math.hypot(dx, dz)
     if (d < c.r + 0.4) (me.x = c.x + (dx / (d || 1)) * (c.r + 0.4)), (me.z = c.z + (dz / (d || 1)) * (c.r + 0.4))
   }
-  if (me.emoteT > 0 && (me.emoteT -= dt) <= 0) me.emote = -1
-  if (me.speed > 1 && me.emote >= 0) (me.emote = -1), (me.emoteT = 0)
+  if (me.emoteT > 0 && (me.emoteT -= dt) <= 0) me.emote = ''
+  if (me.speed > 1 && me.emote) controls.emote('')
 }
 
 // --- net events ---
@@ -339,6 +342,11 @@ function tuneResolution(nowMs, ms) {
   }
 }
 function frame(nowMs) {
+  if (bloxity.platform.adBreak) {
+    last = nowMs
+    requestAnimationFrame(frame)
+    return
+  }
   const dt = Math.min(0.1, (nowMs - last) / 1000)
   if (!document.hidden) tuneResolution(nowMs, nowMs - last)
   last = nowMs

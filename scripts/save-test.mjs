@@ -64,6 +64,15 @@ const tr2 = apply(n, op({ kind: 'payout', run: r1(7), tutorial: true })); eq(tr2
 let sk = fresh(); apply(sk, op({ kind: 'skip' })); eq(sk.onboarding.done, true, 'skip finishes onboarding'); eq(apply(sk, op({ kind: 'payout', run: r1(7), tutorial: true })).tip, 0, 'a skipper forfeits the tip')
 let pl = fresh(); eq(apply(pl, op({ kind: 'payout', run: r1(7) })).tip, 0, 'a payout without the tutorial flag gets no tip'); eq(pl.onboarding.done, true, 'but any payout ends onboarding')
 let r2t = fresh(); r2t.routes.unlocked.push(2); eq(apply(r2t, op({ kind: 'payout', run: { ...r1(9), route: 2 }, tutorial: true })).tip, 0, 'the tip is Route 1 only')
+// --- Gradual lessons: onboarding.lessons (op `lesson`), apart from the first payout's bits ---
+const ls = fresh(); apply(ls, op({ kind: 'payout', run: r1(7), tutorial: true })); eq(ls.onboarding.lessons, 0, 'the first payout leaves the later lessons')
+eq(apply(ls, op({ kind: 'lesson', bit: 1 })).ok, true, 'a lesson is saved'); eq(ls.onboarding.lessons, 1, 'lesson bit set')
+eq(apply(ls, op({ kind: 'lesson', bit: 1 })).reason, 'same', 'twice = same'); eq(apply(ls, op({ kind: 'lesson', bit: 0 })).reason, 'same', 'zero = same')
+apply(ls, op({ kind: 'payout', run: r1(7) })); eq(ls.onboarding.lessons, 1, 'a payout keeps the lessons')
+eq(migrate({ version: 5, runs: 3, onboarding: { taught: 63, done: true, rewarded: true } }).onboarding.lessons, 255, 'a veteran save has every lesson')
+eq(migrate({ version: 5, runs: 1, onboarding: { taught: 63, done: true, rewarded: true } }).onboarding.lessons, 0, 'one run in: the lessons still come')
+eq(migrate(JSON.parse(JSON.stringify(ls))).onboarding.lessons, 1, 'lessons survive a reload')
+const lg = fresh(); const lgg = fresh(); lgg.onboarding.lessons = 1; apply(lg, op({ kind: 'migrate', guestId: 'g-lesson', guest: lgg })); eq(lg.onboarding.lessons, 1, 'a guest\'s lessons join the account')
 const ga = fresh(); const gg = fresh(); gg.onboarding = { taught: 15, done: true, rewarded: true }; apply(ga, op({ kind: 'migrate', guestId: 'g-9', guest: gg })); eq(ga.onboarding.done, true, 'a guest who finished joins the account as done')
 
 // --- Phase 17a: the Outlaw Ledger, the daily poster, contracts ---

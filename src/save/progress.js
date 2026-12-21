@@ -23,7 +23,8 @@ import { ROUTES, repChange, routeById, tenderShovels, unlocksAfter } from '../ro
 // Schema v3 (Phase 12) adds `onboarding: { taught, done, rewarded }`: `taught` is a bitmask of the
 // lessons seen (ONBOARD.bits; only ever ORed), `done` = the first run is over (or skipped), `rewarded`
 // = Old Gus's tip is paid or forfeited. Ops: `onboard { taught }` (bits only, gives nothing) and `skip`
-// (done, tip forfeited). The tip is paid only inside a `payout` op that carries `tutorial: true`, once,
+// (done, tip forfeited). `lessons` = the later short lessons seen (ONBOARD.lessons, op `lesson { bit }`, only ever ORed,
+// never set by a payout; a pre-lessons save with 2+ runs gets them all). The tip is paid only inside a `payout` op that carries `tutorial: true`, once,
 // while the saved onboarding is not done; no op can ever lower a flag (so nothing "resets" it).
 //
 // Schema v5 (Part D) adds `levels: { [id]: 2..5 }`: an item with `levels` (SHOP.items) is bought at level 1 (owned, as before), then
@@ -49,7 +50,7 @@ export function fresh() {
     train: {},
     levels: {},
     routes: { unlocked: [1], best: {}, selected: 1 },
-    onboarding: { taught: 0, done: false, rewarded: false },
+    onboarding: { taught: 0, done: false, rewarded: false, lessons: 0 },
     ledger: freshLedger(),
     rep: 0,
     runs: 0,
@@ -81,16 +82,20 @@ const MIGRATIONS = {
   // 2 -> 3: onboarding. A save that has finished any run skips the tutorial for good.
   2: (p) => {
     const played = int(p.runs) > 0 || int(p.bestPayout) > 0 || (Array.isArray(p.history) && p.history.length > 0)
-    return { ...p, onboarding: played ? { taught: ONBOARD.mask, done: true, rewarded: true } : { taught: 0, done: false, rewarded: false }, version: 3 }
+    return { ...p, onboarding: played ? { taught: ONBOARD.mask, done: true, rewarded: true, lessons: ONBOARD.lessonsMask } : { taught: 0, done: false, rewarded: false, lessons: 0 }, version: 3 }
   },
   // 3 -> 4: the Outlaw Ledger and the day's contracts (Phase 17a). Past arrests were never recorded by kind: the book starts empty.
   3: (p) => ({ ...p, ledger: freshLedger(), version: 4 }),
   // 4 -> 5: upgrade levels (Part D). Everything owned is level 1.
   4: (p) => ({ ...p, levels: {}, version: 5 }),
 }
-function cleanOnboarding(o) {
+// lessons: the later short lessons seen (ONBOARD.lessons). A save from before they existed has none recorded: a player with
+// 2+ runs is past them (all marked), anyone newer still gets them.
+function cleanOnboarding(o, runs = 0) {
   const done = o?.done === true
-  return { taught: int(o?.taught, 0, ONBOARD.mask) & ONBOARD.mask, done, rewarded: done || o?.rewarded === true }
+  const L = ONBOARD.lessonsMask
+  const lessons = typeof o?.lessons === 'number' ? int(o.lessons, 0, L) & L : runs >= 2 ? L : 0
+  return { taught: int(o?.taught, 0, ONBOARD.mask) & ONBOARD.mask, done, rewarded: done || o?.rewarded === true, lessons }
 }
 export function migrate(raw) {
   let p = raw && typeof raw === 'object' ? { ...raw } : {}
@@ -123,7 +128,7 @@ export function migrate(raw) {
       if (it?.levels && n >= 2 && owns(out, id)) out.levels[id] = n
     }
   }
-  out.onboarding = cleanOnboarding(p.onboarding)
+  out.onboarding = cleanOnboarding(p.onboarding, int(p.runs))
   out.rep = int(p.rep ?? 0, -1e6, 1e6)
   out.runs = int(p.runs)
   out.bestPayout = int(p.bestPayout)
@@ -251,6 +256,14 @@ export function apply(p, op, { cap = null, budget = null, who = 'me', now = Date
     p.onboarding.taught |= bits
     return done({ ok: true, delta: 0 })
   }
+  // A later lesson (ONBOARD.lessons) was played or skipped: bits only ever added, nothing given.
+  if (op.kind === 'lesson') {
+    const L = ONBOARD.lessonsMask
+    const bits = int(op.bit, 0, L) & L
+    if (!bits || (p.onboarding.lessons | bits) === p.onboarding.lessons) return { ok: true, reason: 'same', delta: 0 }
+    p.onboarding.lessons |= bits
+    return done({ ok: true, delta: 0 })
+  }
   if (op.kind === 'skip') {
     if (p.onboarding.done) return { ok: true, reason: 'same', delta: 0 }
     p.onboarding.done = true
@@ -344,7 +357,8 @@ export function apply(p, op, { cap = null, budget = null, who = 'me', now = Date
     if (!p.runs || p.history.length === 0) p.rep = p.rep || g.rep
     // The guest's lessons carry over; a finished (or skipped) guest tutorial counts for the account.
     p.onboarding.taught |= g.onboarding.taught
-    if (g.onboarding.done) p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true }
+    p.onboarding.lessons |= g.onboarding.lessons
+    if (g.onboarding.done) p.onboarding = { taught: ONBOARD.mask, done: true, rewarded: true, lessons: p.onboarding.lessons }
     // The guest's Ledger entries (at most GUEST_LEDGER_MAX kinds, never enough for a page: a guest save cannot be checked).
     let room = GUEST_LEDGER_MAX
     for (let b = 0; b < 15 && room > 0; b++) {

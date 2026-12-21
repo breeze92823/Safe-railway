@@ -261,7 +261,7 @@ function paintIcon(c, kind, color) {
 }
 
 // chip (crew run, Phase 13d): (itemId) => Promise<{ ok }>: a train upgrade is paid in part by whoever taps it.
-export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null, chip = null }) {
+export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null, chip = null, onFree = null, freeAvailable = () => false }) {
   const root = el('div', 'shop hidden', document.body)
   root.setAttribute('role', 'dialog')
   root.setAttribute('aria-label', 'Depot store')
@@ -276,6 +276,12 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
   if (mapB) {
     mapB.type = 'button'
     mapB.addEventListener('click', () => onMap())
+  }
+  const freeB = onFree ? el('button', 'shop-close shop-map', head, 'FREE') : null // items for videos (Boxity plays them)
+  if (freeB) {
+    freeB.type = 'button'
+    freeB.hidden = true
+    freeB.addEventListener('click', () => onFree())
   }
   const close = el('button', 'shop-close', head, '\u00d7')
   close.type = 'button'
@@ -414,6 +420,7 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
   }
 
   function refresh() {
+    if (freeB) freeB.hidden = !freeAvailable()
     const p = saves.progress
     if (p.wallet !== st.wallet) {
       st.wallet = p.wallet

@@ -1158,3 +1158,30 @@ body.engaged .hud .echo {
     opacity: 0;
   }
 }
+
+/* Phones and tablets: no live backdrop blur. A blur over the WebGL canvas is redrawn every frame for every button and slider (the
+   cab panel alone has eight), a steady GPU cost on mobile. The panels are already mostly opaque, so a slightly denser fill reads the
+   same. Desktop keeps the blur. */
+body.touch-ui .hub-back,
+body.touch-ui .hud-btn,
+body.touch-ui .slider,
+body.touch-ui .hud .rail-toggle,
+body.touch-ui .touch-btn {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body.touch-ui .hud-btn:not(.on):not(:active),
+body.touch-ui .slider {
+  background-color: rgba(58, 34, 20, 0.7);
+}
+body.touch-ui .cab-grid .shovel:not(.on):not(:active) {
+  background:
+    conic-gradient(rgba(255, 207, 90, 0.85) calc(var(--f) * 360deg), transparent 0),
+    rgba(58, 34, 20, 0.7);
+}
+body.touch-ui .hud .rail-toggle {
+  background: rgba(34, 22, 14, 0.65);
+}
+body.touch-ui .touch-btn:not(:active):not(.on) {
+  background: rgba(11, 42, 85, 0.55);
+}

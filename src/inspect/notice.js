@@ -37,6 +37,7 @@ export function createNotice({ scene, stations }) {
     b.mesh.updateMatrixWorld()
   }
   function paint(b) {
+    b.due = 0
     paintNotice(b.canvas, b.st.name, lineStops(b.st))
     b.tex.needsUpdate = true
   }
@@ -45,7 +46,7 @@ export function createNotice({ scene, stations }) {
     b.st = st
     b.serial = st.serial
     position(b)
-    paint(b)
+    b.due = 2 // painted next frame (update), not in the frame the station is placed far ahead
     fontReady.then(() => b.serial === st.serial && paint(b))
   }
   stations.onPlace(place)
@@ -55,6 +56,7 @@ export function createNotice({ scene, stations }) {
     update() {
       for (const b of boards) {
         const vis = !!b.st && !!b.st.mesh?.visible && b.serial === b.st.serial
+        if (b.due && (vis || --b.due === 0)) paint(b) // never shown unpainted
         if (b.mesh.visible !== vis) b.mesh.visible = vis
       }
     },

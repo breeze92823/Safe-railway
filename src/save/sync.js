@@ -282,6 +282,16 @@ export function createSaves({ endpoint, auth = () => '' }) {
   return {
     setIdentity,
     refresh,
+    // A direct call to the save server for what is not an op (rewarded videos: the server checks Boxity's token itself).
+    // null when signed out, offline or refused; the caller refreshes the save afterwards.
+    async request(path, body) {
+      if (st.who.kind !== 'user' || !endpoint()) return null
+      try {
+        return await call(path, body)
+      } catch {
+        return null
+      }
+    },
     // Do something to the progress. Returns { ok, reason, delta } at once (optimistic).
     act(op) {
       op = { id: opId(), ...op }

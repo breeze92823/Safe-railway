@@ -19,7 +19,7 @@ export function createHubNet() {
 
   const player = (i) => {
     let p = st.players.get(i)
-    if (!p) st.players.set(i, (p = { i, name: '', avatar: '', x: 0, z: 0, yaw: 0, speed: 0, flags: 1, tx: 0, tz: 0, tyaw: 0, seen: false, emote: -1, emoteT: 0 }))
+    if (!p) st.players.set(i, (p = { i, name: '', avatar: '', x: 0, z: 0, yaw: 0, speed: 0, flags: 1, tx: 0, tz: 0, tyaw: 0, seen: false, emote: '', emoteT: 0 }))
     return p
   }
 
@@ -46,8 +46,27 @@ export function createHubNet() {
       }
       st.http = target.replace(/^ws/, 'http')
       st.auth = a
-      const client = new Client(target)
-      room = await client.joinOrCreate('hub', { ...a, name: bloxity.displayName() })
+      const opts = { ...a, name: bloxity.displayName() }
+      // CrazyGames "Play with friends" opens ?instantMultiplayer=true: a fresh private room only invited friends can join.
+      const instant = q.get('instantMultiplayer') === 'true'
+      // A friend's invite or the game page's Join button: ?roomId=. The matchmaker's directory says which pod holds it.
+      const launch = instant ? '' : bloxity.launchRoomId()
+      if (launch) {
+        try {
+          const loc = await bloxity.locateRoom(launch)
+          if (loc) {
+            room = await new Client(loc.endpoint).joinById(loc.roomId, opts)
+            st.relay = loc.relayRoomId || st.relay
+          }
+        } catch {
+          room = null // gone, full or not a hub room: normal matchmaking
+        }
+      }
+      if (!room) {
+        const client = new Client(target)
+        room = instant ? await client.create('hub', { ...opts, private: true }) : await client.joinOrCreate('hub', opts)
+      }
+      bloxity.updateRoom(st.relay ? `${st.relay}~${room.roomId}` : room.roomId) // friends' invites land in this room
       room.onMessage('welcome', (m) => {
         st.idx = m.idx
         st.layout = m.layout
@@ -77,7 +96,7 @@ export function createHubNet() {
       room.onMessage('p', onPositions)
       room.onMessage('em', ([i, e]) => {
         const p = st.players.get(i)
-        if (p) (p.emote = e), (p.emoteT = 2.2)
+        if (p) (p.emote = e || ''), (p.emoteT = e ? 60 : 0)
         emit('emote', { i, e })
       })
       room.onMessage('no', (m) => emit('no', m))
@@ -126,7 +145,7 @@ export function createHubNet() {
     choose: (slot, size, route) => send('choose', { slot, size, route }),
     cancel: () => send('cancel'),
     start: (slot) => send('start', { slot }),
-    emote: (e) => send('emote', { e }),
+    emote: (id) => send('emote', { id: id || '' }),
     leave: () => room?.leave(),
   }
 }

@@ -1,6 +1,5 @@
 import './hub.css'
 import { ECONOMY } from '../config.js'
-import { EMOTES } from './hubAvatars.js'
 import { routeName, SIZE_NAME } from './hubWorld.js'
 
 // The hub's DOM: the crew-size picker (slot leader), my crew chip (countdown, START NOW, LEAVE), emote
@@ -28,7 +27,7 @@ export function createHubUi({ net, controls, getUnlocked, getSelected, onGuideDo
   document.body.appendChild(root)
   const title = el('div', 'hub-title', 'JUNCTION TOWN<small></small>')
   const toast = el('div', 'hub-toast')
-  const hint = el('div', 'hub-hint', matchMedia('(pointer: coarse)').matches ? '' : 'Click to steer the camera · Esc to release · WASD to walk · step on a platform to start a crew · 1-4 emotes')
+  const hint = el('div', 'hub-hint', matchMedia('(pointer: coarse)').matches ? '' : 'Click to steer the camera · Esc to release · WASD to walk · step on a platform to start a crew')
   root.append(title, toast, hint)
 
   // --- how-to guide: shown until dismissed, "?" button reopens it ---
@@ -107,10 +106,10 @@ export function createHubUi({ net, controls, getUnlocked, getSelected, onGuideDo
     for (let n = 1; n <= 3; n++) {
       const b = el('button', '', `${sizeInfo[n][0]}<small>${sizeInfo[n][1]}</small>`)
       b.dataset.size = n
-      b.disabled = n > 1 && (net.st.guest || net.st.lesson)
+      b.disabled = false // anyone may lead a crew: no lesson or sign-in gate
       sizesEl.appendChild(b)
     }
-    subEl.textContent = net.st.lesson ? "Crews open after Old Gus's lesson: solo for now." : net.st.guest ? 'Sign in to run a crew with friends.' : 'Pick a route and how many players. Friends can then step onto your slot.'
+    subEl.textContent = net.st.guest ? 'Playing as a guest: crew runs are not saved to an account.' : 'Pick a route and how many players. Friends can then step onto your slot.'
   }
 
   // --- my crew chip ---
@@ -123,20 +122,6 @@ export function createHubUi({ net, controls, getUnlocked, getSelected, onGuideDo
   let crewSlot = -1
   startBtn.onclick = () => crewSlot >= 0 && net.start(crewSlot)
   leaveBtn.onclick = () => net.cancel()
-
-  // --- emotes ---
-  const emote = el('div', 'hub-emote')
-  const fab = el('button', 'fab', '😀')
-  const tray = el('div', 'tray')
-  EMOTES.forEach((e, i) => {
-    const b = el('button', '', e.icon)
-    b.title = `${e.label} (${i + 1})`
-    b.onclick = () => (controls.emote(i), emote.classList.remove('open'))
-    tray.appendChild(b)
-  })
-  emote.append(tray, fab)
-  fab.onclick = () => emote.classList.toggle('open')
-  root.appendChild(emote)
 
   // --- stick (touch) ---
   const stick = el('div', 'hub-stick', '<i></i>')

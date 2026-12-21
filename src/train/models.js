@@ -14,6 +14,7 @@ import {
   Vector3,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { shadowProxy } from '../shadowProxy.js'
 import { TRAIN, TRACK } from '../config.js'
 import { mulberry32, toTexture } from '../textures.js'
 import { Deck } from './deck.js'
@@ -107,6 +108,7 @@ class Builder {
       group.add(mesh)
       for (const g of list) g.dispose()
     }
+    shadowProxy(group) // one shadow draw per car, not one per material
     return group
   }
 }

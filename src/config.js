@@ -1014,6 +1014,10 @@ export const ONBOARD = {
   tip: 100, // $ (Wins/money only): paid once, with the first run's payout
   bits: { coal: 1, throttle: 2, brake: 4, stop: 8, arrest: 16, lasso: 32 }, // lessons seen (saved as a bitmask)
   mask: 63,
+  // The later lessons (gradual difficulty): each a short tutorial the first time its mechanic comes up, saved in
+  // `onboarding.lessons` (op `lesson`). The first payout does NOT mark these. The backend mirrors `lessonsMask`.
+  lessons: { inspect: 1, bandits: 2, supplies: 4 }, // run 2: supplies; run 3: inspect, then bandits
+  lessonsMask: 255,
 }
 
 // The scripted first run (onboarding/tutorial.js). Route 1's own numbers (ECONOMY.routes[0]) are not
@@ -1022,9 +1026,16 @@ export const ONBOARD = {
 export const TUTORIAL = {
   spacing: 800, // m of the second leg (Route 1 proper: 1100); the first leg is STATION.first (650)
   start: { pressure: 0.38, fire: 0.06, heat: 0.15 }, // the needle starts low and stays low until the player shovels: the gauge glows, Gus says so at once
-  waiting: 6, // honest passengers at Dry Creek (they board without papers); with the outlaw that is 6 aboard
-  attack: { after: 230, riders: 3, give: 40 }, // m after leaving Dry Creek the 3 riders come; s of attack before Gus lends a hand
-  damage: 0.4, // rider damage scale while the tutorial is active (1 = normal)
+  waiting: 6, // honest passengers at the first stop (they board by themselves, no papers; the first lesson has no outlaw)
+  attack: { after: 230, riders: 3, give: 40 }, // (unused since stage 1: kept for the bandit lesson, stage 4) m after the stop the riders come; s before Gus helps
+  damage: 0.4, // (stage 4) rider damage scale during the bandit lesson
+  // Stage 4, the bandit lesson (onboarding/tutorial.js program 'bandits'): one easy attack of `riders`, `after` m of running once
+  // armed (right after the inspection lesson, or from the depot of the next run); Gus drops a rider after `give` s, or sooner
+  // after three misses; shots hit at `damage` (above).
+  bandits: { riders: 2, after: 160, give: 30, length: 75 },
+  // Stage 2, the supplies lesson (program 'supplies', run 2): the tender starts part-empty so water and coal are both needed;
+  // the whole run stays easy (no outlaws, no bandits, the tutorial's top speed); every stop has `waiting` honest passengers.
+  supplies: { tank: 0.45, coal: 7, waiting: 4 },
   caption: { char: 0.05, min: 2.6, gap: 0.3, linger: 1.2, maxQueue: 4 }, // s per character, shortest line, gap between lines, how long a caption stays after it is read (captions only: Gus has no voice)
   nag: { first: 14, again: 28, max: 2 }, // s a hint waits before a reminder; s between; most reminders
   // Pace of the engine lessons (tutorial.js): a top speed while learning to drive (Route 1 runs at up to ~17 m/s), a

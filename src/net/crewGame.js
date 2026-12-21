@@ -68,8 +68,10 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
     const mine = m.paid?.[net.seat]
     const from = saves.progress.wallet
     const before = structuredClone(saves.progress)
-    run.crewPayout(m.result, { from, to: mine?.ok && Number.isFinite(mine.wallet) ? mine.wallet : from })
-    const ok = await saves.refresh()
+    const guest = mine?.reason === 'guest' // no account to pay into: book the run in this browser's own save
+    if (guest) saves.act({ kind: 'payout', run: m.result, player: net.seat })
+    run.crewPayout(m.result, { from, to: guest ? saves.progress.wallet : mine?.ok && Number.isFinite(mine.wallet) ? mine.wallet : from })
+    const ok = guest ? true : await saves.refresh()
     if (ok) run.setNews(ledgerNews(before, saves.progress)) // the room paid the Ledger and contracts; the refreshed save says what moved
     if (ok && mine?.unlocked?.length) announce(mine.unlocked[0])
   })
@@ -176,9 +178,9 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
   function sendProfile() {
     let avatar = ''
     try {
-      const look = bloxity.authState.user ? { equipped: bloxity.getEquippedAvatar(), proportions: bloxity.getProportions(), skin: bloxity.getSkinTextureUrl() } : null
+      const look = bloxity.authState.user ? { equipped: bloxity.getEquippedAvatar(), proportions: bloxity.getProportions(), skin: bloxity.getSkinTextureUrl(), outfitKey: bloxity.getOutfitKey() } : null
       avatar = look ? JSON.stringify(look) : ''
-      if (avatar.length > 2900) avatar = JSON.stringify({ equipped: look.equipped })
+      if (avatar.length > 2900) avatar = JSON.stringify({ equipped: look.equipped, outfitKey: look.outfitKey })
       if (avatar.length > 2900) avatar = ''
     } catch {
       avatar = ''
@@ -187,6 +189,7 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
     net.sendProfile({ avatar, gun: eq.gun, coat: eq.coat })
   }
   bloxity.onAvatarChanged(() => net.connected && sendProfile())
+  bloxity.onProportionsChanged(() => net.connected && sendProfile())
 
   // This player's pose (car space on the train, world space off it).
   function ownPose() {

@@ -299,6 +299,10 @@ function buildParts(body) {
   root.traverse((m) => {
     m.castShadow = false
   })
+  parts.meshes = []
+  root.traverse((m) => m.isMesh && parts.meshes.push(m))
+  parts.halo = halo
+  parts.floorGlow = floorGlow
   return parts
 }
 
@@ -582,6 +586,7 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
   const doorLocal = v3(0, F + K.door.y + 0.02, BH + 0.08)
   const lodV = new Vector3()
   const LOD = K.interiorLod
+  let warmFrames = 3
   let fxTimer = { safety: 0, whistle: 0, injector: 0, sparks: 0, burst: 0, leaks: 0 }
   let time = 0
   let night = 0
@@ -698,7 +703,8 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
     update(dt) {
       time += dt
       // Drawn pose of the body (train.update has set it this frame).
-      engine.root.updateMatrixWorld(true)
+      // riding.update has already refreshed every car's matrices this frame: only make sure the body's own is current.
+      body.updateWorldMatrix(true, false)
       bodyWorld.copy(body.matrixWorld)
       const zoneShown = sim.burst ? 'burst' : sim.zone
 
@@ -709,6 +715,13 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
       const camD2 = worldOf(0, F + 1.2, K.z, lodV).distanceToSquared(camera.position)
       const lodR = parts.root.visible ? LOD.hide : LOD.show
       parts.root.visible = inCab || camD2 < lodR * lodR
+      // Warm-up: the first frames draw the whole interior (every part, culling off) wherever the camera is, so its shaders compile
+      // and its textures upload during loading, not as a hitch the moment the player first walks up to the cab or opens the door.
+      if (warmFrames > 0) {
+        warmFrames--
+        parts.root.visible = true
+        for (const m of parts.meshes) m.frustumCulled = warmFrames === 0
+      }
 
       // --- Held keys and mouse drags on the levers ---
       if (inCab) {
@@ -784,6 +797,9 @@ export function createCab({ train, camera, particles, hud, sfx, platforms, ridin
       parts.glowMat.opacity = Math.min(1, heat * (0.12 + open * 0.75) * flicker * (1 + night * 0.4))
       parts.floorMat.opacity = Math.min(1, heat * (0.06 + open * 0.6) * flicker * (1 + night * 0.5))
       parts.doorMat.emissiveIntensity = heat * flicker * (1 - open) * (0.55 + night * 0.6) // the perforations glow when shut
+      // The glow quads sit right in front of the driver's eye (big overdraw on mobile): skip them while they add nothing.
+      parts.halo.visible = warmFrames > 0 || parts.glowMat.opacity > 0.004
+      parts.floorGlow.visible = warmFrames > 0 || parts.floorMat.opacity > 0.004
 
       // --- Effects (pooled particles) ---
       const p = sim.pressure

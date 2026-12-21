@@ -33,6 +33,8 @@ const KEYS = {
   reload: ['Q', 'the reload button'],
   hammer: ['Click', 'Tap'],
   posters: ['G', 'Posters'],
+  pull: ['E at the chain', 'PULL CHAIN'],
+  buyCoal: ['I (or BUY COAL)', 'BUY COAL'],
 }
 
 export function createGus({ root = document.querySelector('.hud') ?? document.body } = {}) {

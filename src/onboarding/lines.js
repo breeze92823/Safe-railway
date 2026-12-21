@@ -4,6 +4,8 @@
 //   of the same line; keep = still shown on a phone (gus.setQuiet: there only corrections and keep lines show);
 //   fix = a correction (the player did something wrong): red, urgent, cuts a normal line short.
 //
+// The first tutorial is a strict step list of driving lessons (tutorial.js); the inspection (stage 3) and bandit (stage 4)
+// lessons use the s_poster ... s_end1 and fixWrongArrest ... fixCover lines.
 // The tutorial is a strict step list (tutorial.js). Each step has a `s_<step>` line said when it starts (and
 // again when the player is stuck); `fix*` lines correct a mistake and say how to put it right.
 
@@ -22,20 +24,39 @@ export const LINES = {
   s_cruise: { cool: 12, v: ["We're rolling! Keep an eye on the needle. Low? Door, shovel, door. Red? Ease the throttle: {throttleDown}."] },
   s_thrClose: { cool: 8, v: ['Station ahead! First close the throttle: {throttleDown}, all the way to 0.'] },
   s_brakeIn: { cool: 10, v: ['Now brake: {brakeOn}. Watch the bar, start when it says BRAKE, stop between the striped posts.'] },
+  // --- Stage 2: the supplies lesson ---
+  s_sIntro: { keep: true, once: true, v: ["Look at the tender, Engineer: half empty. Out on the line you fill her up at the stations. Water's free, coal costs."] },
+  s_sOff: { cool: 10, v: ['Good stop. Climb down: {board}. The water tower is right by the tender.'] },
+  s_sWater: { cool: 14, v: ['Walk up to the chain hanging from the tower and pull it: hold {pull}. Let go when the tank is full.'] },
+  s_sCoal: { cool: 14, v: ['Now coal. Buy it here, it comes out of the cash box: {buyCoal}.'] },
+  s_sEnd: { keep: true, once: true, v: ["That's how you keep her fed. Now take her to the end of the line."] },
+  sSkipped: { keep: true, once: true, v: ['Right. Water at the tower, coal from the cash box, whenever she runs low.'] },
+  // --- Stage 3: the inspection lesson ---
+  s_iIntro: { keep: true, once: true, v: ["New today, Engineer: the sheriff wants a hand. At the next stop we check the passengers. One of 'em is a wanted man."] },
+  s_iDrive: { cool: 20, v: ['Drive to the station like before, and stop between the posts.'] },
+  iDone: { keep: true, once: true, v: ['Fine work! From now on every stop can hide an outlaw, so read the posters. And keep your eyes open on the line: bandits ride out here.'] },
+  lessonSkipped: { keep: true, once: true, v: ["You know how it's done, then. Read the posters at every stop."] },
+  // --- Stage 4: the bandit lesson ---
+  s_bIntro: { keep: true, once: true, v: ["One more thing, Engineer: bandits ride this stretch. When they come, step out and I'll toss you the lasso."] },
+  bDone: { keep: true, once: true, v: ["That's how it's done! Bandits can come on any leg from here on. Keep the lasso and the revolver handy."] },
+  bSkipped: { keep: true, once: true, v: ['Suit yourself. Lasso is 2, revolver is 1, if they come.'] },
   s_stepOff: { cool: 10, v: ['Nice stop! Climb down to the platform: {board}.'] },
   s_poster: { cool: 12, v: ['Find the Wanted board on the platform and read it: {read}. Remember his face.'] },
   s_posterOpen: { keep: true, once: true, v: ['One poster today. See that big scar? That is our man. Close it when you have a good look.'] },
   s_table: { cool: 12, v: ['Now walk up to the table by the train. The passengers come to you one by one.'] },
   s_arrest: { cool: 12, v: ['Look at each face. Honest folk: {boardP}. The scarred man: {arrest}, then press it again to confirm.'] },
   s_backCab: { cool: 12, v: ['Everyone is sorted. Back to the engine, climb into the cab: {board}.'] },
+  s_board: { cool: 14, v: ['Nice stop! Stay at the controls. The passengers climb aboard by themselves, and every one pays a fare.'] },
+  boardDone: { keep: true, once: true, v: ['All aboard! Each fare went into the cash box. Now take her out again.'] },
+  fixLeaveEarly: { fix: true, cool: 6, v: ["Hold her still! Folks are still climbing aboard. Brake on: {brakeOn}."] },
   s_goAgain: { cool: 10, v: ['Same as before: brake off ({brakeOff}), then throttle ({throttleUp}).'] },
   s_watch: { cool: 20, v: ['Keep her in the green, Engineer. Bandits ride this stretch, keep your eyes open.'] },
-  s_outCab: { keep: true, prio: 1, cool: 8, v: ["Riders! Three of 'em! Step out of the cab: {board}. You can't fight from the controls."] },
+  s_outCab: { keep: true, prio: 1, cool: 8, v: ["Riders! Here they come! Step out of the cab: {board}. You can't fight from the controls."] },
   s_lassoPick: { prio: 1, cool: 8, v: ['Here, catch! Take the lasso: {lasso}.'] },
   s_swing: { cool: 8, v: ['Now {swing} to swing the loop over your head. Hold it until the loop is big.'] },
   s_throw: { cool: 8, v: ['Point at a rider, he gets a red outline. Then let go to throw!'] },
   s_rest: { cool: 14, v: ['Get the rest! Rope them, or take the revolver: {gun}. {aim} to aim, {fire} to shoot, {reload} reloads. A headshot counts double.'] },
-  s_end1: { cool: 12, v: ['Bandits beaten! Back to the cab: {board}.'] },
+  s_end1: { cool: 12, v: ["That's the last of 'em! Back to the cab: {board}."] },
   s_cruise2: { cool: 20, v: ['Last stretch. Keep her in the green and watch for the end of the line.'] },
 
   // --- Good news ---

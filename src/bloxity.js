@@ -401,3 +401,276 @@ export function requestFullscreen(on) {
     // Ignore.
   }
 }
+
+// --- Platform features (docs.bloxity.io): ad breaks, screen ads, emotes, walks, chat bubbles, death screen, revive, events ---
+// Everything below is a no-op without the SDK (dev mode, blocked CDN, standalone), so one code path works everywhere.
+export const platform = { adBreak: false, events: [] }
+const adListeners = new Set()
+const eventListeners = new Set()
+let featuresInstalled = false
+
+// fn(on) when an ad break (a rewarded video or a platform midroll) starts / ends: pause the game and mute the sound between.
+export function onAdBreak(fn) {
+  adListeners.add(fn)
+  return () => adListeners.delete(fn)
+}
+export function onEventsChanged(fn) {
+  eventListeners.add(fn)
+  fn(platform.events)
+  return () => eventListeners.delete(fn)
+}
+
+// Call once, right after init(). `handlers`: { emote(id), stopEmote(), chat(message), earned(badge) }.
+export function installPlatformFeatures(handlers = {}) {
+  const SDK = sdk()
+  if (!SDK || featuresInstalled) return
+  featuresInstalled = true
+  const safe = (fn) => {
+    try {
+      fn()
+    } catch (err) {
+      console.warn('[bloxity] feature failed', err)
+    }
+  }
+  safe(() => {
+    SDK.ads?.onBreakStart?.(() => {
+      platform.adBreak = true
+      emit(adListeners, true)
+    })
+    SDK.ads?.onBreakEnd?.(() => {
+      platform.adBreak = false
+      emit(adListeners, false)
+    })
+    // The screens this game has; each one is reported with adScreen() as it opens (gameplay banners are off until Boxity turns them on).
+    SDK.ads?.declareScreens?.({ lobby: {}, results: {}, panel: {}, gameplay: {} })
+  })
+  safe(() => {
+    if (handlers.emote) SDK.game?.registerFeature?.('emotes') // only what this page can play
+    if (handlers.walks) SDK.game?.registerFeature?.('walks')
+  })
+  safe(() =>
+    unsubscribers.push(
+      SDK.player.onEvent((event, data) => {
+        if (event === 'play_emote') handlers.emote?.(String(data ?? ''))
+        else if (event === 'stop_emote') handlers.stopEmote?.()
+      }),
+    ),
+  )
+  safe(() => {
+    const off = SDK.chat?.onMessage?.((m) => handlers.chat?.(m))
+    if (typeof off === 'function') unsubscribers.push(off)
+  })
+  safe(() => {
+    const off = SDK.badges?.onEarned?.((b) => handlers.earned?.(b))
+    if (typeof off === 'function') unsubscribers.push(off)
+  })
+  safe(() => {
+    const off = SDK.events?.onChange?.((list) => {
+      platform.events = Array.isArray(list) ? list : []
+      emit(eventListeners, platform.events)
+    })
+    if (typeof off === 'function') unsubscribers.push(off)
+  })
+}
+
+// The effect lines Boxity promised for the live events ("2x Cash"), for the HUD.
+export const eventLines = () => platform.events.flatMap((e) => (Array.isArray(e.effects) ? e.effects : [])).filter((l) => typeof l === 'string')
+
+// Banner ads around the game's own screens: 'menu' | 'lobby' | 'results' | 'panel' | 'gameplay'. Only reports a change.
+let adScreenType = ''
+export function adScreen(type, options) {
+  if (type === adScreenType) return
+  adScreenType = type
+  try {
+    sdk()?.ads?.screen?.(type, options)
+  } catch {
+    // Ignore.
+  }
+}
+
+// --- Chat bubbles ---
+export const chatBubble = (message) => {
+  try {
+    return sdk()?.chat?.bubbleText?.(message) ?? String(message?.text ?? '').slice(0, 60)
+  } catch {
+    return String(message?.text ?? '').slice(0, 60)
+  }
+}
+export function attachChatBubble(THREE, target, text, options) {
+  try {
+    return sdk()?.chat?.attachBubble?.(THREE, target, text, options) ?? null
+  } catch {
+    return null
+  }
+}
+
+// --- Emotes and walks (clips: { len, loop, tracks: { bone: [[t, xDeg, yDeg, zDeg], ...] } }) ---
+const emoteCache = new Map()
+let emoteCatalog = null
+export async function getEmoteClip(id) {
+  if (!id) return null
+  if (emoteCache.has(id)) return emoteCache.get(id)
+  try {
+    if (!emoteCatalog) {
+      const api = sdk()?.environment?.()?.apiUrl || 'https://api.bloxity.io'
+      emoteCatalog = fetch(`${api}/v1/avatar/emotes`)
+        .then((r) => (r.ok ? r.json() : { emotes: [] }))
+        .then((j) => new Map((j.emotes ?? []).map((e) => [e.id, e.clip])))
+        .catch(() => new Map())
+    }
+    const clip = (await emoteCatalog).get(id) ?? null
+    if (clip) emoteCache.set(id, clip)
+    return clip
+  } catch {
+    return null
+  }
+}
+const walkCache = new Map()
+// The clip of a walk id ('-1' / unknown = null: the game's own walk).
+export async function getWalkClip(walkId) {
+  if (!walkId || walkId === '-1' || walkId === 'undefined') return null
+  if (walkCache.has(walkId)) return walkCache.get(walkId)
+  try {
+    const w = await sdk()?.avatar?.getWalkById?.(walkId)
+    const clip = w?.clip ?? null
+    walkCache.set(walkId, clip)
+    return clip
+  } catch {
+    return null
+  }
+}
+
+// --- Death screen and revive videos ---
+// begin(): Boxity's ads + countdown while the player is down. Returns a handle; without Boxity { instant: true } (respawn at once).
+let death = null
+let revivesUsed = 0
+export function deathBegin() {
+  const SDK = sdk()
+  if (!SDK?.deathScreen?.show) return null
+  try {
+    death = SDK.deathScreen.show()
+    return death
+  } catch {
+    death = null
+    return null
+  }
+}
+// true when the player may respawn now (the countdown is over); also closes the death screen.
+export function deathRespawn() {
+  try {
+    if (!death) return true
+    const ok = death.respawn()
+    if (ok) {
+      death = null
+      revivesUsed = 0 // a normal respawn ends the run's revives
+    }
+    return ok
+  } catch {
+    death = null
+    return true
+  }
+}
+export function deathHide() {
+  try {
+    if (death) sdk()?.deathScreen?.hide?.()
+  } catch {
+    // Ignore.
+  }
+  death = null
+}
+// Whether the death UI should offer the Revive video button.
+export async function canRevive() {
+  const SDK = sdk()
+  try {
+    if (!SDK?.videoRewards?.watchRevive || !SDK.ads?.isAvailable?.()) return false
+    const cfg = await SDK.videoRewards.getConfig?.()
+    if (cfg && cfg.revive && cfg.revive.enabled === false) return false
+    return revivesUsed < (cfg?.revive?.perRun ?? 1)
+  } catch {
+    return false
+  }
+}
+// Plays the revive video: resolves true only when it completed (then the death screen is closed).
+export async function watchRevive() {
+  try {
+    const r = await sdk().videoRewards.watchRevive()
+    if (r?.status !== 'completed') return false
+    revivesUsed++
+    sdk()?.deathScreen?.hide?.()
+    death = null
+    return true
+  } catch {
+    return false
+  }
+}
+
+// --- Rewarded videos: items for videos, a cash-bonus video and the popup offer (all play through Boxity, which checks them) ---
+export function adsAvailable() {
+  try {
+    return !!sdk()?.ads?.isAvailable?.()
+  } catch {
+    return false
+  }
+}
+// { declared, enabled, revive, items: [{ id, name, description, videos, kind, best, enabled }], popup: { enabled, showSec } } or null.
+export async function videoConfig() {
+  try {
+    return (await sdk()?.videoRewards?.getConfig?.()) ?? null
+  } catch {
+    return null
+  }
+}
+const safeVideo = async (fn) => {
+  try {
+    return (await fn()) ?? { status: 'error' }
+  } catch {
+    return { status: 'error' }
+  }
+}
+// { status: 'completed' | 'skipped' | 'no-fill' | 'blocked' | 'denied' (reason, retryAfterMs) | 'disabled' | 'error', rewardToken? }
+export const watchItem = (id) => safeVideo(() => sdk().videoRewards.watchItem(id))
+export const watchRewarded = (placement) => safeVideo(() => sdk().ads.showRewarded(placement))
+export async function takePopupTurn() {
+  try {
+    return !!(await sdk()?.videoRewards?.takePopupTurn?.())
+  } catch {
+    return false
+  }
+}
+export function popupDismissed() {
+  try {
+    sdk()?.videoRewards?.popupDismissed?.()
+  } catch {
+    // Ignore.
+  }
+}
+
+// --- Platform character kit (three.js): Boxity dresses a player.glb rig in a player's whole look from one outfit key ---
+// Only while Boxity has the kit switched on for this game; dress() answers null otherwise (and for custom characters), and the
+// caller keeps its own manual avatar code as the fallback. The key is what crew mates exchange instead of lists of item ids.
+export function getOutfitKey() {
+  try {
+    const k = sdk()?.avatar?.getOutfitKey?.()
+    return typeof k === 'string' && k.length < 400 ? k : ''
+  } catch {
+    return ''
+  }
+}
+// -> a handle { update(key), dispose() } or null. THREE and GLTFLoader are the game's own (the SDK never bundles three.js).
+export async function dressRig(THREE, GLTFLoader, root, outfitKey) {
+  try {
+    if (!outfitKey || !sdk()?.character?.isEnabled?.()) return null
+    return (await sdk().character.dress({ THREE, GLTFLoader, root, outfitKey })) ?? null
+  } catch {
+    return null
+  }
+}
+
+// Announce a platform feature this page really supports ('play_with_friends' once private rooms work).
+export function registerFeature(name) {
+  try {
+    sdk()?.game?.registerFeature?.(name)
+  } catch {
+    // Ignore.
+  }
+}

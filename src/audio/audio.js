@@ -105,9 +105,16 @@ function build() {
   return true
 }
 
+let adMuted = false
+// An ad break (Boxity's rewarded video or midroll): silence the game while it plays.
+export function setAdMute(on) {
+  adMuted = on
+  applyVolumes()
+}
+
 function applyVolumes() {
   if (!ctx) return
-  master.gain.value = AUDIO.master * volumes.master
+  master.gain.value = adMuted ? 0 : AUDIO.master * volumes.master
   for (const name of BUSES) buses[name].gain.value = (AUDIO.buses[name] ?? 1) * volumes[name]
 }
 

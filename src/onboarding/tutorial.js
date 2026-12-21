@@ -5,29 +5,31 @@ import { isHeld } from '../input.js'
 import { timescale } from '../timescale.js'
 import { BADGES, createBadge } from './badge.js'
 
-// The scripted first run (Phase 12, reworked into a strict step list). Active only while the save says onboarding
-// is not done; every override below is undone by `finish()`, and nothing here touches ECONOMY / RUN's books (a wrong
-// arrest is forgiven, not fined), so a normal Route 1 or Route 2 run plays exactly as before.
+// The scripted first run (Phase 12; stage 1 of the gradual lessons): a brand-new player only learns to DRIVE. Active
+// only while the save says onboarding is not done; every override below is undone by `finish()`, and nothing here
+// touches ECONOMY / RUN's books, so a normal Route 1 or Route 2 run plays exactly as before.
 //
 // What it overrides (all through small hooks that default to "off"):
 //   stations.setSpacing   the second leg is TUTORIAL.spacing m (the first is STATION.first)
-//   passengers.setScript  the first stop: one outlaw (plain, big scar) + 6 honest passengers
-//   director.setScript    random attacks off; one fixed attack of 3 riders after 230 m of leg 2
-//   combat.damageScale    the riders' shots hit at 40%
-//   lasso.setLocked       the lasso is handed over at the attack
-//   run.setForgiveWrong   a wrong arrest costs nothing
+//   passengers.setScript  the first stop: 6 honest passengers who board by themselves (no outlaw, no inspection)
+//   director.setScript    no bandit attack at all (the script is never armed)
+//   lasso.setLocked       no lasso yet
+//   train.setSpeedCap     a gentle top speed while learning (TUTORIAL.pace)
+// Water and coal (stage 2, program 'supplies'), inspection (stage 3, 'inspect') and the bandits (stage 4, 'bandits') are
+// later short lessons, saved in `onboarding.lessons`, one new thing per run: run 2 supplies (an easy run: no outlaws, no
+// bandits), run 3 inspection then the bandit lesson straight after it (or on the run after).
 //
 // How it teaches:
-//   - STEPS: one thing at a time ("STEP 6 of 14: Stop at Coyote Wells (2/2)"). The next step shows only when this one
-//     is done (a check mark first). If the player gets ahead (drives off early, the bandits come), it jumps forward.
+//   - STEPS: one thing at a time ("STEP 6 of 9: Stop at Coyote Wells (2/2)"). The next step shows only when this one
+//     is done (a check mark first). If the player gets ahead (drives off early), it jumps forward.
 //   - Every highlight shows HOW (badge.js): the key / mouse button / finger gesture, pointing at the control.
 //   - Corrections: whatever the player does wrong gets a red line saying what went wrong and how to fix it, and the
-//     badge switches to the fix (door shut -> G; brake on -> Z; past the posts -> Q into REV; wrong man -> poster...).
-//     The same mistake again is corrected again at once; a third time brings easier help (Gus throws a scoop, the
-//     lasso gets slow motion and Gus steps in sooner, Gus points the outlaw out).
+//     badge switches to the fix (door shut -> G; brake on -> Z; past the posts -> Q into REV...). The same mistake
+//     again is corrected again at once; a third time brings easier help (Gus throws a scoop).
 //   - Stuck: after 10 s the step's line comes back and the badge pulses harder; after 15 s a "Show me" button does
 //     the step once (where Gus can) and hands control back.
-//   - Old Gus speaks in captions only (gus.js). SKIP finishes the tutorial at once (the tip is forfeited, saved as `skip`).
+//   - Old Gus speaks in captions only (gus.js). The tender never runs dry. SKIP finishes the tutorial at once (the tip
+//     is forfeited, saved as `skip`).
 
 const T = TUTORIAL
 const P = TUTORIAL.pace
@@ -35,24 +37,26 @@ const B = ONBOARD.bits
 const Z = BOILER.zones
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 
-const GROUPS = [
+// The first lesson (driving). A function title is filled in live.
+const DRIVE_GROUPS = [
   'Read the steam gauge',
   'Feed the fire',
   'Release the brake',
   'Open the throttle',
   'Keep her in the green',
-  'Stop at the station', // the station's own name is put in (stations.current.name)
-  'Climb down',
-  'Read the Wanted poster',
-  'Catch the outlaw',
+  null, // 'Stop at <the station's name>' (set in createTutorial)
+  'Passengers board',
   'Back on the road',
-  'Watch for bandits',
-  'Fight off the bandits',
-  'Back to the cab',
   'Stop at the end of the line',
 ]
+// Stage 3: the inspection lesson, on the first run after the driving lesson (ONBOARD.lessons.inspect).
+const INSPECT_GROUPS = ['New lesson: catch an outlaw', 'Read the Wanted poster', 'Check the passengers', 'Back on the road']
+// Stage 4: the bandit lesson (ONBOARD.lessons.bandits), straight after the inspection lesson (or the next run).
+const BANDIT_GROUPS = ['New lesson: bandits', 'Fight off the bandits', 'Back to the cab']
+// Stage 2: the supplies lesson (ONBOARD.lessons.supplies), the run after the driving lesson: water and coal at the stop.
+const SUPPLY_GROUPS = ['New lesson: water and coal', 'Take on water', 'Buy coal', 'Back on the road']
 
-export function createTutorial({ train, cab, riding, stations, passengers, inspection, director, riders, combat, lasso, run, saves, hud, gus, player, wanted }) {
+export function createTutorial({ train, cab, riding, stations, passengers, inspection, director, riders, combat, lasso, run, saves, gus, player, wanted }) {
   const engineSim = train.engineSim
   const sim = engineSim.sim
   const S = {
@@ -70,17 +74,24 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     approach: false, // leg 1: inside 300 m of Dry Creek
     approach2: false, // leg 2: inside 300 m of the end
     arrived: 0, // stations reached this run
-    stopFix: '', // 'overshoot' | 'short' after a bad stop, until the train reaches the posts
+    boarded: 0, // passengers aboard at the first stop
+    program: 'drive', // 'drive' (the first lesson) | 'inspect' (stage 3)
+    lessonTried: false,
     posterSeen: false,
     arrested: false,
     missedOutlaw: false,
     pointOutlaw: false, // after two wrong arrests, Gus says which one it is
     pointed: null,
     tally: 0, // letThrough + outlawRefused seen
+    banditTried: false,
+    suppliesTried: false,
+    tank0: 0,
+    coal0: 0,
     att: { on: false, t: 0, helpT: 0, down: 0, mine: 0, thrown: 0, misses: 0, catchT: -9, blank: false },
     attDone: false,
     lassoEasy: false,
     gusDowning: false,
+    stopFix: '', // 'overshoot' | 'short' after a bad stop, until the train reaches the posts
     fails: {}, // id -> times corrected
     fixT: 0, // s the badge stays urgent after a correction
     // Driving watch.
@@ -104,6 +115,8 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     skipSure: 0,
   }
   const A = S.att
+  const BL = T.bandits
+  const TS = T.supplies
   const speedOf = () => Math.abs(train.speed)
   const known = (bit) => (S.taught & bit) !== 0
   function learn(bit) {
@@ -144,8 +157,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     // Too fast for the distance left: v^2 / (2 d) over a comfortable ~0.7 m/s^2.
     if (!S.stopFix && d !== null && d > 0 && d < 220 && (v * v) / (2 * Math.max(d, 1)) > 0.9) fix('fixTooFast')
   }
-  const fightBadge = () => (riding.inCab ? 'outCab' : !lasso.selected ? 'lasso' : lasso.state === 'swing' ? (lasso.swingT >= LASSO.swing.grow ? 'throw' : 'swing') : 'swing')
-  const STEPS = [
+  const DRIVE_STEPS = [
     { id: 'gauge', g: 0, line: 's_gauge', badge: 'gauge', chip: true, how: ['This needle is your steam. Keep it in the GREEN', 'This needle is your steam. Keep it in the GREEN'], done: () => S.subT > 12 || (S.subT > (known(B.coal) ? 2.5 : 4) && !gus.busy) }, // once Gus's lines are read
     { id: 'door', g: 1, line: 's_door', badge: 'door', chip: true, how: ['Press G to open the firebox door', 'Tap DOOR to open the firebox door'], done: () => sim.doorOpen, assist: () => !sim.doorOpen && cab.toggleDoor() },
     {
@@ -189,9 +201,53 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     },
     { id: 'thrClose', g: 5, line: 's_thrClose', badge: 'throttleDown', bar: true, how: ['Hold Q until the throttle is at 0', 'Pull THR all the way down to 0'], done: () => sim.throttleTarget <= 0.02, assist: () => cab.setThrottle(0) },
     { id: 'brakeIn', g: 5, line: 's_brakeIn', badge: brakeDyn, bar: true, how: brakeHow, done: () => S.arrived >= 1, tick: brakeTick },
-    { id: 'stepOff', g: 6, line: 's_stepOff', badge: 'board', how: ['Press F to climb down to the platform', 'Tap the button to climb down'], done: () => !riding.inCab && !player.riding },
     {
-      id: 'poster', g: 7, line: 's_poster', badge: () => (wanted?.isOpen ? '' : 'read'),
+      // The passengers walk up and board by themselves; each one pays a fare into the cash box. Stay at the controls.
+      id: 'board', g: 6, line: 's_board', badge: () => (speedOf() > 0.6 && S.boarded < T.waiting ? 'brakeOn' : sim.throttleTarget > 0.02 ? 'throttleDown' : ''),
+      leave: () => gus.say('boardDone'),
+      how: () => [`Stay in the cab and wait: ${S.boarded} of ${T.waiting} aboard, each pays a fare`, `Stay in the cab and wait: ${S.boarded} of ${T.waiting} aboard, each pays a fare`],
+      done: () => S.boarded >= T.waiting || S.subT > 45, // (45 s: never stuck if one wanders off)
+      tick: () => {
+        // Pulling away before everyone is on leaves them behind (a fine): keep her still.
+        if (speedOf() > 0.6 && S.boarded < T.waiting) fix('fixLeaveEarly')
+      },
+    },
+    {
+      id: 'goAgain', g: 7, line: 's_goAgain', badge: () => (!riding.inCab ? 'board' : sim.brakeTarget > 0.3 ? 'brakeOff' : 'throttleUp'),
+      how: () => (!riding.inCab ? ['Back in the cab: F', 'Back in the cab: tap the button'] : sim.brakeTarget > 0.3 ? ['Brake off: hold Z', 'Brake off: slide BRK down'] : ['Throttle: hold E', 'Throttle: push THR up']),
+      done: () => riding.inCab && speedOf() > 2,
+      tick: () => {
+        if (isHeld('KeyX')) fix('fixWrongBrakeKey')
+        if (sim.throttleTarget < -0.05 && speedOf() < 1) fix('fixReverse')
+      },
+      assist: () => {
+        cab.setBrake(0)
+        cab.setThrottle(0.45)
+      },
+    },
+    { id: 'cruise2', g: 8, line: 's_cruise2', badge: '', how: ['Keep her in the green. The end of the line is ahead', 'Keep her in the green. The end of the line is ahead'], done: () => S.approach2 },
+    { id: 'thrClose2', g: 8, line: 's_thrClose', badge: 'throttleDown', bar: true, how: ['Hold Q until the throttle is at 0', 'Pull THR all the way down to 0'], done: () => sim.throttleTarget <= 0.02, assist: () => cab.setThrottle(0) },
+    { id: 'brakeIn2', g: 8, line: 's_brakeIn', badge: brakeDyn, bar: true, how: brakeHow, done: () => false, tick: brakeTick },
+  ]
+  // --- Stage 3: the inspection lesson (the first run after the driving lesson). One obvious outlaw (plain, the big
+  // scar) and 3 honest passengers with papers at the first stop; a wrong arrest is forgiven; no bandits until it is over.
+  const nearStop = () => {
+    const d = distToStop()
+    return d !== null && d < 300 && d > -60 && !stations.stopped
+  }
+  const outlawAtTable = () => !!inspection.current?.look?.outlaw
+  const INSPECT_STEPS = [
+    { id: 'iIntro', g: 0, line: 's_iIntro', badge: '', how: ['At the next stop you check the passengers. One of them is a wanted man', 'At the next stop you check the passengers. One of them is a wanted man'], done: () => (S.subT > 4 && !gus.busy) || S.subT > 10 || speedOf() > 2 },
+    {
+      id: 'iDrive', g: 0, line: 's_iDrive', bar: true,
+      badge: () => (nearStop() ? brakeDyn() : ''),
+      how: () => (nearStop() ? brakeHow() : ['Drive to the station as usual and stop between the posts', 'Drive to the station as usual and stop between the posts']),
+      done: () => S.arrived >= 1,
+      tick: () => nearStop() && brakeTick(),
+    },
+    { id: 'stepOff', g: 1, line: 's_stepOff', badge: 'board', how: ['Press F to climb down to the platform', 'Tap the button to climb down'], done: () => !riding.inCab && !player.riding },
+    {
+      id: 'poster', g: 1, line: 's_poster', badge: () => (wanted?.isOpen ? '' : 'read'),
       how: () => (wanted?.isOpen ? ['Remember the big scar, then close the board (Esc)', 'Remember the big scar, then close the board'] : ['Walk to the Wanted board on the platform, press E', 'Walk to the Wanted board on the platform, tap READ POSTERS']),
       tick: () => {
         if (wanted?.isOpen && !S.posterSeen) {
@@ -201,11 +257,11 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       },
       done: () => (S.posterSeen && !wanted?.isOpen) || inspection.engaged || S.arrested,
     },
-    { id: 'table', g: 8, line: 's_table', badge: 'table', how: ['Walk up to the table beside the train', 'Walk up to the table beside the train'], done: () => inspection.engaged || S.arrested || S.missedOutlaw },
+    { id: 'table', g: 2, line: 's_table', badge: 'table', how: ['Walk up to the table beside the train', 'Walk up to the table beside the train'], done: () => inspection.engaged || S.arrested || S.missedOutlaw },
     {
-      id: 'arrest', g: 8, line: 's_arrest',
+      id: 'decide', g: 2, line: 's_arrest',
       badge: () => (!inspection.engaged ? 'table' : S.pointOutlaw && outlawAtTable() ? 'arrest' : 'decide'),
-      how: ['Honest: B to board. The scar: M, then M again', 'Honest: Board. The scar: Arrest, then Arrest again'],
+      how: ['No scar: B to let them board. The scar: M, then M again', 'No scar: Board. The scar: Arrest, then Arrest again'],
       done: () => S.arrested || S.missedOutlaw,
       tick: () => {
         const t = inspection.session?.tally
@@ -221,33 +277,26 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
           S.pointed = inspection.current
           fix('fixPoint')
         }
-        // Everyone is through and the outlaw is not caught (refused, or he walked): no use waiting.
+        // Everyone is through and the outlaw is not caught (he walked): no use waiting.
         if (!inspection.engaged && passengers.iq.length === 0 && S.subT > 8) S.missedOutlaw = true
       },
     },
-    { id: 'backCab', g: 9, line: 's_backCab', badge: () => (riding.inCab ? '' : 'board'), how: ['Walk back to the engine, press F at the cab', 'Walk back to the engine, tap the button at the cab'], done: () => riding.inCab },
+    { id: 'backCab', g: 3, line: 's_backCab', badge: () => (riding.inCab ? '' : 'board'), how: ['Walk back to the engine, press F at the cab', 'Walk back to the engine, tap the button at the cab'], done: () => riding.inCab },
+  ]
+  // --- Stage 4: the bandit lesson. One easy attack (BL.riders, shots at T.damage), a moment of slow motion when they come,
+  // then step out, lasso, swing, throw; the revolver for the rest. Gus drops a rider if it drags on (or after 3 misses). ---
+  const fightBadge = () => (riding.inCab ? 'outCab' : !lasso.selected ? 'lasso' : lasso.state === 'swing' ? (lasso.swingT >= LASSO.swing.grow ? 'throw' : 'swing') : 'swing')
+  const BANDIT_STEPS = [
+    { id: 'bIntro', g: 0, line: 's_bIntro', badge: '', how: ['Bandits ride this stretch. When they come, Gus throws you the lasso', 'Bandits ride this stretch. When they come, Gus throws you the lasso'], done: () => (S.subT > 4 && !gus.busy) || S.subT > 10 || A.on },
+    { id: 'bWatch', g: 0, line: 's_watch', badge: () => (riding.inCab && speedOf() < 1 && !stations.stopped ? (sim.brakeTarget > 0.3 ? 'brakeOff' : 'throttleUp') : ''), how: ['Keep her rolling and watch for riders', 'Keep her rolling and watch for riders'], done: () => A.on || S.attDone },
+    { id: 'outCab', g: 1, line: 's_outCab', badge: () => (riding.inCab ? 'outCab' : ''), how: ['Bandits! Press F to step out of the cab', 'Bandits! Tap LEAVE to step out of the cab'], done: () => !riding.inCab || S.attDone },
     {
-      id: 'goAgain', g: 9, line: 's_goAgain', badge: () => (sim.brakeTarget > 0.3 ? 'brakeOff' : 'throttleUp'),
-      how: () => (sim.brakeTarget > 0.3 ? ['Brake off: hold Z', 'Brake off: slide BRK down'] : ['Throttle: hold E', 'Throttle: push THR up']),
-      done: () => riding.inCab && speedOf() > 2,
-      tick: () => {
-        if (isHeld('KeyX')) fix('fixWrongBrakeKey')
-        if (sim.throttleTarget < -0.05 && speedOf() < 1) fix('fixReverse')
-      },
-      assist: () => {
-        cab.setBrake(0)
-        cab.setThrottle(0.45)
-      },
-    },
-    { id: 'watch', g: 10, line: 's_watch', badge: '', how: ['Keep her in the green. Riders come along this stretch', 'Keep her in the green. Riders come along this stretch'], done: () => A.on || S.attDone },
-    { id: 'outCab', g: 11, line: 's_outCab', badge: () => (riding.inCab ? 'outCab' : ''), how: ['Bandits! Press F to step out of the cab', 'Bandits! Tap LEAVE to step out of the cab'], done: () => !riding.inCab || S.attDone },
-    {
-      id: 'lassoPick', g: 11, line: 's_lassoPick', badge: () => (riding.inCab ? 'outCab' : 'lasso'), how: ['Press 2 (or Tab) to take the lasso', 'Tap LASSO'],
+      id: 'lassoPick', g: 1, line: 's_lassoPick', badge: () => (riding.inCab ? 'outCab' : 'lasso'), how: ['Press 2 (or Tab) to take the lasso', 'Tap LASSO'],
       done: () => lasso.selected || A.down > 0 || S.attDone,
       tick: () => riding.inCab && S.subT > 2 && fix('fixInCab'),
     },
     {
-      id: 'swing', g: 11, line: 's_swing', badge: fightBadge, how: ['Hold the LEFT mouse button: the loop swings over your head', 'Hold SWING: the loop swings over your head'],
+      id: 'swing', g: 1, line: 's_swing', badge: fightBadge, how: ['Hold the LEFT mouse button: the loop swings over your head', 'Hold SWING: the loop swings over your head'],
       done: () => (lasso.state === 'swing' && lasso.swingT >= LASSO.swing.grow) || A.thrown > 0 || A.down > 0 || S.attDone,
       tick: () => {
         if (riding.inCab && S.subT > 2) fix('fixInCab')
@@ -255,7 +304,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       },
     },
     {
-      id: 'throw', g: 11, line: 's_throw', badge: fightBadge, how: ['Point at a rider (red outline), then LET GO of the mouse button', 'Point at a rider (red outline), then let go of SWING'],
+      id: 'throw', g: 1, line: 's_throw', badge: fightBadge, how: ['Point at a rider (red outline), then LET GO of the mouse button', 'Point at a rider (red outline), then let go of SWING'],
       done: () => A.down > 0 || S.attDone,
       tick: () => {
         if (riding.inCab && S.subT > 2) fix('fixInCab')
@@ -263,29 +312,90 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       },
     },
     {
-      id: 'rest', g: 11, line: 's_rest',
+      id: 'rest', g: 1, line: 's_rest',
       badge: () => (riding.inCab ? 'outCab' : S.subT < 7 || (!lasso.selected && !combat.armed) ? 'gun' : lasso.selected ? fightBadge() : ''),
-      how: () => [`Riders down: ${A.down} of ${T.attack.riders}. Rope them, or the revolver: 1 / V, right-click aim, left-click fire, Q reload`, `Riders down: ${A.down} of ${T.attack.riders}. Rope them, or GUN: ZOOM to aim, FIRE to shoot`],
+      how: () => [`Riders down: ${A.down} of ${BL.riders}. Rope them, or the revolver: 1 / V, right-click aim, left-click fire, Q reload`, `Riders down: ${A.down} of ${BL.riders}. Rope them, or GUN: ZOOM to aim, FIRE to shoot`],
       done: () => S.attDone,
       tick: () => riding.inCab && S.subT > 3 && fix('fixInCab'),
     },
     {
-      id: 'end1', g: 12, line: 's_end1',
+      id: 'end1', g: 2, line: 's_end1',
       badge: () => (!riding.inCab ? 'board' : sim.brakeTarget > 0.3 ? 'brakeOff' : sim.throttleTarget < 0.1 ? 'throttleUp' : ''),
       how: () => (riding.inCab ? ['Brake off (Z), throttle (E), keep her rolling', 'Brake off, THR up, keep her rolling'] : ['Walk to the engine, press F at the cab', 'Walk to the engine, tap the button at the cab']),
-      done: () => riding.inCab && speedOf() > 2,
+      done: () => riding.inCab && (speedOf() > 2 || stations.stopped),
     },
-    { id: 'cruise2', g: 13, line: 's_cruise2', badge: '', how: ['Keep her in the green. The end of the line is ahead', 'Keep her in the green. The end of the line is ahead'], done: () => S.approach2 },
-    { id: 'thrClose2', g: 13, line: 's_thrClose', badge: 'throttleDown', bar: true, how: ['Hold Q until the throttle is at 0', 'Pull THR all the way down to 0'], done: () => sim.throttleTarget <= 0.02, assist: () => cab.setThrottle(0) },
-    { id: 'brakeIn2', g: 13, line: 's_brakeIn', badge: brakeDyn, bar: true, how: brakeHow, done: () => false, tick: brakeTick },
   ]
+  // --- Stage 2: the supplies lesson. The tender starts part-empty; at the first stop: step down, water at the tower
+  // (hold E at the chain), buy coal (I / BUY COAL), back on the road. The whole run stays easy. ---
+  const pullShown = () => {
+    for (const e of document.querySelectorAll('.hud .prompt.second')) if (!e.classList.contains('hidden') && /spout/i.test(e.textContent)) return true
+    const b = document.querySelector('.hud-btn.climb.pull:not(.read)')
+    return !!b && !b.classList.contains('hidden') && b.offsetParent !== null
+  }
+  const tankPct = () => Math.round(sim.tank * 100)
+  function saveSupplies() {
+    if (!S.suppliesSaved) {
+      S.suppliesSaved = true
+      saves.act({ kind: 'lesson', bit: ONBOARD.lessons.supplies })
+    }
+  }
+  const SUPPLY_STEPS = [
+    { id: 'sIntro', g: 0, line: 's_sIntro', badge: '', how: ['Out on the line the tender runs low. At the stations you fill her up', 'Out on the line the tender runs low. At the stations you fill her up'], done: () => (S.subT > 4 && !gus.busy) || S.subT > 10 || speedOf() > 2 },
+    {
+      id: 'sDrive', g: 0, line: 's_iDrive', bar: true,
+      badge: () => (nearStop() ? brakeDyn() : ''),
+      how: () => (nearStop() ? brakeHow() : ['Drive to the station and stop between the posts', 'Drive to the station and stop between the posts']),
+      done: () => S.arrived >= 1,
+      tick: () => nearStop() && brakeTick(),
+    },
+    { id: 'sOff', g: 1, line: 's_sOff', badge: 'board', how: ['Press F to climb down to the platform', 'Tap the button to climb down'], done: () => !riding.inCab },
+    {
+      id: 'sWater', g: 1, line: 's_sWater',
+      badge: () => (pullShown() ? 'pull' : 'tower'),
+      enter: () => (S.tank0 = sim.tank),
+      how: () => (pullShown() ? [`Hold E until the tank is full: ${tankPct()}%`, `Hold PULL CHAIN until the tank is full: ${tankPct()}%`] : [`Walk to the water tower by the tender, to its chain. Tank ${tankPct()}%`, `Walk to the water tower by the tender, to its chain. Tank ${tankPct()}%`]),
+      done: () => sim.tank >= 0.97 || sim.tank - S.tank0 >= 0.4,
+    },
+    {
+      id: 'sCoal', g: 2, line: 's_sCoal', badge: 'buyCoal',
+      enter: () => (S.coal0 = sim.coal),
+      how: () => [`Press I to buy coal, paid from the cash box (tender ${Math.round(sim.coal)} shovels)`, `Tap BUY COAL, paid from the cash box (tender ${Math.round(sim.coal)} shovels)`],
+      done: () => sim.coal > S.coal0 + 0.5,
+    },
+    {
+      id: 'sBack', g: 3, line: 's_backCab',
+      badge: () => (!riding.inCab ? 'board' : sim.brakeTarget > 0.3 ? 'brakeOff' : 'throttleUp'),
+      how: () => (!riding.inCab ? ['Walk back to the engine, press F at the cab', 'Walk back to the engine, tap the button at the cab'] : ['Brake off (Z), throttle (E)', 'Brake off, THR up']),
+      done: () => riding.inCab && speedOf() > 2,
+      leave: saveSupplies,
+    },
+    {
+      id: 'sEnd', g: 3, line: 's_sEnd', bar: true,
+      badge: () => (nearStop() ? brakeDyn() : ''),
+      how: () => (nearStop() ? brakeHow() : ['Keep her in the green and drive to the end of the line', 'Keep her in the green and drive to the end of the line']),
+      done: () => false, // the run's end closes the lesson
+      tick: () => nearStop() && brakeTick(),
+    },
+  ]
+  DRIVE_GROUPS[5] = () => `Stop at ${stations.current?.name ?? 'the station'}`
+  const PROGRAMS = { drive: { groups: DRIVE_GROUPS, steps: DRIVE_STEPS }, inspect: { groups: INSPECT_GROUPS, steps: INSPECT_STEPS }, bandits: { groups: BANDIT_GROUPS, steps: BANDIT_STEPS }, supplies: { groups: SUPPLY_GROUPS, steps: SUPPLY_STEPS } }
+  let GROUPS = DRIVE_GROUPS
+  let STEPS = DRIVE_STEPS
+  let SUBS = []
+  let SUBI = []
+  function setProgram(name) {
+    S.program = name
+    GROUPS = PROGRAMS[name].groups
+    STEPS = PROGRAMS[name].steps
+    SUBS = GROUPS.map((_, g) => STEPS.filter((x) => x.g === g).length)
+    SUBI = STEPS.map((x, i) => STEPS.slice(0, i).filter((y) => y.g === x.g).length)
+  }
+  setProgram('drive')
   const idx = (id) => STEPS.findIndex((s) => s.id === id)
-  const DRIVING = new Set(['brakeOff', 'throttle', 'cruise', 'thrClose', 'brakeIn', 'goAgain', 'watch', 'cruise2', 'thrClose2', 'brakeIn2'])
+  const DRIVING = new Set(['brakeOff', 'throttle', 'cruise', 'thrClose', 'brakeIn', 'goAgain', 'cruise2', 'thrClose2', 'brakeIn2', 'bWatch', 'sDrive', 'sEnd'])
   const COAL = new Set(['gauge', 'door', 'shovel', 'doorClose'])
   // The first drive: the brake and throttle lessons are not interrupted by the needle unless it is really low.
   const FIRST = new Set(['brakeOff', 'throttle'])
-  const SUBS = GROUPS.map((_, g) => STEPS.filter((s) => s.g === g).length)
-  const SUBI = STEPS.map((s, i) => STEPS.slice(0, i).filter((x) => x.g === s.g).length)
 
   // --- DOM: the step box, the gauge chip, the distance bar, "Show me" ---
   const chip = document.createElement('div')
@@ -378,7 +488,6 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     if (!sim.doorOpen) cab.toggleDoor()
     engineSim.shovel(true)
   }
-  const outlawAtTable = () => !!inspection.current?.look?.outlaw
 
   // --- Setup / teardown ---
   const look = new Vector3()
@@ -429,6 +538,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
   }
 
   function begin() {
+    setProgram('drive')
     S.active = true
     S.started = true
     S.t = 0
@@ -436,12 +546,11 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     S.seen = 0
     gus.setFast(S.taught !== 0)
     stations.setSpacing(() => T.spacing)
-    passengers.setScript((st) => (stations.current === st && run.legsDone === 0 ? { waiting: T.waiting } : null))
-    director.setScript({ riders: T.attack.riders, after: T.attack.after, length: 75 })
-    combat.damageScale = T.damage
+    passengers.setScript((st) => (stations.current === st && run.legsDone === 0 ? { waiting: T.waiting, outlaws: 0 } : null))
+    director.setScript({ riders: 0, after: 1e9, length: 1 }) // random attacks off; never armed: no bandits in the first lesson
+    S.boarded = 0
     train.setSpeedCap?.(P.speedCap) // a gentler drive while learning
     lasso.setLocked(true)
-    run.setForgiveWrong?.(true)
     // The first station was placed with a random crowd at boot: place it again, in the same spot.
     const cabS = train.s - TRAIN.cab.z
     const ahead = stations.distanceTo(cabS)
@@ -466,10 +575,9 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     passengers.setScript(null)
     director.setScript(null)
     director.armScript(false)
-    combat.damageScale = 1
     train.setSpeedCap?.(0)
     lasso.setLocked(false)
-    run.setForgiveWrong?.(false)
+    combat.damageScale = 1
     glowSel('')
     badge.hide()
     cab.setHint(0)
@@ -487,6 +595,93 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     }
   }
 
+  // Stage 3: the inspection lesson. Starts at the depot of the first run after the driving lesson.
+  function beginInspect() {
+    setProgram('inspect')
+    S.active = true
+    S.lessonTried = true
+    S.t = 0
+    S.arrived = 0
+    S.stopFix = ''
+    S.posterSeen = S.arrested = S.missedOutlaw = S.pointOutlaw = false
+    S.pointed = null
+    S.tally = 0
+    S.fails = {}
+    passengers.setScript((st) => (stations.current === st && run.legsDone === 0 ? { waiting: 3, outlaws: 1, papers: true } : null))
+    director.setScript({ riders: 0, after: 1e9, length: 1 }) // no bandits until the lesson is over
+    run.setForgiveWrong?.(true)
+    // The first station was placed with a random crowd: place it again, in the same spot, with the lesson's crowd.
+    const cabS = train.s - TRAIN.cab.z
+    const ahead = stations.distanceTo(cabS)
+    if (ahead !== null) stations.placeAhead(cabS, ahead)
+    gus.skip.textContent = 'Skip lesson'
+    gus.skip.classList.remove('hidden')
+    S.skipSure = 0
+    document.body.classList.add('tut-on')
+    enterStep(0)
+  }
+  // The lesson is over (back in the cab, pulled out, skipped): saved, and the run goes on as normal (bandits and all).
+  // Stage 2: the supplies lesson, the run after the driving lesson. The whole run stays easy: no outlaws, no bandits,
+  // the tutorial's top speed; the tender starts part-empty (TUTORIAL.supplies).
+  function beginSupplies() {
+    setProgram('supplies')
+    S.active = true
+    S.suppliesTried = true
+    S.suppliesSaved = false
+    S.t = 0
+    S.arrived = 0
+    S.stopFix = ''
+    S.fails = {}
+    passengers.setScript(() => ({ waiting: TS.waiting, outlaws: 0 })) // every stop of this run: honest folk who board by themselves
+    director.setScript({ riders: 0, after: 1e9, length: 1 }) // no bandits this run
+    train.setSpeedCap?.(P.speedCap)
+    const cabS = train.s - TRAIN.cab.z
+    const ahead = stations.distanceTo(cabS)
+    if (ahead !== null) stations.placeAhead(cabS, ahead)
+    sim.tank = Math.min(sim.tank, TS.tank)
+    sim.coal = Math.min(sim.coal, TS.coal)
+    gus.skip.textContent = 'Skip lesson'
+    gus.skip.classList.remove('hidden')
+    S.skipSure = 0
+    document.body.classList.add('tut-on')
+    enterStep(0)
+  }
+  // Stage 4: the bandit lesson. chained: straight after the inspection lesson, in the same run (armed at once: the
+  // attack comes `BL.after` m of running later, so never at the platform).
+  function beginBandits() {
+    setProgram('bandits')
+    S.active = true
+    S.banditTried = true
+    S.t = 0
+    S.fails = {}
+    S.attDone = false
+    S.lassoEasy = false
+    Object.assign(A, { on: false, t: 0, helpT: BL.give, down: 0, mine: 0, thrown: 0, misses: 0, catchT: -9, blank: false })
+    director.setScript({ riders: BL.riders, after: BL.after, length: BL.length })
+    director.armScript(true)
+    combat.damageScale = T.damage
+    lasso.setLocked(false)
+    gus.skip.textContent = 'Skip lesson'
+    gus.skip.classList.remove('hidden')
+    S.skipSure = 0
+    document.body.classList.add('tut-on')
+    enterStep(0)
+  }
+  // A later lesson is over (finished, the run ended, or Skip lesson): saved, and the run goes on as normal. The inspection
+  // lesson leads straight into the bandit lesson when that one is still to come.
+  function completeLesson(said) {
+    if (!S.active || S.program === 'drive') return
+    const prog = S.program
+    saves.act({ kind: 'lesson', bit: ONBOARD.lessons[prog] })
+    if (prog === 'inspect' && S.arrested) learn(B.arrest)
+    finish()
+    run.setForgiveWrong?.(false)
+    gus.skip.textContent = 'Skip tutorial'
+    if (said === undefined) said = prog === 'inspect' ? 'iDone' : prog === 'bandits' ? 'bDone' : ''
+    if (said) gus.say(said)
+    if (prog === 'inspect' && said !== 'lessonSkipped' && run.legsDone < run.legs && !S.banditTried) beginBandits()
+  }
+
   // --- Skip: tap, then tap again ---
   gus.skip.addEventListener('click', () => {
     if (!S.active) return
@@ -496,8 +691,9 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       gus.skip.classList.add('sure')
       return
     }
-    saves.act({ kind: 'skip' })
     gus.clear()
+    if (S.program !== 'drive') return void completeLesson(S.program === 'inspect' ? 'lessonSkipped' : S.program === 'bandits' ? 'bSkipped' : 'sSkipped')
+    saves.act({ kind: 'skip' })
     finish()
     gus.say('skipped')
   })
@@ -538,46 +734,51 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     if (!S.active) return
     S.arrived++
     S.stopFix = ''
+    if (S.program !== 'drive') return void jumpTo(S.program === 'supplies' ? 'sOff' : 'stepOff')
     if (run.legsDone >= run.legs) gus.say('arrive')
-    else jumpTo('stepOff')
+    else jumpTo('board')
   })
   stations.onDepart(() => {
     if (!S.active) return
-    if (run.legsDone === 1) {
-      director.armScript(true)
-      jumpTo('goAgain')
+    if (S.program === 'inspect') return void completeLesson() // pulled out: the lesson is over either way
+    if (S.program === 'bandits') return
+    if (S.program === 'supplies') {
+      // Pulled out without filling up: the lesson was seen; on to the end of the line.
+      if (S.i < idx('sBack')) {
+        saveSupplies()
+        jumpTo('sEnd')
+      }
+      return
     }
+    if (run.legsDone === 1) jumpTo('goAgain')
   })
   run.onBounty(() => {
-    if (!S.active) return
+    if (!S.active || S.program !== 'inspect') return
     S.arrested = true
-    learn(B.arrest)
     gus.say('arrested')
   })
   run.onWrongArrest?.(() => {
-    if (!S.active) return
+    if (!S.active || S.program !== 'inspect') return
     fix('fixWrongArrest', true)
     if ((S.fails.fixWrongArrest ?? 0) >= 2) S.pointOutlaw = true
   })
   director.onWarn(() => {
-    if (!S.active) return
+    if (!S.active || S.program !== 'bandits') return
     A.on = true
     A.t = 0
-    A.helpT = T.attack.give
-    S.wave = 2.2
-    lasso.setLocked(false)
+    A.helpT = BL.give
     timescale.slow(0.35, 2.2) // a moment to read what to do
     jumpTo('outCab')
   })
   director.onEnd((beaten) => {
-    if (!S.active || !A.on) return
+    if (!S.active || S.program !== 'bandits' || !A.on) return
     A.on = false
     S.attDone = true
     if (beaten) gus.say('beaten')
     jumpTo('end1')
   })
   riders.onDown(() => {
-    if (!S.active || !A.on) return
+    if (!S.active || S.program !== 'bandits' || !A.on) return
     A.down++
     if (!S.gusDowning) {
       A.mine++
@@ -588,7 +789,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     }
   })
   lasso.onThrow?.((what, kind) => {
-    if (!S.active || !A.on) return
+    if (!S.active || S.program !== 'bandits' || !A.on) return
     if (what === 'short') {
       A.misses++
       fix('fixShort_lasso', true)
@@ -601,10 +802,12 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
         fix('fixNothing', true)
       }
     } else if (what === 'miss' && !A.blank) {
-      // (a throw at nothing was already corrected as such)
-      A.misses++
+      A.misses++ // (a throw at nothing was already corrected as such)
       fix('fixMiss', true)
     }
+  })
+  passengers.onBoarded(() => {
+    if (S.active && S.program === 'drive' && run.legsDone === 1) S.boarded++
   })
 
   // --- Driving watch: the needle, the red, the door, a burst, water, coal, leaving the cab, getting hurt. It can
@@ -620,7 +823,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       fix('fixBurst')
     }
     // The red.
-    if (!ov && p > 0.86 && !sim.burst) {
+    if (!ov && p > 0.86 && !sim.burst && inCab) { // (an empty cab vents itself under the red: BOILER.hold)
       S.inRed = true
       fix('fixRed')
       if (inCab) ov = sim.throttleTarget > 0.1 ? 'throttleDown' : !sim.doorOpen ? 'door' : ''
@@ -663,8 +866,8 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
         ov = 'valve'
       }
     } else if (!inCab) S.coalMode = false
-    // Walked out of the cab while she rolls, with nobody driving (not in a fight, not at a stop).
-    // (or got down short of the platform): back in the cab.
+    // Walked out of the cab while she rolls, with nobody driving (not at a stop), or got down short of the platform:
+    // back in the cab.
     S.outT = !inCab && !A.on && DRIVING.has(id) && !stations.stopped ? (S.outT ?? 0) + dt : 0
     if (!ov && S.outT > 0 && (speedOf() > 2 || S.outT > 3)) {
       fix('fixLeftCab')
@@ -678,7 +881,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     S.override = ov
   }
 
-  // --- The fight: slow motion after misses, and Gus's safety net ---
+  // --- The fight (bandit lesson): slow motion after misses, and Gus's safety net ---
   function fight(dt) {
     if (!A.on) return
     A.t += dt
@@ -698,7 +901,8 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     const touch = document.body.classList.contains('touch-ui')
     // Step box.
     const how = typeof step.how === 'function' ? step.how() : step.how
-    const title = step.g === 5 ? `Stop at ${stations.current?.name ?? 'the station'}` : GROUPS[step.g]
+    const gt = GROUPS[step.g]
+    const title = typeof gt === 'function' ? gt() : gt
     const head = S.flash > 0 ? `✓ STEP ${step.g + 1} of ${GROUPS.length}: ${title}` : `STEP ${step.g + 1} of ${GROUPS.length}: ${title}${SUBS[step.g] > 1 ? ` (${SUBI[S.i] + 1}/${SUBS[step.g]})` : ''}`
     const key = head + '|' + how[touch ? 1 : 0]
     if (key !== stepKey) {
@@ -840,20 +1044,28 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
   function update(dt, realDt) {
     gus.update(realDt)
     if (S.skipSure > 0 && (S.skipSure -= realDt) <= 0) {
-      gus.skip.textContent = 'Skip tutorial'
+      gus.skip.textContent = S.program !== 'drive' ? 'Skip lesson' : 'Skip tutorial'
       gus.skip.classList.remove('sure')
     }
     if (!S.active) {
       // Begin once the save is known and the run is at the depot (a new player: no finished run).
-      if (!S.started && saves.synced && run.atDepot && !saves.progress.onboarding.done && !run.payoutOpen) {
+      const ob = saves.progress.onboarding
+      if (!S.started && saves.synced && run.atDepot && !ob.done && !run.payoutOpen) {
         if (++S.placed > 20) begin() // a few frames in, once the train's pose is drawn
+      } else if (!S.suppliesTried && saves.synced && run.atDepot && ob.done && !((ob.lessons ?? 0) & ONBOARD.lessons.supplies) && !run.payoutOpen) {
+        if (++S.placed > 20) beginSupplies() // stage 2: the run after the driving lesson
+      } else if (!S.lessonTried && saves.synced && run.atDepot && ob.done && (ob.lessons ?? 0) & ONBOARD.lessons.supplies && !((ob.lessons ?? 0) & ONBOARD.lessons.inspect) && !run.payoutOpen) {
+        if (++S.placed > 20) beginInspect() // stage 3: the first run after the driving lesson
+      } else if (!S.banditTried && saves.synced && run.atDepot && ob.done && (ob.lessons ?? 0) & ONBOARD.lessons.inspect && !((ob.lessons ?? 0) & ONBOARD.lessons.bandits) && !run.payoutOpen) {
+        if (++S.placed > 20) beginBandits() // stage 4: the bandit lesson did not happen last run (skipped, or the run ended first)
       } else S.placed = 0
       return
     }
     S.t += dt
     const speed = speedOf()
     // Facts the steps read.
-    if (!S.rolled && riding.inCab && run.legsDone === 0 && speed > 2) {
+    if (S.program !== 'drive' && (run.legsDone >= run.legs || run.payoutOpen)) return void completeLesson('') // the run is over: never left hanging
+    if (S.program === 'drive' && !S.rolled && riding.inCab && run.legsDone === 0 && speed > 2) {
       S.rolled = true
       learn(B.throttle)
       gus.say('rolling')
@@ -864,7 +1076,7 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       S.approach = true
       if (S.i < idx('thrClose')) jumpTo('thrClose')
     }
-    if (near && run.legsDone === 1 && !A.on && !S.approach2) {
+    if (near && run.legsDone === 1 && !S.approach2) {
       S.approach2 = true
       if (S.i < idx('thrClose2')) jumpTo('thrClose2')
     }
@@ -876,13 +1088,15 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
         step.leave?.()
         enterStep(S.i + 1)
         step = STEPS[S.i]
-      }
+      } else if (S.flash <= 0 && S.program !== 'drive') return void completeLesson()
     } else {
       S.subT += realDt
       step.tick?.(dt)
       // Each step stays up a little while even if it is done at once: time to read it before the next one.
-      if (S.subT >= P.minStep && step.done()) {
-        S.flash = P.flash
+      // (in a fight there is no time to wait: shorter)
+      const fast = S.program === 'bandits' && step.g === 1
+      if (S.subT >= (fast ? 1 : P.minStep) && step.done()) {
+        S.flash = fast ? 0.8 : P.flash
         stepEl.classList.add('done')
         showMe.classList.add('hidden')
       } else {
@@ -898,16 +1112,16 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
       }
     }
     // The tutorial never runs dry: Gus tops the tender up (once said; it is a lesson, not a coal budget).
-    if (sim.coal < P.coalFloor) {
+    if (S.program === 'drive' && sim.coal < P.coalFloor) {
       sim.coal = Math.max(sim.coal, BOILER.start.coal)
       gus.say('coalTopUp')
     }
     watch(dt, step)
-    fight(dt)
+    if (S.program === 'bandits') fight(dt)
     draw(step, realDt)
     fit(realDt)
 
-    // In a fight or at the inspection table the pads fill the lower screen: lift the captions above them.
+    // At the inspection table the pads fill the lower screen: lift the captions above them.
     const busy = A.on || inspection.engaged
     if (busy !== S.busy) {
       S.busy = busy
@@ -919,23 +1133,28 @@ export function createTutorial({ train, cab, riding, stations, passengers, inspe
     update,
     finish,
     begin,
+    // The first (driving) lesson: main.js reports its payout as the tutorial's and keeps special events off.
     get active() {
-      return S.active
+      return S.active && S.program === 'drive'
+    },
+    // Any lesson running (the driving lesson or a later one).
+    get lesson() {
+      return S.active ? S.program : ''
     },
     get started() {
       return S.started
     },
     // The payout (main.js): the tip line, then the tutorial's overrides are undone.
     onPayout(tip) {
-      if (!S.active) return
+      if (!S.active || S.program !== 'drive') return
       learn(ONBOARD.mask)
       if (tip > 0) gus.say('tip', { tip })
       finish()
     },
     get state() {
-      return { active: S.active, t: +S.t.toFixed(1), step: STEPS[S.i]?.id, group: STEPS[S.i]?.g + 1, subT: +S.subT.toFixed(1), override: S.override, badge: badge.name, fails: { ...S.fails }, seen: S.seen, taught: S.taught, att: { ...A }, arrested: S.arrested, voice: gus.stats }
+      return { active: S.active, program: S.program, t: +S.t.toFixed(1), step: STEPS[S.i]?.id, group: STEPS[S.i]?.g + 1, subT: +S.subT.toFixed(1), override: S.override, badge: badge.name, fails: { ...S.fails }, seen: S.seen, taught: S.taught, boarded: S.boarded, att: { ...A }, voice: gus.stats }
     },
     // Dev: jump to a step by id.
-    dev: { jumpTo, steps: () => STEPS.map((s) => s.id) },
+    dev: { jumpTo, steps: () => STEPS.map((s) => s.id), beginInspect, beginBandits, beginSupplies },
   }
 }
