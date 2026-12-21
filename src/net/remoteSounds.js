@@ -23,7 +23,7 @@ export function createRemoteSounds({ sfx, remotes, selfSeat = () => -1 }) {
       if (ev.seat === undefined || ev.seat === selfSeat()) return false // your own sounds already played under your hands
       const def = SOUNDS[ev.k]
       if (!def) return false
-      const sound = ev.k === 'fire' ? (ev.gun === 'rifle' ? 'rifle' : 'gunshot') : def[0]
+      const sound = ev.k === 'fire' ? (ev.gun === 'rifle' || ev.gun === 'shotgun' ? ev.gun : 'gunshot') : def[0]
       if (clock - (last[ev.k] ?? -9) < EVERY) return false
       last[ev.k] = clock
       const where = remotes.positionOf(ev.seat, vec)

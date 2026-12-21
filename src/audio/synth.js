@@ -417,6 +417,13 @@ export function click(sr) {
 const WHISTLES = {
   'whistle-chime': { band: 900, q: 0.5, breath: 0.14, pipes: [[261.6, 0.26], [329.6, 0.22], [392, 0.2], [466.2, 0.15], [523.3, 0.12]] },
   'whistle-shriek': { band: 2700, q: 0.9, breath: 0.26, pipes: [[1046.5, 0.34], [1174.7, 0.3], [2093, 0.06]] },
+  // Part D: one per route set (SHOP.items `finish`).
+  'whistle-dust': { band: 1800, q: 0.8, breath: 0.22, pipes: [[587.3, 0.34], [622.3, 0.3]] }, // a two-pipe wail that beats like a howl
+  'whistle-canyon': { band: 700, q: 0.5, breath: 0.15, pipes: [[196, 0.32], [246.9, 0.26], [293.7, 0.2]] }, // three deep pipes
+  'whistle-silver': { band: 2200, q: 0.7, breath: 0.12, pipes: [[659.3, 0.28], [830.6, 0.24], [987.8, 0.2], [1318.5, 0.1]] }, // a bright major chord
+  'whistle-trestle': { band: 500, q: 0.45, breath: 0.2, pipes: [[146.8, 0.38], [174.6, 0.2], [220, 0.12]] }, // a long low moan
+  'whistle-thunder': { band: 1200, q: 0.4, breath: 0.32, pipes: [[311.1, 0.3], [370, 0.28], [466.2, 0.24], [554.4, 0.16]] }, // hard and wide, lots of steam
+  'whistle-gold': { band: 1300, q: 0.55, breath: 0.1, pipes: [[392, 0.22], [493.9, 0.2], [587.3, 0.18], [740, 0.14], [880, 0.1], [987.8, 0.06]] }, // six soft pipes
 }
 export function whistleLoop(sr, kind = '') {
   const W = WHISTLES[kind] ?? { band: 1500, q: 0.6, breath: 0.18, pipes: [[440, 0.32], [523.3, 0.26], [659.3, 0.22], [880, 0.08]] }
@@ -1377,6 +1384,40 @@ export function rifleShot(sr, variant) {
   partial(d, sr, 0, 48 + variant * 4, 0.14, 1)
   partial(d, sr, 0, 96, 0.06, 0.4)
   return normalize(d, 0.98)
+}
+
+// Part D: the double-barrel shotgun: a wide, low boom (no supersonic crack), a chesty thump and a short rolling tail.
+export function shotgunShot(sr, variant) {
+  const rand = mulberry32(5300 + variant)
+  const len = Math.floor(sr * 1.1)
+  const d = new Float32Array(len)
+  noiseHit(d, sr, 0, 0.02, 0.003, 0.9, rand) // the blast front
+  const body = noise(len, rand)
+  biquad(body, sr, 'lowpass', 600 + variant * 70, 0.7)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    const echo = t > 0.26 ? Math.exp(-(t - 0.26) / 0.3) * 0.18 : 0
+    d[i] += body[i] * (Math.exp(-t / 0.11) * 1.1 + Math.exp(-t / 0.4) * 0.2 + echo)
+  }
+  partial(d, sr, 0, 38 + variant * 3, 0.18, 1.2) // the thump
+  partial(d, sr, 0, 76, 0.08, 0.5)
+  return normalize(d, 1)
+}
+
+// Part D: the spyglass drawn: a brass tube slides out (a short scrape) and seats with a click.
+export function spyglass(sr, variant) {
+  const rand = mulberry32(5400 + variant)
+  const len = Math.floor(sr * 0.3)
+  const d = new Float32Array(len)
+  const slide = noise(len, rand)
+  biquad(slide, sr, 'bandpass', 3200 + variant * 300, 2)
+  for (let i = 0; i < len; i++) {
+    const t = i / sr
+    d[i] += slide[i] * (t < 0.16 ? 0.3 * (t / 0.16) : 0)
+  }
+  noiseHit(d, sr, 0.18, 0.006, 0.001, 0.8, rand)
+  partial(d, sr, 0.18, 2600, 0.03, 0.4)
+  return normalize(d, 0.55)
 }
 
 // The bolt worked: up, back (a slide), forward, down (a clack).

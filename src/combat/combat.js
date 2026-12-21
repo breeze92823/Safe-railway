@@ -4,6 +4,7 @@ import { vibrate } from '../audio/engineAudio.js'
 import { inputState, onKey, setStunned } from '../input.js'
 import { player } from '../player.js'
 import { createCombatUi } from './ui.js'
+import { GEAR } from '../shop/gear.js'
 
 // The player's side of a fight (Phase 7).
 //
@@ -56,6 +57,7 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
   const p3 = new Vector3()
   const wp = new Vector3()
   const right = new Vector3()
+  const up = new Vector3() // Part D: the shotgun cone's second axis
   const inv = new Matrix4()
   const lo = new Vector3()
   const ld = new Vector3()
@@ -170,7 +172,10 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
       extra.hit(d)
       return
     }
-    if (probe.kind === 'rider' || probe.kind === 'horse') {
+    // Part D: the shotgun throws a cone of pellets at the riders (the centre ray still decides an outlaw on foot or the bundle).
+    if (gun.stats.pellets > 1 && probe.kind !== 'outlaw') {
+      if (pellets()) return
+    } else if (probe.kind === 'rider' || probe.kind === 'horse') {
       riders.hit(probe.res, d, gun.stats.damage)
       return
     }
@@ -193,6 +198,36 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
         break
       }
     }
+  }
+
+  // Part D: one shotgun blast (WEAPONS.shotgun.spread 0.025 rad: about 1.5 m across at 30 m). Each pellet is its own ray inside a cone (no allocation: the direction is jittered in place); a bandit
+  // standing on the train (a jumper) that takes a pellet is thrown back along the shot (`knock`, bandits/jumpers.js blasted). Returns
+  // true when any pellet found a rider.
+  const pd = new Vector3()
+  const knocked = new Set()
+  let knock = null
+  function pellets() {
+    const S = gun.stats
+    let any = false
+    knocked.clear()
+    for (let i = 0; i < S.pellets; i++) {
+      const a = Math.random() * Math.PI * 2
+      const r = i === 0 ? 0 : Math.sqrt(Math.random()) * S.spread // the first pellet flies true: an aimed shot always lands one
+      // A small cone about d: two perpendicular axes from the view (right and up).
+      right.setFromMatrixColumn(camera.matrixWorld, 0)
+      up.setFromMatrixColumn(camera.matrixWorld, 1)
+      pd.copy(d).addScaledVector(right, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).normalize()
+      const res = riders.raycast(o, pd, Math.min(S.range, probe.block))
+      if (!res) continue
+      any = true
+      const rider = res.r
+      riders.hit(res, pd, S.damage)
+      if (rider?.jumper && rider.onTrain && !knocked.has(rider) && knock) {
+        knocked.add(rider)
+        knock(rider, pd)
+      }
+    }
+    return any
   }
 
   // --- Being shot at (riders.js / reveal.js) ---
@@ -231,6 +266,15 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
     const base = accuracy ?? cover(muzzle.x, muzzle.z)
     const k = base * Math.pow(0.5, dist / A.far)
     if (st.down < 0 && Math.random() < k) {
+      // Part D: armoured plates on the coach sides stop a share of what would hit you in a coach or on its roof.
+      if (GEAR.plates > 0 && player.riding && COACHES.includes(riding.carIndex) && Math.random() < GEAR.plates) {
+        chest(out)
+        out.y -= 0.6
+        chestP.set(muzzle.x - out.x, 0, muzzle.z - out.z).normalize()
+        effects.impact('metal', out.x, out.y, out.z, chestP.x, 0.3, chestP.z)
+        sfx.play('ricochet', out)
+        return false
+      }
       damage((BANDITS.damage[0] + Math.random() * (BANDITS.damage[1] - BANDITS.damage[0])) * damageScale, muzzle)
       return true
     }
@@ -449,6 +493,10 @@ export function createCombat({ camera, canvas, gun, riding, train, terrain, stat
       return player.ducking
     },
     toast: (t, s) => ui.toast(t, s),
+    // Part D: fn(rider, dir) for a shotgun pellet that finds a bandit standing on the train (main.js: jumpers.blasted).
+    setKnock(fn) {
+      knock = fn
+    },
     set damageScale(v) {
       damageScale = v
     },

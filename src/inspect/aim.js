@@ -16,6 +16,7 @@ import { Kit } from '../station/kit.js'
 // Phase 10: a second gun, the rifle (WEAPONS.rifle): its own long model (body + a bolt that
 // cycles after each shot), slower fire, heavier kick, deeper crack, its own magazine and zoom.
 // setWeapon() swaps with a dip out of view and back; setSleeve() repaints the coat sleeves.
+// Part D: the double-barrel shotgun (WEAPONS.shotgun): side-by-side barrels, two shells, a hard shove into the shoulder.
 
 const G = GUN
 
@@ -69,6 +70,28 @@ function rifleGeo() {
   bolt.cyl(0.022, -0.006, 0.016, 0.006, 0.03, dark, 6, 0, Math.PI / 2) // handle
   bolt.box(0.04, -0.014, 0.016, 0.014, 0.014, 0.014, dark) // knob
   return { body: k.merge(), bolt: bolt.merge() }
+}
+
+// Part D: the double-barrel shotgun. Origin at the grip, barrels along -z (muzzles at z = -0.5), stock back to +z.
+function shotgunGeo() {
+  const steel = '#474c53'
+  const dark = '#222428'
+  const wood = '#6e4322'
+  const brass = '#c9a040'
+  const k = new Kit()
+  for (const x of [-0.012, 0.012]) k.cyl(x, 0.036, -0.27, 0.012, 0.44, steel, 10, Math.PI / 2) // the two barrels
+  k.box(0, 0.05, -0.27, 0.008, 0.006, 0.44, dark) // the rib between them
+  k.box(0, 0.016, -0.2, 0.034, 0.024, 0.24, wood) // fore-end
+  k.box(0, 0.03, -0.02, 0.04, 0.05, 0.1, steel) // action
+  k.box(0, 0.062, 0.0, 0.012, 0.012, 0.03, dark) // top lever
+  k.box(0, 0.058, -0.49, 0.006, 0.008, 0.008, brass) // bead sight
+  k.box(0, -0.035, 0.035, 0.006, 0.04, 0.03, dark) // trigger guard
+  k.box(-0.004, -0.035, 0.018, 0.004, 0.026, 0.006, dark, 0.3) // front trigger
+  k.box(0.004, -0.035, 0.03, 0.004, 0.026, 0.006, dark, 0.3) // back trigger
+  k.box(0, -0.028, 0.07, 0.034, 0.07, 0.06, wood, 0.5, 0, 0) // wrist
+  k.box(0, -0.024, 0.16, 0.038, 0.1, 0.14, wood, 0.12, 0, 0) // stock
+  k.box(0, -0.03, 0.234, 0.039, 0.102, 0.008, dark, 0.12, 0, 0) // butt plate
+  return k.merge()
 }
 
 function handGeo(skin, sleeve) {
@@ -129,9 +152,11 @@ export function createAim({ camera, scene, particles, sfx }) {
   const rifleG = new Group()
   rifleG.add(rifleBody, bolt)
   rifleG.visible = false
-  gun.add(revolverG, rifleG, flash)
+  const shotgunBody = new Mesh(shotgunGeo(), mat) // Part D
+  shotgunBody.visible = false
+  gun.add(revolverG, rifleG, shotgunBody, flash)
   root.add(gun, hand)
-  for (const m of [body, drum, hammer, hand, flash, rifleBody, bolt]) {
+  for (const m of [body, drum, hammer, hand, flash, rifleBody, bolt, shotgunBody]) {
     m.frustumCulled = false
     m.renderOrder = 10
   }
@@ -153,7 +178,7 @@ export function createAim({ camera, scene, particles, sfx }) {
     flashT: 0,
     ammo: G.rounds,
     weapon: 'revolver',
-    ammoBy: { revolver: WEAPONS.revolver.rounds, rifle: WEAPONS.rifle.rounds },
+    ammoBy: { revolver: WEAPONS.revolver.rounds, rifle: WEAPONS.rifle.rounds, shotgun: WEAPONS.shotgun.rounds },
     next: '', // weapon to switch to at the bottom of a swap dip
     swapT: -1, // s into a swap, -1 = none
     cool: 0, // s until the next shot may fire
@@ -177,7 +202,8 @@ export function createAim({ camera, scene, particles, sfx }) {
     st.ammo = st.ammoBy[name]
     revolverG.visible = name === 'revolver'
     rifleG.visible = name === 'rifle'
-    flash.position.set(0, name === 'rifle' ? 0.035 : 0.02, name === 'rifle' ? -0.6 : -0.25)
+    shotgunBody.visible = name === 'shotgun'
+    flash.position.set(0, name === 'revolver' ? 0.02 : 0.035, name === 'rifle' ? -0.6 : name === 'shotgun' ? -0.52 : -0.25)
     st.reload = -1
     st.boltT = 1
   }
@@ -189,7 +215,7 @@ export function createAim({ camera, scene, particles, sfx }) {
   }
 
   return {
-    // Phase 10: which gun is in hand ('revolver' | 'rifle'). Drawn: a dip out of view and back.
+    // Phase 10: which gun is in hand ('revolver' | 'rifle' | 'shotgun'). Drawn: a dip out of view and back.
     setWeapon(name) {
       if (!WEAPONS[name] || name === (st.next || st.weapon)) return
       if (st.drawn < 0.05) {
@@ -265,23 +291,25 @@ export function createAim({ camera, scene, particles, sfx }) {
       if (st.weapon === 'rifle') {
         st.boltT = 0
         st.boltSound = false
+      } else if (st.weapon === 'shotgun') {
+        // no moving parts: the kick and a big flash carry it
       } else {
         st.hammer = 1
         st.drumT = 0
       }
-      st.flashT = G.flash * (st.weapon === 'rifle' ? 1.3 : 1)
+      st.flashT = G.flash * (st.weapon === 'rifle' ? 1.3 : st.weapon === 'shotgun' ? 1.6 : 1)
       flash.visible = true
       flash.rotation.z = Math.random() * Math.PI
-      const s = 0.8 + Math.random() * 0.5
+      const s = (0.8 + Math.random() * 0.5) * (st.weapon === 'shotgun' ? 1.5 : 1)
       flash.scale.set(s, s, s)
       sfx.play(W.sound, null)
       for (const fn of fireListeners) fn(st.weapon)
       // Sparks and smoke at the muzzle (world space).
       flash.getWorldPosition(muzzle)
       camera.getWorldDirection(dir)
-      for (let i = 0; i < 5; i++) particles.emit('spark', muzzle.x, muzzle.y, muzzle.z, dir.x * 6 + (Math.random() - 0.5) * 2, dir.y * 6 + Math.random() * 1.5, dir.z * 6 + (Math.random() - 0.5) * 2, 0.4)
-      particles.emit('smoke', muzzle.x, muzzle.y, muzzle.z, dir.x * 0.6, 0.3, dir.z * 0.6, 0.18)
-      if (st.ammo === 0) setTimeout(reload, st.weapon === 'rifle' ? 950 : 450)
+      for (let i = 0, n = st.weapon === 'shotgun' ? 9 : 5; i < n; i++) particles.emit('spark', muzzle.x, muzzle.y, muzzle.z, dir.x * 6 + (Math.random() - 0.5) * 2, dir.y * 6 + Math.random() * 1.5, dir.z * 6 + (Math.random() - 0.5) * 2, 0.4)
+      particles.emit('smoke', muzzle.x, muzzle.y, muzzle.z, dir.x * 0.6, 0.3, dir.z * 0.6, st.weapon === 'shotgun' ? 0.3 : 0.18)
+      if (st.ammo === 0) setTimeout(reload, st.weapon === 'revolver' ? 450 : 950)
       return true
     },
     // Per frame, after the camera is placed. yaw: the camera's yaw (rad) for sway lag.
@@ -346,7 +374,7 @@ export function createAim({ camera, scene, particles, sfx }) {
         dip = Math.sin(Math.PI * Math.min(1, k)) * 0.06
         spin = smooth(Math.min(1, k * 1.3)) * Math.PI * 4
         const clicks = Math.floor(k * 8)
-        if (clicks > (st.clicks ?? 0) && clicks <= 6) {
+        if (clicks > (st.clicks ?? 0) && clicks <= W.rounds) {
           st.clicks = clicks
           sfx.play('click', null, { rate: 1.6 })
         }

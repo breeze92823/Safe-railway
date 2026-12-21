@@ -2,7 +2,7 @@
 // here may throw when the SDK is missing: a blocked sdk.bloxity.io leaves the
 // game fully playable on the default avatar and keyboard controls.
 // Docs: https://docs.bloxity.io/#html5
-import { GAME_SLUG, GAME_TITLE, SETTINGS, DEV_MODE, coerceSetting } from './config.js'
+import { GAME_SLUG, GAME_TITLE, LEADERBOARDS, SETTINGS, DEV_MODE, coerceSetting } from './config.js'
 
 export function sdk() {
   if (DEV_MODE) return null
@@ -156,6 +156,14 @@ export function init() {
       if (typeof off === 'function') unsubscribers.push(off)
     }
     SDK.settings.triggerAll?.()
+
+    // Part D: declare the leaderboards right after init, so Boxity shows its trophy button (it draws the panel; the game never draws
+    // its own). Scores are reported by the save server from the runs it accepted, never from here.
+    try {
+      SDK.leaderboard?.define?.(LEADERBOARDS)
+    } catch (err) {
+      console.warn('[bloxity] leaderboard.define failed', err)
+    }
 
     unsubscribers.push(SDK.auth.onUserChanged(onUser))
 

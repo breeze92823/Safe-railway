@@ -1,5 +1,6 @@
 import { Vector3 } from 'three'
-import { ATTACKS, BOSS, COMBAT, CREW_SIZE, REVEAL } from '../config.js'
+import { ATTACKS, BOSS, COMBAT, CREW_SIZE, REVEAL, SPYGLASS } from '../config.js'
+import { GEAR } from '../shop/gear.js'
 import { crewSize } from '../crewSize.js'
 
 // The attack director (Phase 7). 1-4 bandit attacks per run (a run is run/run.js
@@ -71,7 +72,15 @@ export function createDirector({ riders, combat, passengers, stations, train, ef
     for (const fn of listeners.warn) fn(st.riders)
     sfx.play('bugle', null)
     setTimeout(() => sfx.play('shout', null, { rate: 0.95 + Math.random() * 0.2 }), 600)
-    hud.banner('Bandits!', 'Riders coming in fast', 'bad', 2.4)
+    if (GEAR.spyglass) {
+      // Part D: the spyglass sees them further out: more warning (solo: a crew's attacks are timed by the room) and who rides where.
+      if (!script) st.length += SPYGLASS.extra
+      let left = 0
+      let right = 0
+      for (const r of riders.pool) if (r.alive && r.mount) r.side > 0 ? right++ : left++
+      sfx.play('spyglass', null)
+      hud.banner(`Spyglass: ${left + right} riders`, `${left} on the left, ${right} on the right${script ? '' : ` \u00b7 ${Math.round(st.length)} s out`}`, 'bad', SPYGLASS.banner)
+    } else hud.banner('Bandits!', 'Riders coming in fast', 'bad', 2.4)
     combat.alarm()
     music.request('tension', 'warn', true)
     request('attack', true)

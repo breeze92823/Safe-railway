@@ -1,13 +1,15 @@
-import { BOILER, ENGINE, LASSO, SHOP, UPGRADES } from '../config.js'
+import { BOILER, ENGINE, LASSO, SHOP, WEAPONS, levelStat } from '../config.js'
 import { currentRoute, tenderShovels } from '../routes.js'
-import { ITEMS, owns } from '../save/progress.js'
+import { ITEMS, levelOf, owns } from '../save/progress.js'
+import { GEAR } from './gear.js'
 
 // Puts what the player owns and wears into the game (Phase 10), at once and only when it changes:
 //   - Upgrades set the live tunables the systems already read each use (LASSO.range, BOILER.warning,
-//     ENGINE.brakeLag, BOILER.start.coal), always from the base values saved here at start, so
-//     applying twice (or after a refund by the server) can never stack.
+//     ENGINE.brakeLag, BOILER.start.coal, WEAPONS.rifle.reloadTime ...), always from the base values saved here at start, so
+//     applying twice (or after a refund by the server) can never stack. Part D: an item's level picks its numbers
+//     (LEVELS.stats, level 1 = the Phase 10 upgrade).
 //   - Equipped items call into their system: the gun in hand, the engine paint, the coat sleeves
-//     on the gun hand, the whistle sound.
+//     on the gun hand, the whistle sound. Gear (spyglass, plates) goes into GEAR (shop/gear.js).
 // Nothing here runs per frame.
 
 const BASE = {
@@ -21,7 +23,7 @@ const BASE = {
 }
 export const baseValues = BASE
 
-export function createLoadout({ gun, train, sfx }) {
+export function createLoadout({ gun, train, sfx, plates: platesView = null }) {
   let key = ''
   let last = null
   return {
@@ -31,22 +33,33 @@ export function createLoadout({ gun, train, sfx }) {
     },
     apply(p, force = false) {
       last = p
-      const k = `${currentRoute().id}|${p.owned.join(',')}|${Object.keys(p.train).join(',')}|${Object.values(p.equipped).join(',')}`
+      const k = `${currentRoute().id}|${p.owned.join(',')}|${Object.keys(p.train).join(',')}|${Object.values(p.equipped).join(',')}|${JSON.stringify(p.levels ?? {})}`
       if (k === key && !force) return false
       key = k
       // Weapons.
-      const lasso2 = owns(p, 'lasso2')
-      const L = UPGRADES.lasso2
-      LASSO.range = lasso2 ? L.range : BASE.range
-      LASSO.railRange = lasso2 ? L.railRange : BASE.railRange
-      LASSO.drag.closing = lasso2 ? L.closing : BASE.closing
-      LASSO.tug.rider.pull = lasso2 ? L.pull : BASE.pull
-      gun.setOwned({ rifle: owns(p, 'rifle') })
+      const lasso = levelOf(p, 'lasso2')
+      LASSO.range = lasso ? levelStat('lasso2', 'range', lasso) : BASE.range
+      LASSO.railRange = lasso ? levelStat('lasso2', 'railRange', lasso) : BASE.railRange
+      LASSO.drag.closing = lasso ? levelStat('lasso2', 'closing', lasso) : BASE.closing
+      LASSO.tug.rider.pull = lasso ? levelStat('lasso2', 'pull', lasso) : BASE.pull
+      const rifle = Math.max(1, levelOf(p, 'rifle'))
+      WEAPONS.rifle.reloadTime = levelStat('rifle', 'reloadTime', rifle)
+      WEAPONS.rifle.range = levelStat('rifle', 'range', rifle)
+      const shotgun = Math.max(1, levelOf(p, 'shotgun'))
+      WEAPONS.shotgun.pellets = levelStat('shotgun', 'pellets', shotgun)
+      WEAPONS.shotgun.range = levelStat('shotgun', 'range', shotgun)
+      gun.setOwned({ rifle: owns(p, 'rifle'), shotgun: owns(p, 'shotgun') })
       gun.setWeapon(p.equipped.gun)
+      GEAR.spyglass = owns(p, 'spyglass')
       // Train.
-      BOILER.warning = owns(p, 'boiler') ? UPGRADES.boiler.warning : BASE.warning
-      ENGINE.brakeLag = owns(p, 'brake') ? UPGRADES.brake.brakeLag : BASE.brakeLag
+      const boiler = levelOf(p, 'boiler')
+      const brake = levelOf(p, 'brake')
+      BOILER.warning = boiler ? levelStat('boiler', 'warning', boiler) : BASE.warning
+      ENGINE.brakeLag = brake ? levelStat('brake', 'brakeLag', brake) : BASE.brakeLag
       BOILER.start.coal = tenderShovels(currentRoute(), owns(p, 'tender'))
+      const plates = levelOf(p, 'plates')
+      GEAR.plates = plates ? levelStat('plates', 'block', plates) : 0
+      platesView?.set(plates > 0)
       // Cosmetics.
       const paint = ITEMS.get(p.equipped.paint) ?? ITEMS.get(SHOP.defaults.paint)
       train.setPaint(paint.color)

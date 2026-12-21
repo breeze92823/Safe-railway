@@ -1,6 +1,6 @@
-import { BOILER, ENGINE, LASSO, SHOP, UPGRADES, WEAPONS } from '../config.js'
+import { RANKS, SHOP, SPYGLASS, ATTACKS, WEAPONS, levelPrice, levelStat, rankOf } from '../config.js'
 import { currentRoute, tenderShovels } from '../routes.js'
-import { ITEMS, isEquipped, owns } from '../save/progress.js'
+import { ITEMS, isEquipped, levelOf, lockedBy, owns } from '../save/progress.js'
 import { baseValues as B } from './loadout.js'
 
 // The depot store (Phase 10). Opened at a stop (the platform panel's SHOP button, key B) or from
@@ -11,6 +11,8 @@ import { baseValues as B } from './loadout.js'
 // The DOM is built once; switching tabs flips a class on three prebuilt lists and a refresh writes
 // only text or classes that changed, so tabs never re-layout the page. A purchase gives, within
 // the same tap: the till sound, the row's pop, a coin burst from the button and a buzz.
+// Part D: an item with levels gets a second button (LEVEL n -> n+1, $price; tap again to confirm) and its stats read
+// "now -> next level"; an item that needs a route says which (Route 3 open / Finish Route 2); the header shows the crew rank.
 
 const money = (n) => `$${n.toLocaleString('en-US')}`
 
@@ -22,43 +24,57 @@ function el(tag, cls, parent, text) {
   return e
 }
 
-// --- What each item changes: [label, before, after] ---------------------------------------
-function statsOf(id) {
+// --- What each item changes: [label, now, next] ---------------------------------------------
+// level: the item's level now (0 = not owned). Not owned: the stock numbers -> level 1. Owned: level n -> n + 1 ('' at the top).
+const pct = (v) => `${Math.round(v * 100)}%`
+function statsOf(id, level = 0) {
   const R = WEAPONS.revolver
-  const F = WEAPONS.rifle
-  const L = UPGRADES.lasso2
   const leg = currentRoute().shovelsPerLeg
+  const L = (key, n) => levelStat(id, key, n)
+  const nx = (key, f = (v) => v) => (level >= 5 ? '' : f(L(key, level + 1)))
   switch (id) {
     case 'rifle':
-      return [
-        ['Range', `${R.range} m`, `${F.range} m`],
-        ['Damage', `${R.damage}\u00d7`, `${F.damage}\u00d7`],
-        ['Time between shots', `${R.interval} s`, `${F.interval} s`],
-        ['Rounds', R.rounds, F.rounds],
-        ['Aim zoom', `${R.zoom}\u00d7`, `${F.zoom}\u00d7`],
-      ]
+      if (!level)
+        return [
+          ['Range', `${R.range} m`, `${L('range', 1)} m`],
+          ['Damage', `${R.damage}\u00d7`, `${WEAPONS.rifle.damage}\u00d7`],
+          ['Time between shots', `${R.interval} s`, `${WEAPONS.rifle.interval} s`],
+          ['Rounds', R.rounds, WEAPONS.rifle.rounds],
+          ['Aim zoom', `${R.zoom}\u00d7`, `${WEAPONS.rifle.zoom}\u00d7`],
+        ]
+      return [['Reload', `${L('reloadTime', level)} s`, nx('reloadTime', (v) => `${v} s`)], ['Range', `${L('range', level)} m`, nx('range', (v) => `${v} m`)]]
+    case 'shotgun':
+      if (!level)
+        return [
+          ['Pellets a shot', 1, L('pellets', 1)],
+          ['Range', `${R.range} m`, `${L('range', 1)} m`],
+          ['Shells', R.rounds, WEAPONS.shotgun.rounds],
+          ['On a roof', 'hits', 'throws him off'],
+        ]
+      return [['Pellets a shot', L('pellets', level), nx('pellets')], ['Range', `${L('range', level)} m`, nx('range', (v) => `${v} m`)]]
     case 'revolver':
       return [['Range', `${R.range} m`, ''], ['Rounds', R.rounds, '']]
     case 'lasso2':
       return [
-        ['Throw range', `${B.range} m`, `${L.range} m`],
-        ['Reach to the train', `${B.railRange} m`, `${L.railRange} m`],
-        ['Reel-in speed', `${B.closing} m/s`, `${L.closing} m/s`],
-        ['Tug on a rider', B.pull, L.pull],
+        ['Throw range', `${level ? L('range', level) : B.range} m`, level >= 5 ? '' : `${L('range', level + 1)} m`],
+        ['Reach to the train', `${level ? L('railRange', level) : B.railRange} m`, level >= 5 ? '' : `${L('railRange', level + 1)} m`],
+        ['Reel-in speed', `${level ? L('closing', level) : B.closing} m/s`, level >= 5 ? '' : `${L('closing', level + 1)} m/s`],
+        ['Tug on a rider', level ? L('pull', level) : B.pull, level >= 5 ? '' : L('pull', level + 1)],
       ]
+    case 'spyglass':
+      return [['Warning before an attack', `${ATTACKS.warn[0]}-${ATTACKS.warn[1]} s`, `+${SPYGLASS.extra} s (solo)`], ['Riders counted by side', 'no', 'yes']]
     case 'tender':
       return [['Tender', `${tenderShovels(currentRoute(), false)} shovels (${(tenderShovels(currentRoute(), false) / leg).toFixed(1)} legs)`, `${tenderShovels(currentRoute(), true)} shovels (${(tenderShovels(currentRoute(), true) / leg).toFixed(1)} legs)`]]
     case 'boiler':
-      return [['Red-zone warning', `${B.warning} s`, `${UPGRADES.boiler.warning} s`]]
+      return [['Red-zone warning', `${level ? L('warning', level) : B.warning} s`, level >= 5 ? '' : `${L('warning', level + 1)} s`]]
     case 'brake':
-      return [['Brake lag', `${B.brakeLag} s`, `${UPGRADES.brake.brakeLag} s`]]
+      return [['Brake lag', `${level ? L('brakeLag', level) : B.brakeLag} s`, level >= 5 ? '' : `${L('brakeLag', level + 1)} s`]]
+    case 'plates':
+      return [['Shots stopped (coaches, roofs)', level ? pct(L('block', level)) : '0%', level >= 5 ? '' : pct(L('block', level + 1))]]
     default:
       return []
   }
 }
-void BOILER
-void ENGINE
-void LASSO
 
 // --- Icons: small canvases painted once --------------------------------------------------
 function paintIcon(c, kind, color) {
@@ -198,6 +214,41 @@ function paintIcon(c, kind, color) {
         g.stroke()
       }
       break
+    case 'shotgun': // Part D
+      rr(4, 24, 42, 4, 2, '#4a4f56')
+      rr(4, 29, 42, 4, 2, '#3c4046')
+      rr(14, 32, 20, 5, 2, '#6e4322')
+      rr(36, 23, 10, 12, 2, '#33373d')
+      g.fillStyle = '#6e4322'
+      g.beginPath()
+      g.moveTo(44, 30)
+      g.lineTo(60, 36)
+      g.lineTo(60, 48)
+      g.lineTo(44, 38)
+      g.fill()
+      break
+    case 'spyglass':
+      g.save()
+      g.translate(32, 32)
+      g.rotate(-0.5)
+      rr(-26, -5, 18, 10, 2, '#8f6c1c')
+      rr(-9, -6.5, 18, 13, 2, '#c9a040')
+      rr(8, -8, 18, 16, 3, '#a07a24')
+      rr(24, -9, 4, 18, 1, '#3a3f46')
+      g.restore()
+      break
+    case 'plates':
+      rr(6, 16, 52, 32, 3, '#2e3740')
+      for (const [x, y] of [[8, 18], [33, 18], [8, 33], [33, 33]]) {
+        rr(x, y, 23, 13, 2, '#4a4f55')
+        g.fillStyle = '#9aa0a8'
+        for (const [dx, dy] of [[3, 3], [20, 3], [3, 10], [20, 10]]) {
+          g.beginPath()
+          g.arc(x + dx, y + dy, 1.4, 0, Math.PI * 2)
+          g.fill()
+        }
+      }
+      break
     default: // locked rows: a padlock
       rr(18, 28, 28, 24, 5, '#6b6258')
       g.strokeStyle = '#6b6258'
@@ -220,6 +271,7 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
   const wallet = el('div', 'shop-wallet', head)
   el('i', 'shop-coin-icon', wallet)
   const walletVal = el('b', '', wallet, '$0')
+  const rankEl = el('div', 'shop-rank', head) // Part D: the crew rank (from reputation), a badge and a title
   const mapB = onMap ? el('button', 'shop-close shop-map', head, 'MAP') : null // Phase 11: the route map
   if (mapB) {
     mapB.type = 'button'
@@ -254,17 +306,14 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
     const mid = el('div', 'shop-mid', r)
     el('div', 'shop-name', mid, it.name)
     el('div', 'shop-desc', mid, it.train ? `${it.desc} \u00b7 owned by the train` : it.desc)
-    const stats = statsOf(it.id)
-    if (stats.length) {
+    // Stat lines are built for the longest form the item can show and rewritten when its level changes (refresh).
+    const statEls = []
+    const n0 = Math.max(statsOf(it.id, 0).length, it.levels ? statsOf(it.id, 1).length : 0)
+    if (n0) {
       const sl = el('div', 'shop-stats', mid)
-      for (const [label, a, b] of stats) {
+      for (let i = 0; i < n0; i++) {
         const line = el('div', 'shop-stat', sl)
-        el('span', 'k', line, label)
-        el('span', 'a', line, String(a))
-        if (b !== '') {
-          el('span', 'arrow', line, '\u2192')
-          el('b', 'b', line, String(b))
-        }
+        statEls.push({ line, k: el('span', 'k', line), a: el('span', 'a', line), arrow: el('span', 'arrow', line, '\u2192'), b: el('b', 'b', line), text: '' })
       }
     }
     const right = el('div', 'shop-right', r)
@@ -276,11 +325,20 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
     }
     const btn = el('button', 'shop-buy', right, '')
     btn.type = 'button'
-    const row = { it, r, btn, preview, label: '', cls: '', armedT: 0 }
+    let lvBtn = null
+    if (it.levels) {
+      lvBtn = el('button', 'shop-buy shop-level hidden', right, '')
+      lvBtn.type = 'button'
+    }
+    const row = { it, r, btn, lvBtn, statEls, statLevel: -1, preview, label: '', cls: '', armedT: 0, lvLabel: '', lvCls: '', lvArmedT: 0 }
     rows.push(row)
     btn.addEventListener('pointerup', (e) => {
       e.preventDefault()
       press(row)
+    })
+    lvBtn?.addEventListener('pointerup', (e) => {
+      e.preventDefault()
+      pressLevel(row)
     })
     preview?.addEventListener('pointerup', (e) => {
       e.preventDefault()
@@ -302,7 +360,7 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
   const coins = []
   for (let i = 0; i < SHOP.burst.high; i++) coins.push({ e: el('i', 'shop-coin hidden', root), flip: false })
 
-  const st = { open: false, tab: '', wallet: -1, from: '', status: '' }
+  const st = { open: false, tab: '', wallet: -1, from: '', status: '', rank: -1 }
   // Keep taps on the store from reaching the game (look drag, fire).
   for (const ev of ['pointerdown', 'pointermove', 'wheel', 'touchstart']) root.addEventListener(ev, (e) => e.stopPropagation(), { passive: true })
   root.addEventListener('pointerup', (e) => {
@@ -340,19 +398,49 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
     body.scrollTop = 0
   }
 
+  function setStats(row, level) {
+    if (row.statLevel === level && row.statRoute === currentRoute().id) return
+    row.statLevel = level
+    row.statRoute = currentRoute().id
+    const stats = statsOf(row.it.id, level)
+    row.statEls.forEach((s, i) => {
+      const [k, a, b] = stats[i] ?? ['', '', '']
+      s.line.classList.toggle('hidden', !k)
+      s.k.textContent = k
+      s.a.textContent = String(a)
+      s.arrow.classList.toggle('hidden', b === '')
+      s.b.textContent = String(b)
+    })
+  }
+
   function refresh() {
     const p = saves.progress
     if (p.wallet !== st.wallet) {
       st.wallet = p.wallet
       walletVal.textContent = money(p.wallet)
     }
+    const rk = rankOf(p.rep)
+    if (rk !== st.rank) {
+      st.rank = rk
+      const R = RANKS[rk]
+      const next = RANKS[rk + 1]
+      rankEl.textContent = R.name
+      rankEl.style.setProperty('--badge', R.badge)
+      rankEl.title = next ? `Rank ${rk + 1} of ${RANKS.length}: ${next.name} at reputation ${next.rep}` : 'The top rank'
+    }
     for (const row of rows) {
       const it = row.it
       const own = owns(p, it.id)
       const on = isEquipped(p, it.id)
+      const level = it.levels ? levelOf(p, it.id) : own ? 1 : 0
+      setStats(row, level)
+      const why = own ? '' : lockedBy(p, it)
       let label
       let cls
-      if (own) {
+      if (why) {
+        label = why === 'route' ? `Opens on Route ${it.minRoute}` : `Finish Route ${it.finish}`
+        cls = 'short locked'
+      } else if (own) {
         if (!it.slot) {
           label = 'In use'
           cls = 'done'
@@ -378,6 +466,26 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
         row.btn.className = `shop-buy ${cls}`
         row.cls = cls
         row.r.classList.toggle('owned', own)
+      }
+      if (row.lvBtn) {
+        // The level button: shown once owned. LEVEL n/5 -> raise for $x, or MAX.
+        let lv = ''
+        let lc = 'hidden'
+        if (own) {
+          if (level >= it.levels) {
+            lv = `Level ${level}/${it.levels} \u00b7 max`
+            lc = 'done'
+          } else {
+            const cost = levelPrice(it, level + 1)
+            lv = row.lvArmedT > 0 ? `Tap again: ${money(cost)}` : `Level ${level} \u2192 ${level + 1}: ${money(cost)}`
+            lc = row.lvArmedT > 0 ? 'confirm' : p.wallet >= cost ? 'buy' : 'buy short'
+          }
+        }
+        if (lv !== row.lvLabel) row.lvBtn.textContent = row.lvLabel = lv
+        if (lc !== row.lvCls) {
+          row.lvBtn.className = `shop-buy shop-level ${lc}`
+          row.lvCls = lc
+        }
       }
     }
   }
@@ -420,7 +528,7 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
       }
       return
     }
-    if (it.page !== undefined || p.wallet < (it.train && chip ? 1 : it.price)) {
+    if (it.page !== undefined || lockedBy(p, it) || p.wallet < (it.train && chip ? 1 : it.price)) {
       sfx.no()
       row.btn.classList.remove('shake')
       void row.btn.offsetWidth
@@ -429,7 +537,7 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
     }
     if (row.armedT <= 0) {
       // First tap arms it: the button asks once.
-      for (const o of rows) o.armedT = 0
+      for (const o of rows) (o.armedT = 0), (o.lvArmedT = 0)
       row.armedT = SHOP.confirmFor
       sfx.tap()
       refresh()
@@ -462,6 +570,41 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
     refresh()
   }
 
+  // Part D: raise an owned item one level (this player pays it all, also for a train upgrade: the crew run uses the highest level aboard).
+  function pressLevel(row) {
+    const it = row.it
+    const p = saves.progress
+    const level = levelOf(p, it.id)
+    if (!level || level >= it.levels || p.wallet < levelPrice(it, level + 1)) {
+      sfx.no()
+      row.lvBtn.classList.remove('shake')
+      void row.lvBtn.offsetWidth
+      row.lvBtn.classList.add('shake')
+      return
+    }
+    if (row.lvArmedT <= 0) {
+      for (const o of rows) (o.armedT = 0), (o.lvArmedT = 0)
+      row.lvArmedT = SHOP.confirmFor
+      sfx.tap()
+      refresh()
+      return
+    }
+    row.lvArmedT = 0
+    const r = saves.act({ kind: 'buy', item: it.id, level: level + 1 })
+    if (!r.ok) {
+      sfx.no()
+      refresh()
+      return
+    }
+    sfx.till()
+    burstFrom(row.lvBtn)
+    row.r.classList.remove('pop')
+    void row.r.offsetWidth
+    row.r.classList.add('pop')
+    if (navigator.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate(SHOP.vibrate)
+    refresh()
+  }
+
   function setOpen(on, from = '') {
     if (on === st.open) return true
     if (on && !canOpen(from)) return false
@@ -469,7 +612,8 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
     st.from = from
     root.classList.toggle('hidden', !on)
     if (on) {
-      for (const o of rows) o.armedT = 0
+      for (const o of rows) (o.armedT = 0), (o.lvArmedT = 0)
+      for (const o of rows) o.statLevel = -1 // the route may have changed (the tender's numbers)
       showTab(st.tab || 'weapons')
       refresh()
       if (document.pointerLockElement) document.exitPointerLock?.()
@@ -497,6 +641,7 @@ export function createShop({ saves, sfx, quality, canOpen, onClose, onMap = null
       let changed = false
       for (const row of rows) {
         if (row.armedT > 0 && (row.armedT -= dt) <= 0) changed = true
+        if (row.lvArmedT > 0 && (row.lvArmedT -= dt) <= 0) changed = true
       }
       if (changed) refresh()
     },

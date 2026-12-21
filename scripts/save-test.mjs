@@ -1,7 +1,7 @@
 // Run: npx esbuild scripts/save-test.mjs --bundle --platform=node --format=esm --define:import.meta.env.VITE_DEV_MODE='"false"' --define:import.meta.env.DEV=false --define:import.meta.env.VITE_SAVE_URL='""' --outfile=%TEMP%/save.mjs && node %TEMP%/save.mjs
 // The client's save rules (src/save/progress.js); the backend mirrors them (test/Railway.test.ts).
-import { apply as applyRaw, fresh, migrate, payoutOf } from '../src/save/progress.js'
-import { LEDGER } from '../src/config.js'
+import { apply as applyRaw, fresh, levelOf, migrate, payoutOf } from '../src/save/progress.js'
+import { LEDGER, SAVE, SHOP, levelPrice } from '../src/config.js'
 import { DAY_MS, contractsFor, dailyFor, dayOf } from '../src/shared/daily.js'
 const DAY = 20800 // a fixed UTC day for every op below
 const apply = (p, o, x) => applyRaw(p, o, { now: DAY * DAY_MS + 5000, ...x })
@@ -46,13 +46,13 @@ let t = fresh(); apply(t, op({ kind: 'payout', run: r1(9, { counts: { tows: 1 },
 // v1 -> v2
 const v1 = { version: 1, wallet: 120, owned: ['revolver', 'rifle'], equipped: { gun: 'rifle' }, train: {}, rep: 5, runs: 3, bestPayout: 400, history: [{ route: 1, net: 250, paid: 250 }], applied: [], migrated: [] }
 const mm = migrate(v1)
-eq(mm.version, 4, 'v1 loads as current (v4)'); eq(mm.routes.unlocked.join(), '1,2', 'a v1 save that finished a run has Route 2'); eq(mm.routes.best[1], 400, 'best rebuilt'); eq(mm.wallet, 120, 'wallet kept'); eq(mm.equipped.gun, 'rifle', 'items kept')
+eq(mm.version, SAVE.version, 'v1 loads as current'); eq(mm.routes.unlocked.join(), '1,2', 'a v1 save that finished a run has Route 2'); eq(mm.routes.best[1], 400, 'best rebuilt'); eq(mm.wallet, 120, 'wallet kept'); eq(mm.equipped.gun, 'rifle', 'items kept')
 eq(migrate({ version: 1, wallet: 5 }).routes.unlocked.join(), '1', 'a v1 save with no runs stays on Route 1')
 eq(migrate({ routes: { unlocked: [1, 9, 2], selected: 2, best: { 7: 5 } }, version: 2 }).routes.unlocked.join(), '1,2', 'unknown routes dropped')
 // --- Phase 12: schema v3 (onboarding) ---
 const v2old = { version: 2, wallet: 80, owned: ['revolver'], equipped: {}, train: {}, routes: { unlocked: [1, 2], best: { 1: 300 }, selected: 1 }, rep: 5, runs: 2, bestPayout: 300, history: [{ route: 1, net: 250, paid: 250 }], applied: [], migrated: [] }
 const m3 = migrate(v2old)
-eq(m3.version, 4, 'v2 loads as v4'); eq(m3.onboarding.done, true, 'a v2 save with runs skips the tutorial'); eq(m3.onboarding.rewarded, true, '...and has no tip to claim'); eq(m3.wallet, 80, 'v2 wallet kept')
+eq(m3.version, SAVE.version, 'v2 loads as current'); eq(m3.onboarding.done, true, 'a v2 save with runs skips the tutorial'); eq(m3.onboarding.rewarded, true, '...and has no tip to claim'); eq(m3.wallet, 80, 'v2 wallet kept')
 const v2new = migrate({ version: 2, wallet: 0 }); eq(v2new.onboarding.done, false, 'a v2 save with no runs still gets the tutorial')
 eq(migrate({ version: 3, onboarding: { taught: 9999, done: 'yes' } }).onboarding.taught, 63, 'taught bits bounded'); eq(migrate({ version: 3, onboarding: { done: 'yes' } }).onboarding.done, false, 'only a real true counts as done')
 let n = fresh()
@@ -120,6 +120,31 @@ const acct2 = fresh(); const gl = fresh(); gl.ledger.seen = 0x7fff; gl.ledger.cl
 apply(acct2, op({ kind: 'migrate', guestId: 'g-L', guest: gl })); eq(acct2.owned.includes('paint-gilt'), false, 'a guest cannot bring a Ledger cosmetic'); eq(acct2.ledger.seen === 0x1f, true, 'a guest brings at most five entries'); eq(acct2.ledger.claimed, 0, 'and no claimed pages'); eq(acct2.wallet, w0, 'and no money')
 // v3 -> v4
 const v3 = migrate({ version: 3, wallet: 50, runs: 2, history: [], routes: { unlocked: [1, 2], best: {}, selected: 1 }, onboarding: { taught: 63, done: true, rewarded: true } })
-eq(v3.version, 4, 'v3 loads as v4'); eq(v3.ledger.seen, 0, 'with an empty ledger'); eq(v3.wallet, 50, 'and the wallet kept')
+eq(v3.version, SAVE.version, 'v3 loads as current'); eq(v3.ledger.seen, 0, 'with an empty ledger'); eq(v3.wallet, 50, 'and the wallet kept')
+
+// --- Part D: pdV4 -> v5, upgrade levels, route locks ---
+const pdV4 = migrate({ version: 4, wallet: 10, owned: ['revolver', 'rifle'], levels: { rifle: 3 } })
+eq(pdV4.version, SAVE.version, 'v4 loads as current'); eq(JSON.stringify(pdV4.levels), '{}', 'a v4 save starts every item at level 1')
+const PD_IT = new Map(SHOP.items.map((i) => [i.id, i]))
+eq(levelPrice(PD_IT.get('brake'), 2), 1600, 'brake level 2 = $900 x 1.8, to $50'); eq(levelPrice(PD_IT.get('brake'), 5), 9450, 'brake level 5')
+let PD = fresh(); PD.wallet = 100000; PD.routes.unlocked = [1, 2]
+const pdAp = (op) => applyRaw(PD, { id: `t${Math.random()}`, ...op })
+eq(pdAp({ kind: 'buy', item: 'rifle', level: 2 }).reason, 'level', 'no level 2 of an item not owned')
+eq(pdAp({ kind: 'buy', item: 'rifle' }).ok, true, 'rifle bought (level 1)'); eq(levelOf(PD, 'rifle'), 1, 'level 1')
+eq(pdAp({ kind: 'buy', item: 'rifle', level: 3 }).reason, 'level', 'no skipping a level')
+let pdW0 = PD.wallet; eq(pdAp({ kind: 'buy', item: 'rifle', level: 2 }).ok, true, 'level 2'); eq(pdW0 - PD.wallet, levelPrice(PD_IT.get('rifle'), 2), 'paid the level price')
+for (const n of [3, 4, 5]) pdAp({ kind: 'buy', item: 'rifle', level: n })
+eq(levelOf(PD, 'rifle'), 5, 'up to level 5'); eq(pdAp({ kind: 'buy', item: 'rifle', level: 6 }).ok, false, 'never past the max')
+eq(pdAp({ kind: 'buy', item: 'tender', level: 2 }).reason, 'level', 'the tender has no levels')
+eq(pdAp({ kind: 'buy', item: 'shotgun' }).reason, 'route', 'the shotgun waits for Route 3')
+eq(pdAp({ kind: 'buy', item: 'plates' }).reason, 'route', 'the plates wait for Route 5')
+eq(pdAp({ kind: 'buy', item: 'paint-dust' }).reason, 'finish', 'a route set waits for that route to be finished')
+PD.routes.unlocked.push(3); PD.routes.best[1] = 250
+eq(pdAp({ kind: 'buy', item: 'shotgun' }).ok, true, 'shotgun once Route 3 is open'); eq(PD.equipped.gun, 'shotgun', 'and in hand')
+eq(pdAp({ kind: 'buy', item: 'paint-dust' }).ok, true, 'the Route 1 set after a Route 1 payout')
+PD.wallet = 10; eq(pdAp({ kind: 'buy', item: 'shotgun', level: 2 }).reason, 'funds', 'a level needs the money')
+const pdBack = migrate(JSON.parse(JSON.stringify(PD))); eq(levelOf(pdBack, 'rifle'), 5, 'levels survive a reload')
+const pdForged = migrate({ ...JSON.parse(JSON.stringify(PD)), levels: { rifle: 9, lasso2: 4, tender: 3 } })
+eq(levelOf(pdForged, 'rifle'), 5, 'a pdForged level is capped'); eq(levelOf(pdForged, 'lasso2'), 0, 'no level on an item not owned'); eq(levelOf(pdForged, 'tender'), 0, 'no level on an item without levels')
 
 console.log(fails ? `${fails} FAILED` : 'all passed'); process.exit(fails ? 1 : 0)

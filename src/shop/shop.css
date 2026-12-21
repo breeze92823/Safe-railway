@@ -371,3 +371,39 @@
     padding: 6px 12px;
   }
 }
+
+/* Part D: the crew rank badge, the level button, a route lock. */
+.shop-rank {
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 2px solid var(--badge, #8a6a4a);
+  background: color-mix(in srgb, var(--badge, #8a6a4a) 35%, rgba(0, 0, 0, 0.4));
+  color: #ffe9c8;
+  font-size: clamp(12px, 3.3vw, 14px);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.shop-right {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.shop-buy.shop-level {
+  min-width: 0;
+  background: linear-gradient(#cfe0ee, #8aa6bd);
+  border-color: #dfeaf3;
+}
+.shop-buy.shop-level.confirm {
+  background: linear-gradient(#ffdb7a, #e89a26);
+  border-color: #fff1b0;
+}
+.shop-buy.shop-level.done {
+  background: rgba(0, 0, 0, 0.25);
+  border-color: rgba(141, 255, 154, 0.6);
+  color: #8dff9a;
+}
+.shop-buy.locked {
+  cursor: default;
+}
+@media (max-width: 400px) {
+  .shop-rank { display: none; }
+}

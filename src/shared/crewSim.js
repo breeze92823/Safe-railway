@@ -1,4 +1,4 @@
-import { ATTACKS, BOSS, BOILER, CANYON, CREW_SIZE, RUNMODS, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, UPGRADES, WEAPONS } from '../config.js'
+import { ATTACKS, BOSS, BOILER, CANYON, CREW_SIZE, RUNMODS, CREW, ECONOMY, FEATURES, HAZARDS, PASSENGERS, RUN, STATION, THEMES, TRACK, TRAIN, WEAPONS, levelStat } from '../config.js'
 import { createEngineSim } from '../train/engine.js'
 import { createEconomy } from '../run/economy.js'
 import { routeById, tenderShovels } from '../routes.js'
@@ -32,8 +32,9 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   const route = routeById(routeId)
   const engine = createEngineSim({
     coal: tenderShovels(route, !!upgrades.tender),
-    warning: upgrades.boiler ? UPGRADES.boiler.warning : undefined,
-    brakeLag: upgrades.brake ? UPGRADES.brake.brakeLag : undefined,
+    // upgrades: { tender, boiler, brake }: false/0 = none, true = level 1, 2-5 = that level (Part D: the crew's highest)
+    warning: upgrades.boiler ? levelStat('boiler', 'warning', +upgrades.boiler) : undefined,
+    brakeLag: upgrades.brake ? levelStat('brake', 'brakeLag', +upgrades.brake) : undefined,
   })
   const sim = engine.sim
   const maxCoal = sim.coal

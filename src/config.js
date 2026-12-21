@@ -875,11 +875,15 @@ export const SHOP = {
   // train: owned by the train (saved with the player for now; co-op chip-in later splits `paid`).
   items: [
     { id: 'revolver', tab: 'weapons', slot: 'gun', price: 0, name: 'Revolver', desc: 'Six shots, quick to fire', icon: 'revolver' },
-    { id: 'rifle', tab: 'weapons', slot: 'gun', price: 450, name: 'Rifle', desc: 'Reaches far and hits hard, but slow to cycle. Swap with 1 (or 3) / \u21c4', icon: 'rifle' },
-    { id: 'lasso2', tab: 'weapons', slot: null, price: 600, name: 'Braided lasso', desc: 'Longer throw, faster pull', icon: 'lasso' },
+    { id: 'rifle', tab: 'weapons', slot: 'gun', price: 450, levels: 5, name: 'Rifle', desc: 'Reaches far and hits hard, but slow to cycle. Swap with 1 (or 3) / \u21c4', icon: 'rifle' },
+    // Part D: from Route 3 (minRoute: the route must be open). Close range, a spread of pellets, knocks a bandit off the roof. Key 4.
+    { id: 'shotgun', tab: 'weapons', slot: 'gun', price: 2500, levels: 5, minRoute: 3, name: 'Double-barrel shotgun', desc: 'A spread of pellets up close: throws a bandit off the roof. Swap with 1 (or 4) / \u21c4', icon: 'shotgun' },
+    { id: 'lasso2', tab: 'weapons', slot: null, price: 600, levels: 5, name: 'Braided lasso', desc: 'Longer throw, faster pull', icon: 'lasso' },
+    { id: 'spyglass', tab: 'weapons', slot: null, price: 2500, minRoute: 3, name: 'Spyglass', desc: 'Spot a gang early: more warning, and how many ride on which side', icon: 'spyglass' },
     { id: 'tender', tab: 'train', slot: null, train: true, price: 1100, name: 'Bigger tender', desc: 'More coal between stops (never enough to skip one)', icon: 'tender' },
-    { id: 'boiler', tab: 'train', slot: null, train: true, price: 1000, name: 'Reinforced boiler', desc: 'Longer warning in the red before a burst', icon: 'boiler' },
-    { id: 'brake', tab: 'train', slot: null, train: true, price: 900, name: 'Faster brake', desc: 'The brake bites sooner', icon: 'brake' },
+    { id: 'boiler', tab: 'train', slot: null, train: true, price: 1000, levels: 5, name: 'Reinforced boiler', desc: 'Longer warning in the red before a burst', icon: 'boiler' },
+    { id: 'brake', tab: 'train', slot: null, train: true, price: 900, levels: 5, name: 'Faster brake', desc: 'The brake bites sooner', icon: 'brake' },
+    { id: 'plates', tab: 'train', slot: null, train: true, price: 6000, levels: 5, minRoute: 5, name: 'Armoured plates', desc: 'Iron on the coach sides: bandit shots find you less inside and on the roofs', icon: 'plates' },
     { id: 'paint-red', tab: 'cosmetics', slot: 'paint', price: 0, name: 'Company red', desc: 'Paint for the engine and coach trim', icon: 'paint', color: '#a3261c' },
     { id: 'paint-crimson', tab: 'cosmetics', slot: 'paint', price: 225, name: 'Crimson & gold', desc: 'Paint for the engine and coach trim', icon: 'paint', color: '#7e0f22' },
     { id: 'paint-forest', tab: 'cosmetics', slot: 'paint', price: 225, name: 'Forest green', desc: 'Paint for the engine and coach trim', icon: 'paint', color: '#1f5a34' },
@@ -894,13 +898,28 @@ export const SHOP = {
     { id: 'paint-gilt', tab: 'cosmetics', slot: 'paint', price: 0, page: 0, name: 'Gold leaf', desc: 'Ledger page 1: Faces and fakes', icon: 'paint', color: '#b8921f' },
     { id: 'coat-marshal', tab: 'cosmetics', slot: 'coat', price: 0, page: 1, name: "Marshal's frock", desc: 'Ledger page 2: Costumes', icon: 'coat', color: '#2b2f3a' },
     { id: 'paint-outlaw', tab: 'cosmetics', slot: 'paint', price: 0, page: 2, name: 'Outlaw black', desc: 'Ledger page 3: The gang', icon: 'paint', color: '#17161a' },
+    // Part D: one set per route (paint, coat, whistle), on sale once that route has been finished (`finish`), priced at about two runs
+    // there for one player (scripts/crew-pay.mjs: R1 ~$280, R2 ~$730, R3 ~$1,240, R4 ~$1,770, R5 ~$2,750, R6 ~$5,200 a run solo).
+    { id: 'paint-dust', tab: 'cosmetics', slot: 'paint', price: 550, finish: 1, name: 'Dust Flats ochre', desc: 'Route 1 set: paint', icon: 'paint', color: '#b9853a' },
+    { id: 'coat-dust', tab: 'cosmetics', slot: 'coat', price: 550, finish: 1, name: 'Prairie canvas coat', desc: 'Route 1 set: sleeves', icon: 'coat', color: '#9c8a62' },
+    { id: 'whistle-dust', tab: 'cosmetics', slot: 'whistle', price: 550, finish: 1, name: 'Coyote howl', desc: 'Route 1 set: two pipes that waver like a howl', icon: 'whistle' },
+    { id: 'paint-canyon', tab: 'cosmetics', slot: 'paint', price: 1450, finish: 2, name: 'Red rock rust', desc: 'Route 2 set: paint', icon: 'paint', color: '#8e3b22' },
+    { id: 'coat-canyon', tab: 'cosmetics', slot: 'coat', price: 1450, finish: 2, name: 'Canyon leather', desc: 'Route 2 set: sleeves', icon: 'coat', color: '#6e3b24' },
+    { id: 'whistle-canyon', tab: 'cosmetics', slot: 'whistle', price: 1450, finish: 2, name: 'Echo horn', desc: 'Route 2 set: three deep pipes', icon: 'whistle' },
+    { id: 'paint-silver', tab: 'cosmetics', slot: 'paint', price: 2500, finish: 3, name: 'Silver vein', desc: 'Route 3 set: paint', icon: 'paint', color: '#8c96a0' },
+    { id: 'coat-silver', tab: 'cosmetics', slot: 'coat', price: 2500, finish: 3, name: "Miner's grey", desc: 'Route 3 set: sleeves', icon: 'coat', color: '#5d6166' },
+    { id: 'whistle-silver', tab: 'cosmetics', slot: 'whistle', price: 2500, finish: 3, name: 'Silver bell', desc: 'Route 3 set: a bright four-pipe chord', icon: 'whistle' },
+    { id: 'paint-trestle', tab: 'cosmetics', slot: 'paint', price: 3500, finish: 4, name: 'Timber brown', desc: 'Route 4 set: paint', icon: 'paint', color: '#5a3d22' },
+    { id: 'coat-trestle', tab: 'cosmetics', slot: 'coat', price: 3500, finish: 4, name: 'Gorge green', desc: 'Route 4 set: sleeves', icon: 'coat', color: '#3d5a3a' },
+    { id: 'whistle-trestle', tab: 'cosmetics', slot: 'whistle', price: 3500, finish: 4, name: 'Gorge call', desc: 'Route 4 set: a long low moan', icon: 'whistle' },
+    { id: 'paint-thunder', tab: 'cosmetics', slot: 'paint', price: 5500, finish: 5, name: 'Storm slate', desc: 'Route 5 set: paint', icon: 'paint', color: '#3b4656' },
+    { id: 'coat-thunder', tab: 'cosmetics', slot: 'coat', price: 5500, finish: 5, name: 'Snowline white', desc: 'Route 5 set: sleeves', icon: 'coat', color: '#d8dde2' },
+    { id: 'whistle-thunder', tab: 'cosmetics', slot: 'whistle', price: 5500, finish: 5, name: 'Thunderclap', desc: 'Route 5 set: a hard, wide blast', icon: 'whistle' },
+    { id: 'paint-gold', tab: 'cosmetics', slot: 'paint', price: 10000, finish: 6, name: 'Gold Coast cream', desc: 'Route 6 set: paint', icon: 'paint', color: '#e6d3a3' },
+    { id: 'coat-gold', tab: 'cosmetics', slot: 'coat', price: 10000, finish: 6, name: 'Harbour navy', desc: 'Route 6 set: sleeves', icon: 'coat', color: '#1e2a4a' },
+    { id: 'whistle-gold', tab: 'cosmetics', slot: 'whistle', price: 10000, finish: 6, name: 'Sea fog chime', desc: 'Route 6 set: six soft pipes', icon: 'whistle' },
   ],
-  // Later phases: shown greyed so there is a goal (never buyable here).
-  later: [
-    { tab: 'weapons', name: 'Shotgun', note: 'Route 3', icon: 'shotgun' },
-    { tab: 'weapons', name: 'Spyglass', note: 'Route 3', icon: 'spyglass' },
-    { tab: 'train', name: 'Armoured plates', note: 'Route 5', icon: 'plates' },
-  ],
+  later: [], // (Part D made the greyed rows real: the shotgun, the spyglass and the armoured plates)
   defaults: { gun: 'revolver', paint: 'paint-red', coat: 'coat-rust', whistle: 'whistle-std' },
   confirmFor: 4, // s the "tap again to buy" confirmation stays armed
   burst: { high: 18, medium: 12, low: 6 }, // coins flying off a purchase
@@ -919,11 +938,70 @@ export const UPGRADES = {
   lasso2: { range: 32, railRange: 64, closing: 21, pull: 9 }, // LASSO.range 24, railRange 54, drag.closing 15, tug.rider.pull 7
 }
 
+// Part D: upgrade levels. An item with `levels` (SHOP.items) is bought at level 1 for its price, then each next level costs
+// price x mult^(level - 1), rounded to $50 (Faster brake: $900 -> $1,600 -> $2,900 -> $5,250 -> $9,450). Level n uses the n-th value
+// of each stat below (level 1 = the item's Phase 10 numbers). Money only; the backend mirrors the prices (catalog.ts LEVELS).
+// The tender has no levels: it must never carry enough coal to skip a station (UPGRADES.tenderMaxLegs).
+export const LEVELS = {
+  max: 5,
+  mult: 1.8,
+  round: 50,
+  stats: {
+    rifle: { reloadTime: [2.1, 1.9, 1.7, 1.5, 1.3], range: [220, 235, 250, 265, 280] },
+    shotgun: { pellets: [7, 8, 9, 10, 11], range: [36, 39, 42, 45, 48] },
+    lasso2: { range: [32, 34, 36, 38, 40], railRange: [64, 66, 68, 70, 72], closing: [21, 22, 23, 24, 25], pull: [9, 9.5, 10, 10.5, 11] },
+    boiler: { warning: [8, 9.5, 11, 12.5, 14] },
+    brake: { brakeLag: [0.55, 0.48, 0.42, 0.36, 0.3] },
+    plates: { block: [0.25, 0.3, 0.35, 0.4, 0.45] },
+  },
+}
+export const levelPrice = (it, level) => (level <= 1 ? it.price : Math.round((it.price * Math.pow(LEVELS.mult, level - 1)) / LEVELS.round) * LEVELS.round)
+export const levelStat = (id, key, level) => {
+  const v = LEVELS.stats[id]?.[key]
+  return v ? v[Math.max(1, Math.min(v.length, level)) - 1] : undefined
+}
+
+// Part D: the spyglass (owned = in use). A gang is seen further out: the warning before an attack lasts `extra` s longer (solo; a
+// crew's attacks are timed by the room, so there it only names the count and the side) and the banner says how many ride where.
+export const SPYGLASS = { extra: 5, banner: 3.2 }
+// Part D: armoured plates on the coach sides (a train upgrade). `block` (LEVELS.stats.plates) of the bandit shots that would hit you
+// inside a coach or on a coach roof clang off the iron instead. One instanced draw for every plate on the train.
+export const PLATES = { color: '#4a4f55', rivet: '#8a8f96', x: 1.52, rows: [1.55, 2.0], height: 0.36, span: 5.3, perRow: 4, coaches: [2, 3] } // car space: x outside the wall, rows y, z within +-span
+
+// Part D: crew rank from the saved reputation (+5 a good run, -10 a tow). A title and a badge only: earned by playing, never bought.
+export const RANKS = [
+  { rep: 0, name: 'Stoker', badge: '#8a6a4a' },
+  { rep: 15, name: 'Brakeman', badge: '#7a8a96' },
+  { rep: 40, name: 'Conductor', badge: '#3f6fa0' },
+  { rep: 80, name: 'Engineer', badge: '#b8861f' },
+  { rep: 150, name: 'Railroad Baron', badge: '#9a2a2a' },
+]
+export const rankOf = (rep) => {
+  let i = 0
+  for (let k = 0; k < RANKS.length; k++) if ((rep ?? 0) >= RANKS[k].rep) i = k
+  return i
+}
+
+// Part D: the platform's leaderboards (Boxity draws the trophy button and the panel; the game never draws its own). The client
+// declares the boards (bloxity.js leaderboard.define, so the trophy shows); scores are reported by the save server from the runs it
+// accepted (backend src/railway/leaderboard.ts, BLOXITY_REPORT_TOKEN), never by the client. The backend keeps the same list.
+export const LEADERBOARDS = [
+  { id: 'best-r1', label: 'Best payout: Dust Flats', format: 'compact', reset: 'none' },
+  { id: 'best-r2', label: 'Best payout: Red Rock Canyon', format: 'compact', reset: 'none' },
+  { id: 'best-r3', label: 'Best payout: Silver Hills', format: 'compact', reset: 'none' },
+  { id: 'best-r4', label: 'Best payout: High Trestle Line', format: 'compact', reset: 'none' },
+  { id: 'best-r5', label: 'Best payout: Thunder Pass', format: 'compact', reset: 'none' },
+  { id: 'best-r6', label: 'Best payout: Gold Coast Express', format: 'compact', reset: 'none' },
+  { id: 'outlaws-week', label: 'Outlaws caught this week', mode: 'sum', reset: 'weekly' },
+]
+
 // The guns (combat/gun.js, inspect/aim.js). The revolver keeps the Phase 6/7 GUN numbers.
 export const WEAPONS = {
   revolver: { rounds: 6, damage: 1, range: 120, interval: 0.12, zoom: 1.6, reloadTime: 1.25, kick: 46, sound: 'gunshot' },
   rifle: { rounds: 5, damage: 2, range: 220, interval: 0.9, zoom: 2.4, reloadTime: 2.1, kick: 75, sound: 'rifle', hip: [0.15, -0.2, -0.52], aim: [0.0, -0.125, -0.46], swap: 0.35 },
-  keys: { cycle: 'Digit1', rifle: 'Digit3' },
+  // Part D: pellets x damage each along a cone (`spread` rad); a hit on a bandit on the roof throws him back (jumpers.blasted).
+  shotgun: { rounds: 2, damage: 1, pellets: 7, spread: 0.025, range: 36, interval: 0.32, zoom: 1.3, reloadTime: 1.9, kick: 120, sound: 'shotgun', hip: [0.15, -0.21, -0.5], aim: [0.0, -0.13, -0.44] },
+  keys: { cycle: 'Digit1', rifle: 'Digit3', shotgun: 'Digit4' },
 }
 
 // Saving (save/). Schema v1; save/progress.js migrate() upgrades older saves.
@@ -969,7 +1047,7 @@ export const LEDGER = {
 }
 
 export const SAVE = {
-  version: 4,
+  version: 5, // Part D: `levels { id: n }` (upgrade levels 2-5)
   url: import.meta.env.VITE_SAVE_URL || (import.meta.env.DEV ? 'http://localhost:2567' : ''), // '' = the Bloxity server endpoint
   key: 'ifr-save-v1', // localStorage prefix
   history: 10, // run results kept
@@ -1193,6 +1271,8 @@ export const AUDIO = {
     shopNo: { max: 1, cooldown: 0.2, gain: 0.5, pitch: 0.03, bus: 'interface' },
     whistlePreview: { max: 1, cooldown: 0.4, gain: 0.6, pitch: 0, bus: 'interface' },
     rifle: { max: 2, cooldown: 0.12, gain: 1, pitch: 0.04, group: 'gun', rank: 1, echo: 1 }, // shares the 4-gun cap
+    shotgun: { max: 2, cooldown: 0.12, gain: 1, pitch: 0.05, group: 'gun', rank: 1, echo: 1 }, // Part D: shares the 4-gun cap
+    spyglass: { max: 1, cooldown: 0.5, gain: 0.6, pitch: 0.03, bus: 'interface' }, // Part D: the brass tube snapping open
     bolt: { max: 1, cooldown: 0.3, gain: 0.6, pitch: 0.05 },
     click: { max: 2, cooldown: 0.04, gain: 0.4, pitch: 0.05, bus: 'interface' },
     // Moving about (audio/riderAudio.js): one sound per surface, 3-5 variants each.

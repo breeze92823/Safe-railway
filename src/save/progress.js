@@ -1,4 +1,4 @@
-import { ONBOARD, SAVE, SHOP } from '../config.js'
+import { LEVELS, ONBOARD, SAVE, SHOP, levelPrice } from '../config.js'
 import { ALL_MASK, applyLedger, cleanLedger, dayOf, freshLedger, pagesDone, popcount } from '../shared/daily.js'
 import { LEDGER } from '../config.js'
 import { ROUTES, repChange, routeById, tenderShovels, unlocksAfter } from '../routes.js'
@@ -26,6 +26,10 @@ import { ROUTES, repChange, routeById, tenderShovels, unlocksAfter } from '../ro
 // (done, tip forfeited). The tip is paid only inside a `payout` op that carries `tutorial: true`, once,
 // while the saved onboarding is not done; no op can ever lower a flag (so nothing "resets" it).
 //
+// Schema v5 (Part D) adds `levels: { [id]: 2..5 }`: an item with `levels` (SHOP.items) is bought at level 1 (owned, as before), then
+// `buy { item, level }` raises it one step at a time for levelPrice(item, level) (never skipping, never past its max). Items may need a
+// route: `minRoute` (the route is open) or `finish` (a run on that route has been paid: its route set). Money only.
+//
 // Train upgrades belong to the train: `train[id] = { paid: { [who]: dollars } }`, so co-op can
 // later split one upgrade between the crew (Phase 13). Solo pays it all; 'me' stands for the
 // local player until there is networking.
@@ -43,6 +47,7 @@ export function fresh() {
     owned: FREE.slice(),
     equipped: { ...SHOP.defaults },
     train: {},
+    levels: {},
     routes: { unlocked: [1], best: {}, selected: 1 },
     onboarding: { taught: 0, done: false, rewarded: false },
     ledger: freshLedger(),
@@ -80,6 +85,8 @@ const MIGRATIONS = {
   },
   // 3 -> 4: the Outlaw Ledger and the day's contracts (Phase 17a). Past arrests were never recorded by kind: the book starts empty.
   3: (p) => ({ ...p, ledger: freshLedger(), version: 4 }),
+  // 4 -> 5: upgrade levels (Part D). Everything owned is level 1.
+  4: (p) => ({ ...p, levels: {}, version: 5 }),
 }
 function cleanOnboarding(o) {
   const done = o?.done === true
@@ -109,6 +116,13 @@ export function migrate(raw) {
     }
   }
   out.routes = cleanRoutes(p.routes)
+  if (p.levels && typeof p.levels === 'object') {
+    for (const id of Object.keys(p.levels)) {
+      const it = ITEMS.get(id)
+      const n = int(p.levels[id], 0, it?.levels ?? 1)
+      if (it?.levels && n >= 2 && owns(out, id)) out.levels[id] = n
+    }
+  }
   out.onboarding = cleanOnboarding(p.onboarding)
   out.rep = int(p.rep ?? 0, -1e6, 1e6)
   out.runs = int(p.runs)
@@ -134,6 +148,14 @@ function cleanRoutes(r) {
 // A train upgrade is owned once the crew's chip-ins (`paid`, by who) add up to its price (Phase 13d).
 export const paidOf = (p, id) => Object.values(p.train[id]?.paid ?? {}).reduce((a, b) => a + b, 0)
 export const owns = (p, id) => (ITEMS.get(id)?.train ? paidOf(p, id) >= ITEMS.get(id).price : p.owned.includes(id))
+// Part D: an item's level: 0 not owned, 1 bought, 2-5 raised.
+export const levelOf = (p, id) => (owns(p, id) ? Math.max(1, p.levels?.[id] ?? 1) : 0)
+// May this item be bought at all yet (its route)? Returns '' or why not: 'route' (minRoute not open) / 'finish' (that route not finished).
+export function lockedBy(p, it) {
+  if (it.minRoute && !p.routes.unlocked.includes(it.minRoute)) return 'route'
+  if (it.finish && p.routes.best[it.finish] === undefined) return 'finish'
+  return ''
+}
 export const isEquipped = (p, id) => {
   const it = ITEMS.get(id)
   return !!it && (it.slot ? p.equipped[it.slot] === id : owns(p, id))
@@ -238,6 +260,19 @@ export function apply(p, op, { cap = null, budget = null, who = 'me', now = Date
   if (op.kind === 'buy') {
     const it = ITEMS.get(op.item)
     if (!it || it.page !== undefined) return { ok: false, reason: 'item' } // Ledger rewards are earned, never bought
+    const why = lockedBy(p, it)
+    if (why) return { ok: false, reason: why }
+    const level = op.level === undefined ? 1 : int(op.level, 0, LEVELS.max)
+    if (level >= 2) {
+      // The next level of an owned item, one step at a time, paid by this player alone.
+      if (!it.levels || level > it.levels || levelOf(p, it.id) !== level - 1) return { ok: false, reason: 'level' }
+      const cost = levelPrice(it, level)
+      if (p.wallet < cost) return { ok: false, reason: 'funds' }
+      p.wallet -= cost
+      p.levels[it.id] = level
+      return done({ ok: true, delta: -cost, level })
+    }
+    if (level !== 1) return { ok: false, reason: 'level' }
     if (owns(p, it.id)) return { ok: false, reason: 'owned' }
     if (it.id === 'tender' && ROUTES.some((r) => tenderShovels(r, true) > r.shovelsPerLeg * 1.8 + 1e-6)) return { ok: false, reason: 'cap' }
     // A train upgrade part-paid by the crew costs only what is left.
@@ -282,6 +317,15 @@ export function apply(p, op, { cap = null, budget = null, who = 'me', now = Date
       left -= it.price
       p.train[id] = { paid: { [who]: it.price } }
     }
+    for (const id of Object.keys(g.levels)) {
+      const it = ITEMS.get(id)
+      for (let n = levelOf(p, id) + 1; n <= g.levels[id] && owns(p, id); n++) {
+        const cost = levelPrice(it, n)
+        if (cost > left) break
+        left -= cost
+        p.levels[id] = n
+      }
+    }
     // The guest's choices stand where the account still wears the defaults.
     for (const slot of Object.keys(SHOP.defaults)) {
       const id = g.equipped[slot]
@@ -317,6 +361,6 @@ export function apply(p, op, { cap = null, budget = null, who = 'me', now = Date
 }
 
 // A guest save worth carrying over (anything earned or bought).
-export const hasProgress = (p) => p.wallet > 0 || p.runs > 0 || p.owned.length > FREE.length || Object.keys(p.train).length > 0
+export const hasProgress = (p) => p.wallet > 0 || p.runs > 0 || p.owned.length > FREE.length || Object.keys(p.train).length > 0 || Object.keys(p.levels ?? {}).length > 0
 
 export const opId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`

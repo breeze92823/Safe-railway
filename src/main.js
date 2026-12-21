@@ -55,11 +55,12 @@ import './routes/routeMap.css'
 import './onboarding/onboarding.css'
 import { createGus } from './onboarding/gus.js'
 import { createTutorial } from './onboarding/tutorial.js'
-import { firstRunGoals } from './onboarding/goals.js'
+import { firstRunGoals, runGoals } from './onboarding/goals.js'
 import { createRouteMap } from './routes/routeMap.js'
 import { createSaves } from './save/sync.js'
 import { createSaveMark } from './save/mark.js'
 import { createLoadout } from './shop/loadout.js'
+import { createPlates } from './train/plates.js'
 import { createShop } from './shop/shop.js'
 import { createWanted } from './station/wanted.js'
 import { createInspection } from './inspect/inspection.js'
@@ -369,7 +370,7 @@ const run = createRun({
       tutorial.onPayout(res.tip ?? 0)
       return { from, to: saves.progress.wallet, first: true, news: ledgerNews(before, saves.progress), ...firstRunGoals(saves.progress, r, res.tip ?? 0) }
     }
-    return { from, to: saves.progress.wallet, news: ledgerNews(before, saves.progress) }
+    return { from, to: saves.progress.wallet, news: ledgerNews(before, saves.progress), ...runGoals(saves.progress, before) } // Part D: the rank and the next buy
   },
   onShop: (from) => openShop(from),
   onMap: (from) => openMap(from),
@@ -522,9 +523,14 @@ const jumpers = createJumpers({ riders, train, camera, passengers, reveal, direc
 shove = createShove({ camera, riding, train, jumpers, combat, inspection, ui: lassoUi, sfx: lassoSfx, particles, lasso, recover })
 shove.setExtra((eye, fwd, reach) => events.shoveAt(eye, fwd, reach))
 // --- Phase 10: what the player owns and wears, applied to the game; the store; the save mark ---
-const loadout = createLoadout({ gun, train, sfx })
+const loadout = createLoadout({ gun, train, sfx, plates: createPlates(train) })
 loadout.apply(saves.progress)
 // Phase 17a: today's wanted poster waits at its stop until it has been arrested once today (the save says when).
+// Part D: a shotgun pellet throws a bandit on the train back along the shot, like a shove (into the car's frame, as shove.js does).
+combat.setKnock((r, dir) => {
+  const c = train.cars[r.jci]
+  jumpers.shoved(r, Math.cos(c.yaw) * dir.x - Math.sin(c.yaw) * dir.z, Math.sin(c.yaw) * dir.x + Math.cos(c.yaw) * dir.z)
+})
 function refreshDaily() {
   const day = dayOf(saves.now())
   passengers?.setDaily(saves.progress.ledger.dailyDay === day ? null : dailyFor(day, currentRoute().legs))
@@ -593,13 +599,12 @@ function openShop(from) {
   return shop.open(from)
 }
 onKey('KeyB', () => (shop.isOpen ? shop.close() : openShop(run.payoutOpen ? 'payout' : 'station')))
-// Guns: 1 swaps revolver / rifle while one is drawn (from the lasso, 1 brings the gun back first);
-// 3 takes the rifle straight out. Touch: the ⇄ button on the fight pad.
+// Guns: 1 cycles the owned guns while one is drawn (from the lasso, 1 brings the gun back first);
+// 3 takes the rifle straight out, 4 the shotgun (Part D). Touch: the ⇄ button on the fight pad.
 window.addEventListener('keydown', (e) => {
   if (e.repeat || shop.isOpen || e.target instanceof HTMLInputElement) return
   if (e.code === WEAPONS.keys.cycle && combat.armed && gun.aim.drawn) gun.cycle()
-  else if (e.code === WEAPONS.keys.rifle && gun.canSwap) {
-    if (gun.weapon !== 'rifle') gun.cycle()
+  else if ((e.code === WEAPONS.keys.rifle && gun.pick('rifle')) || (e.code === WEAPONS.keys.shotgun && gun.pick('shotgun'))) {
     if (!combat.armed && combat.allowed) combat.alarm()
   }
 })

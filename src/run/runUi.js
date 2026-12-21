@@ -229,7 +229,8 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     ledgerPay.classList.remove('on')
     st.first = !!wallet?.first
     nextBox.classList.add('hidden')
-    if (st.first) nextBox.innerHTML = nextHtml(wallet)
+    st.goals = !!wallet?.goals?.length // the first run: the tip and three goals; later (Part D): the rank and the next buy
+    if (st.goals) nextBox.innerHTML = nextHtml(wallet)
     shopBtn.classList.remove('hint-glow')
     mapPay.classList.remove('hint-glow')
     st.payout = true
@@ -309,8 +310,8 @@ export function createRunUi({ economy, camera, quality, cashSfx, onRestart, onBu
     shopBtn.classList.add('on')
     mapPay.classList.add('on')
     ledgerPay.classList.add('on')
+    if (st.goals) nextBox.classList.remove('hidden')
     if (st.first) {
-      nextBox.classList.remove('hidden')
       shopBtn.classList.add('hint-glow')
       mapPay.classList.add('hint-glow')
     }
