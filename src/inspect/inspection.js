@@ -35,7 +35,7 @@ const KIND_TEXT = { plain: 'with no disguise', beard: 'wearing a fake beard', ha
 const RANGE = 6 // m the crosshair reaches
 const SPOT_BUSY = new Set(['approach', 'cuff', 'struggle']) // an arrest still on the spot
 
-export function createInspection({ scene, camera, renderer, lighting, canvas, stations, passengers, wanted, hud, particles, quality, train, gun, run, sfx: sharedSfx }) {
+export function createInspection({ scene, camera, renderer, lighting, canvas, stations, passengers, wanted, hud, particles, quality, train, gun, run, crew = null, sfx: sharedSfx }) {
   const sfx = sharedSfx ?? createInspectAudio()
   const sharp = createSharpFace({ scene, renderer })
   const baggage = createBaggage({ scene, stations, sfx })
@@ -443,10 +443,12 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
   const pickLine = (p, list) => list[(p.look.seed >> 3) % list.length]
 
   // --- Decisions ---
+  // In a crew the FIRST decision on a passenger wins and nobody can reverse it: the room (crewSim `decide`) accepts one per
+  // passenger and every screen, the decider's included, plays it from the `decision` event (crewDecision below).
+  const pendingDecisions = new Map() // cid -> timer: a decision sent and not yet answered
   function decide(kind) {
     const p = S.p
     if (!p) return
-    const outlaw = !!p.look.outlaw
     if (kind === 'arrest' && S.armedT <= 0) {
       S.armedT = I.arrestConfirm
       ui.setArmed(true)
@@ -455,12 +457,38 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
       return
     }
     ui.press(kind)
-    const t = session?.tally
+    if (crew) {
+      const cid = p.look.cid
+      if (!(cid >= 0)) return
+      crew.cmd({ c: 'decide', id: cid, how: kind })
+      S.p = null // let go; the passenger waits where they stand until the room answers
+      disengage()
+      resetPose(p)
+      clearTimeout(pendingDecisions.get(cid))
+      pendingDecisions.set(cid, setTimeout(() => (pendingDecisions.delete(cid), p.alive && p.state === 'script' && passengers.unscript(p)), 3000)) // no answer: back in line
+      return
+    }
     if (session) session.decided++
+    perform(p, kind, true)
+  }
+  // The room's verdict on a passenger, for every seat. `mine` = this seat decided first (only it books the money).
+  function crewDecision(ev, mine) {
+    clearTimeout(pendingDecisions.get(ev.id))
+    pendingDecisions.delete(ev.id)
+    const p = passengers.byCid(ev.id)
+    if (!p) return
+    if (!mine && S.p === p) ui.toast('A crew mate already decided')
+    perform(p, ev.how, mine)
+  }
+  function perform(p, kind, mine) {
+    const outlaw = !!p.look.outlaw
+    const t = session?.tally
     const name = p.dossier.name
     // Let go of the passenger first (disengage on its own would put them back in line).
-    S.p = null
-    disengage()
+    if (S.p === p) {
+      S.p = null
+      disengage()
+    }
     resetPose(p)
     const hatBack = (q, at) => {
       if (q.hatOff && at) {
@@ -517,10 +545,10 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
           if (outlaw) {
             hud.banner('Outlaw caught!', `${p.look.outlaw.name}, wanted for ${p.look.outlaw.crime.toLowerCase()}`, 'good', 3)
             wanted.markCaught(p.look)
-            run?.bounty(p.look, headPos(p)) // the poster's bounty into the cash box (Phase 9)
+            if (mine) run?.bounty(p.look, headPos(p)) // the poster's bounty into the cash box (Phase 9); in a crew only the seat that decided books it
             sfx.play('chime', null)
           } else {
-            const fine = run?.wrongArrest(headPos(p)) ?? 0
+            const fine = mine ? run?.wrongArrest(headPos(p)) ?? 0 : 0
             hud.banner('Wrong arrest!', fine ? `${name} was an honest traveller. Fined $${fine}` : `${name} was an honest traveller`, 'bad', 3)
           }
         },
@@ -675,6 +703,7 @@ export function createInspection({ scene, camera, renderer, lighting, canvas, st
         .filter((p) => p.alive && p.dossier && p.st === stations.current)
         .map((p) => ({ name: p.dossier.name, outlaw: p.look.outlaw ? `${p.look.outlaw.name} (${p.look.outlaw.kind})` : null, state: p.state, forged: p.dossier.forged, bad: p.dossier.bad, flag: p.dossier.flag, nerves: +p.dossier.nerves.toFixed(2), answer: p.dossier.answer }))
     },
+    crewDecision,
     ui,
     arrest, // Phase 7: outlaws beaten aboard are cuffed at the next stop
   }

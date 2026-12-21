@@ -17,7 +17,7 @@ import { setCrewSize } from '../crewSize.js'
 // Everything that matters (money, the train, the stops) is the room's; this only draws and sends.
 
 
-export function wireCrew({ events = null, bossWorld = null, net, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, switchRoute, announce, passengers, director, gun, teleportTo, lasso, recover }) {
+export function wireCrew({ inspection = null, events = null, bossWorld = null, net, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, switchRoute, announce, passengers, director, gun, teleportTo, lasso, recover }) {
   const cars = train.cars
   const tmp = new Vector3()
   const pose = { flags: 0, car: 0, x: 0, y: 0, z: 0, yaw: 0, speed: 0 }
@@ -94,8 +94,9 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
   lasso.setHandlers({ mate: (seat) => net.cmd({ c: 'rescue', seat }) })
   gun.aim.onFire((weapon) => net.connected && net.cmd({ c: 'fire', gun: weapon }))
   // The room is gone or full (an old invite, a bad code): say so, then go back to a solo train.
-  net.on('failed', () => {
-    hud.banner('Could not join that crew', 'It may be full or finished: back to your own train', 'bad', 4)
+  net.on('failed', (err) => {
+    const why = String(err?.message || err || '').slice(0, 60)
+    hud.banner('Could not join that crew', why ? `${why}: back to your own train` : 'It may be full or finished: back to your own train', 'bad', 4)
     setTimeout(() => {
       const u = new URL(location.href)
       u.searchParams.delete('crew')
@@ -106,6 +107,9 @@ export function wireCrew({ events = null, bossWorld = null, net, remotes, run, s
 
   function onEvent(ev) {
     switch (ev.k) {
+      case 'decision':
+        inspection?.crewDecision(ev, ev.seat === net.seat)
+        break
       case 'arrive':
         hud.banner(`Arrived at ${ev.name}`, ev.leg >= run.legs ? 'End of the line' : 'Passengers are boarding', 'good', 2.4)
         break

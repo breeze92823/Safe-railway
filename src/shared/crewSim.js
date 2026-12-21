@@ -75,7 +75,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
   let movedSince = false
   let stillFor = 0
   let nameIndex = 0
-  const man = { index: -1, tiers: null, regular: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 } // the stop's outlaws (reported once, then counted)
+  const man = { index: -1, tiers: null, regular: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0, decided: new Set() } // the stop's outlaws (reported once, then counted)
   const names = route.stations
   // Tunnels and the bridge limit (Phase 16b): the same spans every client derives from its zone start.
   const feat = applyRun(featuresFor(route, routeStartS + THEMES.start), route, serial)
@@ -98,7 +98,7 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
       nameIndex++
     }
     st.stopped = st.arrived = false
-    if (!keep) Object.assign(man, { index: st.index, tiers: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0 })
+    if (!keep) Object.assign(man, { index: st.index, tiers: null, bits: null, helpers: 0, helperArrested: 0, arrested: 0, wrong: 0, robbed: 0, decided: new Set() })
   }
   place(startS === TRAIN.startS ? startS + STATION.first : startS - TRAIN.cab.z + STATION.first)
 
@@ -523,6 +523,17 @@ export function createCrewSim({ routeId = 1, upgrades = {}, rand = Math.random, 
             } else if (b >= 0 && b <= 11) man.bits.push(b)
           }
         }
+        return true
+      }
+      // Board / refuse / arrest a passenger (id = the crowd's seeded index): the FIRST seat to decide wins and nobody can reverse it.
+      // Everyone (the decider too) plays the outcome from the `decision` event, so all screens agree.
+      case 'decide': {
+        if (!st.stopped || !man.tiers || run.state !== 'running') return false // a stop whose crowd was reported
+        const id = typeof m.id === 'number' && m.id >= 0 && m.id < 64 ? Math.floor(m.id) : -1
+        if (id < 0 || (m.how !== 'board' && m.how !== 'refuse' && m.how !== 'arrest')) return false
+        if (man.decided.has(id)) return false
+        man.decided.add(id)
+        emit('decision', { seat, id, how: m.how })
         return true
       }
       case 'arrest': {

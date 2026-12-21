@@ -342,6 +342,37 @@ export async function locateRoom(id) {
   return r ? { endpoint: r.joinUrl, roomId: r.colyseusRoomId, relayRoomId: r.relayRoomId } : null
 }
 
+// A room a hub just made for a crew: the directory (whichever pod holds it) is the truth, but it lags
+// ~2 s behind the room's creation, so ask a few times; the relay in a "relay~room" id is only the fallback
+// (it is the relay of whoever built the link, which may sit on another pod).
+export async function locateCrewRoom(id, tries = 6, gapMs = 1000) {
+  const bare = String(id).includes('~') ? String(id).split('~', 2)[1] : String(id)
+  for (let i = 0; i < tries; i++) {
+    const loc = await locateRoom(bare).catch(() => null)
+    if (loc) return loc
+    if (i < tries - 1) await new Promise((r) => setTimeout(r, gapMs))
+  }
+  return locateRoom(id).catch(() => null)
+}
+
+// Open rooms of one kind across ALL pods (the matchmaker's directory), fullest first: { endpoint, roomId,
+// relayRoomId, players }. Two players resolved to different pods would otherwise each create their own
+// room and never see each other, so the hub looks here before it creates one. [] when unknown.
+export async function findOpenRooms(name) {
+  try {
+    const playUrl = sdk()?.environment?.()?.playUrl
+    if (!playUrl) return []
+    const res = await fetch(`${playUrl.replace(/\/$/, '')}/v1/dir/${encodeURIComponent(GAME_SLUG)}/list`)
+    const rooms = res.ok ? (await res.json())?.rooms ?? [] : []
+    return rooms
+      .filter((r) => r.joinUrl && !r.locked && !r.private && r.players < r.maxPlayers && (!r.name || r.name === name))
+      .sort((a, b) => b.players - a.players)
+      .map((r) => ({ endpoint: r.joinUrl, roomId: r.colyseusRoomId, relayRoomId: r.relayRoomId, players: r.players }))
+  } catch {
+    return []
+  }
+}
+
 // Reports the room this player is in ('' = not in a joinable room), so the portal's friend invites
 // land in it.
 export function updateRoom(roomId) {

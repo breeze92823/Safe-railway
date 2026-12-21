@@ -250,7 +250,7 @@ const crewNet = crewParam
         if (SAVE.url) return SAVE.url.replace(/^http/, 'ws')
         if (crewParam !== 'new') {
           // Joining a friend's room: the matchmaker's directory says where it lives (full or gone = null).
-          const loc = await bloxity.locateRoom(crewParam)
+          const loc = await bloxity.locateCrewRoom(crewParam)
           if (!loc) throw new Error('that crew is full or gone')
           return { endpoint: loc.endpoint, roomId: loc.roomId, relayRoomId: loc.relayRoomId }
         }
@@ -470,7 +470,7 @@ const wanted = createWanted({ scene, stations, hud, sfx: stationAudio })
 // --- Inspection (Phase 6): papers, the question, hat, beard, baggage; Board / Refuse / Arrest ---
 const inspectSfx = createInspectAudio()
 const gun = createGun({ camera, scene, particles, sfx: inspectSfx }) // the one revolver (inspection and fights)
-const inspection = createInspection({ scene, camera, renderer, lighting, canvas: renderer.domElement, stations, passengers, wanted, hud, particles, quality, train, gun, run, sfx: inspectSfx })
+const inspection = createInspection({ scene, camera, renderer, lighting, canvas: renderer.domElement, stations, passengers, wanted, hud, particles, quality, train, gun, run, crew: crewNet ? { cmd: crewNet.cmd } : null, sfx: inspectSfx })
 // --- Bandits (Phase 7): riders, the chase, the fight aboard, outlaws revealing themselves ---
 const banditSfx = createBanditAudio()
 const effects = createEffects({ scene, camera, particles, train, quality, sfx: banditSfx })
@@ -519,6 +519,7 @@ const crewGame = crewNet
   ? wireCrew({
       events,
       bossWorld,
+      inspection,
       net: crewNet, remotes, run, stations, hud, saves, riding, train, sfx, player, inputState, bloxity, passengers, director, gun, lasso, recover,
       teleportTo: (x, y, z, yaw) => teleport(x, y, z, yaw),
       switchRoute: async (id) => {

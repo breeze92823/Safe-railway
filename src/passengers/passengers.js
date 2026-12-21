@@ -550,6 +550,7 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
     }
     // Papers, answer, bag and nerves (may hand an outlaw a bag, so before dressing).
     for (const look of looks) look.dossier = makeDossier(R, look, line)
+    looks.forEach((look, i) => (look.cid = i)) // the same on every screen of a crew (seeded crowd): what a shared decision names
     for (const look of looks) {
       const p = spawn(look)
       if (!p) continue
@@ -1515,6 +1516,10 @@ export function createPassengers({ scene, stations, train, riding, camera, sfx, 
       p.t = 0
       p.speed = 0
       for (const fn of listeners.leftBehind) fn(p)
+    },
+    // The waiting passenger a crew decision names (look.cid), at the station now.
+    byCid(cid) {
+      return pool.find((p) => p.alive && p.look?.cid === cid && p.st === stop.st && p.dossier) ?? null
     },
     // Back to the line's front (an inspection left without a decision).
     unscript(p) {

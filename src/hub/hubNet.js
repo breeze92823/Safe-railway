@@ -62,6 +62,18 @@ export function createHubNet() {
           room = null // gone, full or not a hub room: normal matchmaking
         }
       }
+      // Not invited: join a hub that already exists on ANY pod, so everyone shares one plaza.
+      if (!room && !instant && !SAVE.url && !q.get('hubUrl')) {
+        for (const r of (await bloxity.findOpenRooms('hub')).slice(0, 3)) {
+          try {
+            room = await new Client(r.endpoint).joinById(r.roomId, opts)
+            st.relay = r.relayRoomId || ''
+            break
+          } catch {
+            room = null // full, gone or not a hub: try the next
+          }
+        }
+      }
       if (!room) {
         const client = new Client(target)
         room = instant ? await client.create('hub', { ...opts, private: true }) : await client.joinOrCreate('hub', opts)
